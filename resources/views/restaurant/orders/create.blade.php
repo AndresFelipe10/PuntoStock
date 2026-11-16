@@ -23,12 +23,27 @@
     @else
         <div class="card border-0 shadow-sm rounded-4">
             <div class="card-body p-4">
+                @if(auth()->check())
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 pb-3 mb-4 border-bottom">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2 rounded-pill fw-semibold">
+                                <i class="bi bi-shop me-1"></i> Nueva Comanda de Salón
+                            </span>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-light text-muted border py-2 px-3 rounded-pill" title="Nombre del Mesero">
+                                <i class="bi bi-person-badge me-1"></i>Nombre del Mesero: <strong class="text-dark">{{ auth()->user()->name }}</strong>
+                            </span>
+                        </div>
+                    </div>
+                @endif
+
                 <form action="{{ route('restaurant.orders.store') }}" method="POST" id="orderForm">
                     @csrf
 
-                    <div class="row g-3 mb-4">
-                        <div class="col-12 col-md-6">
-                            <label for="table_id" class="form-label fw-bold">Seleccionar Mesa <span class="text-danger">*</span></label>
+                    <div class="row g-3 mb-4 align-items-end">
+                        <div class="col-12 col-md-5">
+                            <label for="table_id" class="form-label fw-bold mb-1">Seleccionar Mesa <span class="text-danger">*</span></label>
                             <select class="form-select @error('table_id') is-invalid @enderror" id="table_id" name="table_id" required>
                                 <option value="" disabled {{ old('table_id', $selectedTableId) ? '' : 'selected' }}>-- Selecciona una mesa disponible --</option>
                                 @foreach($tables as $table)
@@ -42,15 +57,8 @@
                             @enderror
                         </div>
 
-                        <div class="col-12 col-md-3">
-                            <div class="d-flex justify-content-between align-items-center mb-1">
-                                <label for="customer_name" class="form-label fw-bold mb-0">Cliente / Referencia (Opcional)</label>
-                                @if(auth()->check())
-                                    <span class="badge bg-light text-muted border py-1 px-2" title="Nombre del Mesero (Opcional)">
-                                        <i class="bi bi-person-badge me-1"></i>Nombre del Mesero (Opcional): {{ auth()->user()->name }}
-                                    </span>
-                                @endif
-                            </div>
+                        <div class="col-12 col-md-4">
+                            <label for="customer_name" class="form-label fw-bold mb-1">Cliente / Referencia (Opcional)</label>
                             <input type="text" class="form-control @error('customer_name') is-invalid @enderror" 
                                    id="customer_name" 
                                    name="customer_name" 
@@ -64,7 +72,7 @@
                         </div>
 
                         <div class="col-12 col-md-3">
-                            <label for="guest_count" class="form-label fw-bold">Número de Personas (Opcional)</label>
+                            <label for="guest_count" class="form-label fw-bold mb-1">Número de Personas (Opcional)</label>
                             <input type="number" name="guest_count" id="guest_count" class="form-control @error('guest_count') is-invalid @enderror" min="1" max="99" value="{{ old('guest_count') }}" placeholder="Ej: 2, 4">
                             @error('guest_count')
                                 <div class="invalid-feedback">{{ $message }}</div>
@@ -72,7 +80,7 @@
                         </div>
 
                         <div class="col-12">
-                            <label for="notes" class="form-label fw-bold">Observaciones Generales</label>
+                            <label for="notes" class="form-label fw-bold mb-1">Observaciones Generales</label>
                             <textarea class="form-control @error('notes') is-invalid @enderror" id="notes" name="notes" rows="2" maxlength="500" placeholder="Opcional: Ubicación de mesa, preferencia especial, etc.">{{ old('notes') }}</textarea>
                             @error('notes')
                                 <div class="invalid-feedback">{{ $message }}</div>
@@ -95,6 +103,13 @@
 
                         <div id="items-container">
                             {{-- Fila inicial vacía --}}
+                        </div>
+
+                        {{-- Botón ergonómico inferior para agregar platos sin scroll repetitivo --}}
+                        <div class="mt-2 mb-3 d-flex justify-content-start" id="bottom-add-container">
+                            <button type="button" id="btn-add-item-bottom" class="btn btn-outline-primary rounded-pill px-3 py-2 fw-medium d-none">
+                                <i class="bi bi-plus-circle me-1"></i> Agregar otro plato
+                            </button>
                         </div>
                     </div>
 
@@ -588,6 +603,29 @@ document.addEventListener('DOMContentLoaded', function () {
         attachProductSearch(row);
     });
 
+    const addBtnBottom = document.getElementById('btn-add-item-bottom');
+    let isTopBtnIntersecting = true;
+
+    function updateBottomBtnVisibility() {
+        if (!addBtnBottom || !container) return;
+        const rowsCount = container.querySelectorAll('.item-row').length;
+        if (!isTopBtnIntersecting && rowsCount >= 1) {
+            addBtnBottom.classList.remove('d-none');
+        } else {
+            addBtnBottom.classList.add('d-none');
+        }
+    }
+
+    if (addBtn && 'IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                isTopBtnIntersecting = entry.isIntersecting;
+                updateBottomBtnVisibility();
+            });
+        }, { threshold: 0.1 });
+        observer.observe(addBtn);
+    }
+
     function addItemRow() {
         if (!template || !container) return;
         const clone = template.content.cloneNode(true);
@@ -596,6 +634,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
         row.querySelector('.remove-item-btn').addEventListener('click', function () {
             row.remove();
+            updateBottomBtnVisibility();
         });
 
         attachQuantityControls(row);
@@ -603,11 +642,42 @@ document.addEventListener('DOMContentLoaded', function () {
 
         container.appendChild(clone);
         itemIndex++;
+        updateBottomBtnVisibility();
+
+        // Auto-scroll suave, auto-foco y destello visual ergonómico
+        const newRow = container.lastElementChild;
+        if (newRow) {
+            newRow.classList.add('new-row-flash');
+            setTimeout(() => {
+                newRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                const searchInput = newRow.querySelector('.product-search-input');
+                if (searchInput) {
+                    searchInput.focus({ preventScroll: true });
+                }
+            }, 50);
+            setTimeout(() => {
+                newRow.classList.remove('new-row-flash');
+            }, 900);
+        }
     }
 
     if (addBtn) {
         addBtn.addEventListener('click', addItemRow);
     }
+
+    if (addBtnBottom) {
+        addBtnBottom.addEventListener('click', addItemRow);
+    }
+
+    updateBottomBtnVisibility();
 });
 </script>
+
+<style>
+.new-row-flash {
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.45) !important;
+    border-color: #3b82f6 !important;
+    transition: box-shadow 0.9s ease, border-color 0.9s ease;
+}
+</style>
 @endsection

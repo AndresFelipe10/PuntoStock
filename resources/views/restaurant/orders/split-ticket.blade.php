@@ -346,10 +346,10 @@
                 @endif
             @endforeach
 
-            @if(!empty($payment->notes))
+            @if(!empty($payment->clean_notes))
                 <div class="total-row" style="font-size: 11px; margin-top: 5px; border-top: 1px dotted #000; padding-top: 3px;">
                     <span>Notas:</span>
-                    <span>{{ $payment->notes }}</span>
+                    <span>{{ $payment->clean_notes }}</span>
                 </div>
             @endif
         </div>

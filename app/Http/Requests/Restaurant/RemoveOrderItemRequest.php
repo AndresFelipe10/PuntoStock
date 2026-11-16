@@ -17,6 +17,19 @@ class RemoveOrderItemRequest extends FormRequest
     }
 
     /**
+     * Prepare the data for validation.
+     */
+    protected function prepareForValidation(): void
+    {
+        if (! $this->has('quantity_to_remove') || $this->input('quantity_to_remove') === null) {
+            $item = $this->route('item');
+            if ($item) {
+                $this->merge(['quantity_to_remove' => (float) $item->quantity]);
+            }
+        }
+    }
+
+    /**
      * Get the validation rules that apply to the request.
      *
      * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>

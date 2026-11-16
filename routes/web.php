@@ -127,6 +127,7 @@ Route::middleware('auth')->group(function () {
             // Cobro y Facturación de Comanda (Cierre estándar o de Saldo Pendiente)
             Route::post('/orders/{order}/charge', [RestaurantOrderController::class, 'charge'])->name('orders.charge');
             Route::post('/orders/{order}/bill', [RestaurantOrderController::class, 'bill'])->name('orders.bill');
+            Route::post('/orders/{order}/finalize-zero-balance', [RestaurantOrderController::class, 'finalizeZeroBalance'])->name('orders.finalize-zero-balance');
 
             // División de Cuenta por Platos (Split Bill)
             Route::post('/orders/{order}/split-payment', [RestaurantOrderController::class, 'splitPayment'])->name('orders.split-payment');

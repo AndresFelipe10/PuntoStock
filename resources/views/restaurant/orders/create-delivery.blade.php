@@ -97,7 +97,7 @@
                         </h5>
                         <button type="button" class="btn btn-outline-primary fw-semibold px-3 py-2 d-inline-flex align-items-center gap-2" id="btn-add-item" style="min-height: 44px;">
                             <i class="bi bi-plus-circle fs-5"></i>
-                            <span>Agregar otro plato</span>
+                            <span>Agregar plato</span>
                         </button>
                     </div>
 
@@ -175,6 +175,13 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
+
+                    {{-- Botón ergonómico inferior para agregar platos sin scroll repetitivo --}}
+                    <div class="mt-2 mb-3 d-flex justify-content-start" id="delivery-bottom-add-container">
+                        <button type="button" id="btn-add-item-delivery-bottom" class="btn btn-outline-primary rounded-pill px-3 py-2 fw-medium d-none">
+                            <i class="bi bi-plus-circle me-1"></i> Agregar otro plato
+                        </button>
                     </div>
                 </div>
 
@@ -746,25 +753,73 @@ document.addEventListener('DOMContentLoaded', function () {
     const container = document.getElementById('items-container');
     const template = document.getElementById('item-row-template');
     const addBtn = document.getElementById('btn-add-item');
+    const addBtnBottom = document.getElementById('btn-add-item-delivery-bottom');
     let itemIndex = 1;
 
-    if (addBtn && template && container) {
-        addBtn.addEventListener('click', function () {
-            const clone = template.content.cloneNode(true);
-            const row = clone.querySelector('.item-row');
-            row.innerHTML = row.innerHTML.replace(/INDEX/g, itemIndex);
-            
-            row.querySelector('.remove-item-btn').addEventListener('click', function () {
-                row.remove();
-            });
-
-            attachQuantityControls(row);
-            attachProductSearch(row);
-
-            container.appendChild(clone);
-            itemIndex++;
-        });
+    let isTopBtnIntersecting = true;
+    function updateDeliveryBottomBtnVisibility() {
+        if (!addBtnBottom || !container) return;
+        const rowsCount = container.querySelectorAll('.item-row').length;
+        if (!isTopBtnIntersecting && rowsCount >= 1) {
+            addBtnBottom.classList.remove('d-none');
+        } else {
+            addBtnBottom.classList.add('d-none');
+        }
     }
+
+    if (addBtn && 'IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                isTopBtnIntersecting = entry.isIntersecting;
+                updateDeliveryBottomBtnVisibility();
+            });
+        }, { threshold: 0.1 });
+        observer.observe(addBtn);
+    }
+
+    function addDeliveryItemRow() {
+        if (!template || !container) return;
+        const clone = template.content.cloneNode(true);
+        const row = clone.querySelector('.item-row');
+        row.innerHTML = row.innerHTML.replace(/INDEX/g, itemIndex);
+        
+        row.querySelector('.remove-item-btn').addEventListener('click', function () {
+            row.remove();
+            updateDeliveryBottomBtnVisibility();
+        });
+
+        attachQuantityControls(row);
+        attachProductSearch(row);
+
+        container.appendChild(clone);
+        itemIndex++;
+        updateDeliveryBottomBtnVisibility();
+
+        // Auto-scroll suave, auto-foco y destello visual ergonómico
+        const newRow = container.lastElementChild;
+        if (newRow) {
+            newRow.classList.add('new-row-flash');
+            setTimeout(() => {
+                newRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                const searchInput = newRow.querySelector('.product-search-input');
+                if (searchInput) {
+                    searchInput.focus({ preventScroll: true });
+                }
+            }, 50);
+            setTimeout(() => {
+                newRow.classList.remove('new-row-flash');
+            }, 900);
+        }
+    }
+
+    if (addBtn) {
+        addBtn.addEventListener('click', addDeliveryItemRow);
+    }
+    if (addBtnBottom) {
+        addBtnBottom.addEventListener('click', addDeliveryItemRow);
+    }
+
+    updateDeliveryBottomBtnVisibility();
 
     // Autocompletado reactivo y selector dual de clientes frecuentes
     const customerSearchInput = document.getElementById('customer_search_input');
@@ -1184,4 +1239,12 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 </script>
+
+<style>
+.new-row-flash {
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.45) !important;
+    border-color: #3b82f6 !important;
+    transition: box-shadow 0.9s ease, border-color 0.9s ease;
+}
+</style>
 @endsection

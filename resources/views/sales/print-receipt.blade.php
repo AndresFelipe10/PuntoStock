@@ -248,10 +248,10 @@
                 @endswitch
             </span>
         </div>
-        @if($sale->notes)
+        @if(!empty($sale->clean_notes))
             <div class="row" style="align-items: flex-start; margin-top: 3px; border-top: 1px dotted #ccc; padding-top: 3px;">
                 <span style="font-weight: bold;">Obs / Notas:</span>
-                <span style="text-align: right; max-width: 75%; word-break: break-word;">{{ $sale->notes }}</span>
+                <span style="text-align: right; max-width: 75%; word-break: break-word;">{{ $sale->clean_notes }}</span>
             </div>
         @endif
     </div>

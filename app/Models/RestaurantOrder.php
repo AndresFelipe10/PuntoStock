@@ -51,6 +51,7 @@ class RestaurantOrder extends Model
         'client_display_name',
         'waiter_name',
         'clean_notes',
+        'audit_notes',
     ];
 
     protected function casts(): array
@@ -184,15 +185,19 @@ class RestaurantOrder extends Model
     }
 
     /**
-     * Suma únicamente el subtotal de los ítems activos con payment_status === 'paid' (no cancelados).
+     * Suma únicamente el subtotal de los consumos ya abonados o pagados (no cancelados).
      */
     public function paidAmount(): float
     {
-        $sum = $this->relationLoaded('items')
+        $salesSubtotal = $this->relationLoaded('sales')
+            ? (float) $this->sales->where('status', 'completed')->sum('subtotal')
+            : (float) $this->sales()->where('status', 'completed')->sum('subtotal');
+
+        $itemsPaid = $this->relationLoaded('items')
             ? (float) $this->items->where('payment_status', 'paid')->where('status', '!=', 'cancelled')->sum('subtotal')
             : (float) $this->items()->where('payment_status', 'paid')->where('status', '!=', 'cancelled')->sum('subtotal');
 
-        return round($sum, 2);
+        return round(max($salesSubtotal, $itemsPaid), 2);
     }
 
     public function getPaidAmountAttribute(): float
@@ -205,11 +210,29 @@ class RestaurantOrder extends Model
      */
     public function pendingItemsSubtotal(): float
     {
+        $pendingCount = $this->relationLoaded('items')
+            ? $this->items->where('payment_status', 'pending')->where('status', '!=', 'cancelled')->count()
+            : $this->items()->where('payment_status', 'pending')->where('status', '!=', 'cancelled')->count();
+
+        if ($pendingCount === 0) {
+            return 0.00;
+        }
+
+        $totalItems = $this->relationLoaded('items')
+            ? (float) $this->items->where('status', '!=', 'cancelled')->sum('subtotal')
+            : (float) $this->items()->where('status', '!=', 'cancelled')->sum('subtotal');
+
+        $paid = $this->paidAmount();
+
+        if ($paid > 0) {
+            return round(max(0.00, $totalItems - $paid), 2);
+        }
+
         $sum = $this->relationLoaded('items')
             ? (float) $this->items->where('payment_status', 'pending')->where('status', '!=', 'cancelled')->sum('subtotal')
             : (float) $this->items()->where('payment_status', 'pending')->where('status', '!=', 'cancelled')->sum('subtotal');
 
-        return round(max(0, $sum), 2);
+        return round(max(0.00, $sum), 2);
     }
 
     public function getPendingItemsSubtotalAttribute(): float
@@ -222,10 +245,6 @@ class RestaurantOrder extends Model
      */
     public function pendingDeliveryFee(): float
     {
-        if ($this->isClosedOrBilled()) {
-            return 0.00;
-        }
-
         $fee = $this->deliveryFeeAmount();
         if ($fee <= 0) {
             return 0.00;
@@ -274,6 +293,10 @@ class RestaurantOrder extends Model
      */
     public function isFullyPaid(): bool
     {
+        if ($this->pendingBalance() <= 0.05) {
+            return true;
+        }
+
         $pendingCount = $this->relationLoaded('items')
             ? $this->items->where('payment_status', 'pending')->where('status', '!=', 'cancelled')->count()
             : $this->items()->where('payment_status', 'pending')->where('status', '!=', 'cancelled')->count();
@@ -491,10 +514,133 @@ class RestaurantOrder extends Model
             return null;
         }
 
-        $clean = preg_replace('/\[AUDITOR[IÍ]A\].*$/is', '', $this->notes);
+        $pos = false;
+        $variants = ['[auditoría]', '[auditoria]'];
+        $lowerNotes = mb_strtolower($this->notes, 'UTF-8');
+        foreach ($variants as $var) {
+            $p = mb_strpos($lowerNotes, $var, 0, 'UTF-8');
+            if ($p !== false && ($pos === false || $p < $pos)) {
+                $pos = $p;
+            }
+        }
+
+        if ($pos !== false) {
+            $clean = mb_substr($this->notes, 0, $pos, 'UTF-8');
+        } else {
+            $clean = preg_replace('/\[auditor[ií]a\].*$/isu', '', $this->notes);
+        }
+
         $clean = trim($clean ?? '');
 
         return $clean !== '' ? $clean : null;
+    }
+
+    /**
+     * Extrae cada línea de auditoría registrada en las notas de la comanda.
+     *
+     * @return array<int, string>
+     */
+    public function getAuditNotesAttribute(): array
+    {
+        if (empty($this->notes)) {
+            return [];
+        }
+
+        $lines = preg_split('/\r\n|\r|\n/', $this->notes);
+        $audits = [];
+
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if (preg_match('/^\[AUDITOR[IÍ]A\]\s*(.*)$/iu', $trimmed, $m)) {
+                $audits[] = $m[1];
+            }
+        }
+
+        return $audits;
+    }
+
+    /**
+     * Retorna true si la comanda registra cobros parciales bajo división en partes iguales.
+     */
+    public function hasEqualSplitPayments(): bool
+    {
+        $sales = $this->relationLoaded('sales')
+            ? $this->sales->where('status', 'completed')
+            : $this->sales()->where('status', 'completed')->get();
+
+        foreach ($sales as $sale) {
+            if (preg_match('/Parte\s+(\d+)\s*\/\s*(\d+)/iu', $sale->notes ?? '')) {
+                return true;
+            }
+        }
+
+        if (! empty($this->notes) && preg_match('/Parte\s+(\d+)\s*\/\s*(\d+)/iu', $this->notes)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Detecta y calcula el plan de división en partes iguales activo sobre la comanda.
+     *
+     * @return array{total_parts: int, paid_parts: int, remaining_parts: int, original_total: float, quota_amount: float, pending_balance: float, paid_amount: float}|null
+     */
+    public function equalSplitPlan(): ?array
+    {
+        if ($this->isFullyPaid()) {
+            return null;
+        }
+
+        $sales = $this->relationLoaded('sales')
+            ? $this->sales->where('status', 'completed')
+            : $this->sales()->where('status', 'completed')->get();
+
+        $totalParts = null;
+
+        foreach ($sales as $sale) {
+            if (preg_match('/Parte[s]?\s+(?:(\d+)\s*-\s*)?(\d+)\s*\/\s*(\d+)/iu', $sale->notes ?? '', $matches)) {
+                $totalParts = (int) $matches[3];
+                break;
+            }
+        }
+
+        // Si no se detectó en las notas de ventas, buscar en las notas de auditoría de la comanda
+        if (! $totalParts && ! empty($this->notes)) {
+            if (preg_match('/Parte[s]?\s+(?:(\d+)\s*-\s*)?(\d+)\s*\/\s*(\d+)/iu', $this->notes, $matches)) {
+                $totalParts = (int) $matches[3];
+            }
+        }
+
+        if (! $totalParts || $totalParts < 2) {
+            return null;
+        }
+
+        $pendingBalance = (float) $this->pendingBalance();
+        if ($pendingBalance <= 0.05) {
+            return null;
+        }
+
+        $paidAmount = (float) $this->paidAmount();
+        $originalTotal = round($paidAmount + $pendingBalance, 2);
+        $quotaAmount = round($originalTotal / $totalParts, 2);
+
+        if ($quotaAmount <= 0) {
+            return null;
+        }
+
+        $paidParts = min($totalParts - 1, max(1, (int) round($paidAmount / $quotaAmount)));
+        $remainingParts = max(1, $totalParts - $paidParts);
+
+        return [
+            'total_parts' => $totalParts,
+            'paid_parts' => $paidParts,
+            'remaining_parts' => $remainingParts,
+            'original_total' => $originalTotal,
+            'quota_amount' => $quotaAmount,
+            'pending_balance' => $pendingBalance,
+            'paid_amount' => $paidAmount,
+        ];
     }
 
     /**

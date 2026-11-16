@@ -1304,5 +1304,618 @@ class OrderSettlementTest extends TestCase
         $receiptResponse->assertSee('CONSUMIDOR FINAL');
         $receiptResponse->assertSee('Pedrito');
     }
+
+    public function test_can_split_order_bill_in_equal_parts_with_individual_tip_and_mixed_payments(): void
+    {
+        $category = Category::create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Bebidas y Postres',
+        ]);
+
+        $cocaCola = Product::create([
+            'business_id' => $this->businessA->id,
+            'category_id' => $category->id,
+            'name' => 'Coca Cola 400ml',
+            'sku' => 'BEB-EQ-01',
+            'product_type' => 'standard',
+            'cost_price' => 2000,
+            'sale_price' => 10000,
+            'stock' => 10,
+            'is_active' => true,
+        ]);
+
+        $postre = Product::create([
+            'business_id' => $this->businessA->id,
+            'category_id' => $category->id,
+            'name' => 'Postre de Limón',
+            'sku' => 'POS-EQ-01',
+            'product_type' => 'dish',
+            'cost_price' => 3000,
+            'sale_price' => 10000,
+            'stock' => 10,
+            'is_active' => true,
+        ]);
+
+        // Comanda de $70.000 (Pasta $25.000 + Lomo $25.000 + CocaCola $10.000 + Postre $10.000)
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'user_id' => $this->adminA->id,
+            'table_id' => $this->tableA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-TEST-EQ1',
+            'status' => 'open',
+            'subtotal' => 70000,
+            'total' => 70000,
+        ]);
+
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishPasta->id,
+            'quantity' => 1,
+            'unit_price' => 25000,
+            'subtotal' => 25000,
+            'status' => 'served',
+            'payment_status' => 'pending',
+        ]);
+
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishLomo->id,
+            'quantity' => 1,
+            'unit_price' => 25000,
+            'subtotal' => 25000,
+            'status' => 'served',
+            'payment_status' => 'pending',
+        ]);
+
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $cocaCola->id,
+            'quantity' => 1,
+            'unit_price' => 10000,
+            'subtotal' => 10000,
+            'status' => 'served',
+            'payment_status' => 'pending',
+        ]);
+
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $postre->id,
+            'quantity' => 1,
+            'unit_price' => 10000,
+            'subtotal' => 10000,
+            'status' => 'served',
+            'payment_status' => 'pending',
+        ]);
+
+        // Asegurar que la mesa esté marcada como ocupada antes de pagar
+        $this->tableA->update(['status' => 'occupied']);
+
+        // Parte 1 de 2: Con 10% de propina ($35.000 base + $3.500 propina = $38.500)
+        $response1 = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'equal',
+                'equal_parts_total' => 2,
+                'equal_parts_paying' => 1,
+                'include_tip' => true,
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 38500,
+                        'cash_received' => 40000,
+                    ],
+                ],
+            ]);
+
+        $response1->assertSessionHasNoErrors();
+        $response1->assertRedirect(route('restaurant.orders.show', $order));
+
+        $orderFresh = $order->fresh(['sales', 'items', 'table']);
+        $this->assertEquals('open', $orderFresh->status);
+        $this->assertEquals(35000.0, (float) $orderFresh->pendingBalance());
+        $this->assertEquals('occupied', $this->tableA->fresh()->status);
+        // El stock del producto estándar aún no debe descontarse porque la comanda sigue abierta
+        $this->assertEquals(10, $cocaCola->fresh()->stock);
+
+        $sale1 = Sale::where('restaurant_order_id', $order->id)->firstOrFail();
+        $this->assertEquals(35000.0, (float) $sale1->subtotal);
+        $this->assertEquals(3500.0, (float) $sale1->service_fee);
+        $this->assertEquals(38500.0, (float) $sale1->total);
+        $this->assertCount(4, $sale1->details);
+
+        // Parte 2 de 2: Sin propina, con pago mixto ($20.000 efectivo + $15.000 transferencia = $35.000)
+        $response2 = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'equal',
+                'equal_parts_total' => 2,
+                'equal_parts_paying' => 1,
+                'include_tip' => false,
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 20000,
+                        'cash_received' => 20000,
+                    ],
+                    [
+                        'method' => 'transfer',
+                        'amount' => 15000,
+                        'reference' => 'Nequi-9988',
+                    ],
+                ],
+            ]);
+
+        $response2->assertSessionHasNoErrors();
+        $response2->assertRedirect(route('restaurant.orders.show', $order));
+
+        $orderFinal = $order->fresh(['sales.payments', 'items', 'table']);
+        $this->assertEquals('billed', $orderFinal->status);
+        $this->assertTrue($orderFinal->isFullyPaid());
+        $this->assertEquals(0.0, (float) $orderFinal->pendingBalance());
+        $this->assertEquals('available', $this->tableA->fresh()->status);
+
+        // Al completarse el 100% de la comanda, el inventario de CocaCola se debió descontar exactamente una vez (de 10 a 9)
+        $this->assertEquals(9, $cocaCola->fresh()->stock);
+
+        $sales = Sale::where('restaurant_order_id', $order->id)->orderBy('id')->get();
+        $this->assertCount(2, $sales);
+
+        $sale2 = $sales[1];
+        $this->assertEquals(35000.0, (float) $sale2->subtotal);
+        $this->assertEquals(0.0, (float) $sale2->service_fee);
+        $this->assertEquals(35000.0, (float) $sale2->total);
+        $this->assertEquals('mixed', $sale2->payment_method);
+        $this->assertCount(2, $sale2->payments);
+    }
+
+    public function test_equal_split_among_three_people_handles_rounding_remainder_cleanly_on_final_share(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'user_id' => $this->adminA->id,
+            'table_id' => $this->tableA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-TEST-EQ3',
+            'status' => 'open',
+            'subtotal' => 70000,
+            'total' => 70000,
+        ]);
+
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishPasta->id,
+            'quantity' => 1,
+            'unit_price' => 35000,
+            'subtotal' => 35000,
+            'status' => 'served',
+            'payment_status' => 'pending',
+        ]);
+
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishLomo->id,
+            'quantity' => 1,
+            'unit_price' => 35000,
+            'subtotal' => 35000,
+            'status' => 'served',
+            'payment_status' => 'pending',
+        ]);
+
+        $this->tableA->update(['status' => 'occupied']);
+
+        // Persona 1 de 3 (Parte 1)
+        $r1 = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'equal',
+                'equal_parts_total' => 3,
+                'equal_parts_paying' => 1,
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 23333.33,
+                        'cash_received' => 25000,
+                    ],
+                ],
+            ]);
+        $r1->assertSessionHasNoErrors();
+        $this->assertEquals('open', $order->fresh()->status);
+
+        // Persona 2 de 3 (Parte 2)
+        $r2 = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'equal',
+                'equal_parts_total' => 3,
+                'equal_parts_paying' => 1,
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 23333.33,
+                        'cash_received' => 25000,
+                    ],
+                ],
+            ]);
+        $r2->assertSessionHasNoErrors();
+        $this->assertEquals('open', $order->fresh()->status);
+
+        // Persona 3 de 3 (Parte 3 - Absorbe residuo de centavos/pesos)
+        $r3 = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'equal',
+                'equal_parts_total' => 3,
+                'equal_parts_paying' => 1,
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 23333.34,
+                        'cash_received' => 30000,
+                    ],
+                ],
+            ]);
+        $r3->assertSessionHasNoErrors();
+
+        $orderFinal = $order->fresh(['sales', 'items', 'table']);
+        $this->assertEquals('billed', $orderFinal->status);
+        $this->assertTrue($orderFinal->isFullyPaid());
+        $this->assertEquals(0.0, (float) $orderFinal->pendingBalance());
+        $this->assertEquals('available', $this->tableA->fresh()->status);
+
+        $sales = Sale::where('restaurant_order_id', $order->id)->orderBy('id')->get();
+        $this->assertCount(3, $sales);
+
+        $totalPaid = round($sales->sum('subtotal'), 2);
+        $this->assertEquals(70000.0, $totalPaid);
+        $this->assertEquals(23333.34, (float) $sales[2]->subtotal);
+    }
+
+    public function test_order_views_render_waiter_badge_clean_bottom_buttons_and_split_bill_title(): void
+    {
+        // Asegurar que la mesa esté disponible para renderizar el formulario completo de apertura
+        $this->tableA->update(['status' => 'available']);
+
+        // 1. Vista create de mesa: Insignia del mesero limpia y botón inferior con d-none e icono limpio
+        $responseCreate = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('restaurant.orders.create', ['table_id' => $this->tableA->id]));
+
+        $responseCreate->assertOk();
+        $responseCreate->assertSee('Nombre del Mesero:');
+        $responseCreate->assertDontSee('Nombre del Mesero (Opcional)');
+        $responseCreate->assertSee('id="btn-add-item-bottom"', false);
+        $responseCreate->assertSee('btn-add-item-bottom" class="btn btn-outline-primary rounded-pill px-3 py-2 fw-medium d-none"', false);
+        $responseCreate->assertSee('Agregar otro plato', false);
+        $responseCreate->assertDontSee('+ Agregar otro plato', false);
+
+        // 2. Vista create-delivery: Botón inferior con d-none e icono limpio
+        $responseDelivery = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('restaurant.orders.create-delivery'));
+
+        $responseDelivery->assertOk();
+        $responseDelivery->assertSee('id="btn-add-item-delivery-bottom"', false);
+        $responseDelivery->assertSee('btn-add-item-delivery-bottom" class="btn btn-outline-primary rounded-pill px-3 py-2 fw-medium d-none"', false);
+        $responseDelivery->assertSee('Agregar otro plato', false);
+        $responseDelivery->assertDontSee('+ Agregar otro plato', false);
+
+        // 3. Vista show: Título del modal en español limpio, sin botón Marcar todos, y botón inferior con d-none
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'table_id' => $this->tableA->id,
+            'user_id' => $this->adminA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-TEST-0099',
+            'status' => 'open',
+            'total' => 50000,
+        ]);
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishPasta->id,
+            'unit_price' => 50000,
+            'quantity' => 1,
+            'subtotal' => 50000,
+            'payment_status' => 'pending',
+            'status' => 'served',
+        ]);
+
+        $responseShow = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('restaurant.orders.show', $order));
+
+        $responseShow->assertOk();
+        $responseShow->assertSee('División de Cuenta', false);
+        $responseShow->assertDontSee('División de Cuenta (Split Bill)', false);
+        $responseShow->assertDontSee('btnSelectAllSplit', false);
+        $responseShow->assertDontSee('Marcar todos', false);
+        $responseShow->assertSee('id="btn-add-item-bottom"', false);
+        $responseShow->assertSee('btn-add-item-bottom" class="btn btn-outline-primary rounded-pill px-3 py-2 fw-medium d-none"', false);
+        $responseShow->assertSee('id="btn-add-more-row"', false);
+    }
+
+    public function test_sequential_equal_split_payments_maintain_fixed_quota_and_can_settle_remaining_parts(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'table_id' => $this->tableA->id,
+            'user_id' => $this->adminA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-SEQ-001',
+            'status' => 'open',
+            'total' => 96000,
+        ]);
+
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishPasta->id,
+            'unit_price' => 32000,
+            'quantity' => 3,
+            'subtotal' => 96000,
+            'payment_status' => 'pending',
+            'status' => 'served',
+        ]);
+
+        // Pago Parte 1/3 ($32.000)
+        $payload1 = [
+            'split_mode' => 'equal',
+            'equal_parts_total' => 3,
+            'equal_parts_paying' => 1,
+            'payments' => [
+                [
+                    'method' => 'cash',
+                    'amount' => 32000,
+                    'cash_received' => 32000,
+                ],
+            ],
+        ];
+
+        $res1 = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), $payload1);
+
+        $res1->assertRedirect(route('restaurant.orders.show', $order));
+        $order->refresh();
+        $this->assertEquals('open', $order->status);
+        $this->assertEquals('occupied', $this->tableA->fresh()->status);
+        $this->assertEquals(64000, (float) $order->pendingBalance());
+        $this->assertTrue($order->hasEqualSplitPayments());
+
+        $plan = $order->equalSplitPlan();
+        $this->assertNotNull($plan);
+        $this->assertEquals(3, $plan['total_parts']);
+        $this->assertEquals(1, $plan['paid_parts']);
+        $this->assertEquals(2, $plan['remaining_parts']);
+        $this->assertEquals(32000, (float) $plan['quota_amount']);
+
+        // Pago Parte 2/3 ($32.000)
+        $payload2 = [
+            'split_mode' => 'equal',
+            'equal_parts_total' => 2,
+            'equal_parts_paying' => 1,
+            'payments' => [
+                [
+                    'method' => 'cash',
+                    'amount' => 32000,
+                    'cash_received' => 32000,
+                ],
+            ],
+        ];
+
+        $res2 = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), $payload2);
+
+        $res2->assertRedirect(route('restaurant.orders.show', $order));
+        $order->refresh();
+        $this->assertEquals('open', $order->status);
+        $this->assertEquals('occupied', $this->tableA->fresh()->status);
+        $this->assertEquals(32000, (float) $order->pendingBalance());
+
+        $plan2 = $order->equalSplitPlan();
+        $this->assertNotNull($plan2);
+        $this->assertEquals(3, $plan2['total_parts']);
+        $this->assertEquals(2, $plan2['paid_parts']);
+        $this->assertEquals(1, $plan2['remaining_parts']);
+        $this->assertEquals(32000, (float) $plan2['quota_amount']);
+
+        // Pago Parte 3/3 (Última cuota de $32.000)
+        $payload3 = [
+            'split_mode' => 'equal',
+            'equal_parts_total' => 1,
+            'equal_parts_paying' => 1,
+            'payments' => [
+                [
+                    'method' => 'cash',
+                    'amount' => 32000,
+                    'cash_received' => 32000,
+                ],
+            ],
+        ];
+
+        $res3 = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), $payload3);
+
+        $res3->assertRedirect(route('restaurant.orders.show', $order));
+        $order->refresh();
+        $this->assertEquals('billed', $order->status);
+        $this->assertNotNull($order->closed_at);
+        $this->assertEquals('available', $this->tableA->fresh()->status);
+        $this->assertEquals(0, (float) $order->pendingBalance());
+    }
+
+    public function test_cannot_delete_or_cancel_items_when_order_has_equal_split_payments(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'table_id' => $this->tableA->id,
+            'user_id' => $this->adminA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-BLOCKED-001',
+            'status' => 'open',
+            'total' => 50000,
+        ]);
+
+        $item = RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishPasta->id,
+            'unit_price' => 25000,
+            'quantity' => 2,
+            'subtotal' => 50000,
+            'payment_status' => 'pending',
+            'status' => 'served',
+        ]);
+
+        // Registrar un cobro en partes iguales
+        $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'equal',
+                'equal_parts_total' => 2,
+                'equal_parts_paying' => 1,
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 25000,
+                        'cash_received' => 25000,
+                    ],
+                ],
+            ]);
+
+        // Intentar eliminar el plato
+        $response = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->delete(route('restaurant.orders.items.destroy', [$order, $item]), [
+                'reason' => 'Cliente canceló consumo',
+                'quantity_to_remove' => 2,
+            ]);
+
+        $response->assertSessionHasErrors(['item']);
+        $item->refresh();
+        $this->assertNotEquals('cancelled', $item->status);
+    }
+
+    public function test_auto_closure_and_table_release_when_last_pending_item_is_cancelled_on_partially_paid_order(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'table_id' => $this->tableA->id,
+            'user_id' => $this->adminA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-AUTO-CLOSE-001',
+            'status' => 'open',
+            'total' => 33000,
+        ]);
+
+        $item1 = RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishPasta->id,
+            'unit_price' => 15000,
+            'quantity' => 1,
+            'subtotal' => 15000,
+            'payment_status' => 'pending',
+            'status' => 'served',
+        ]);
+
+        $item2 = RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishLomo->id,
+            'unit_price' => 18000,
+            'quantity' => 1,
+            'subtotal' => 18000,
+            'payment_status' => 'pending',
+            'status' => 'served',
+        ]);
+
+        // Pagar parcialmente solo el ítem 1 mediante división de ítems
+        $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'items',
+                'items' => [$item1->id],
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 15000,
+                        'cash_received' => 15000,
+                    ],
+                ],
+            ]);
+
+        $order->refresh();
+        $this->assertEquals('open', $order->status);
+        $this->assertEquals(18000, (float) $order->pendingBalance());
+        $this->assertEquals('occupied', $this->tableA->fresh()->status);
+
+        // Cancelar el ítem 2 (el único ítem pendiente no pagado)
+        $delRes = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->delete(route('restaurant.orders.items.destroy', [$order, $item2]), [
+                'reason' => 'Cliente canceló el plato pendiente',
+                'quantity_to_remove' => 1,
+            ]);
+
+        $delRes->assertRedirect(route('restaurant.orders.show', $order));
+
+        $order->refresh();
+        $this->assertEquals('billed', $order->status);
+        $this->assertNotNull($order->closed_at);
+        $this->assertEquals(0, (float) $order->pendingBalance());
+        $this->assertEquals('available', $this->tableA->fresh()->status);
+        $this->assertStringContainsString('Comanda cerrada y mesa liberada automáticamente tras anularse el último ítem pendiente', $order->notes);
+    }
+
+    public function test_finalize_zero_balance_endpoint_closes_order_and_frees_table(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'table_id' => $this->tableA->id,
+            'user_id' => $this->adminA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-ZERO-001',
+            'status' => 'open',
+            'total' => 25000,
+        ]);
+
+        // Ítem ya pagado para que el saldo pendiente sea $0
+        RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->dishPasta->id,
+            'unit_price' => 25000,
+            'quantity' => 1,
+            'subtotal' => 25000,
+            'payment_status' => 'paid',
+            'status' => 'served',
+        ]);
+
+        $this->assertEquals(0, (float) $order->pendingBalance());
+        $this->assertEquals('open', $order->status);
+
+        $res = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.finalize-zero-balance', $order));
+
+        $res->assertRedirect(route('restaurant.orders.show', $order));
+        $res->assertSessionHas('success');
+
+        $order->refresh();
+        $this->assertEquals('billed', $order->status);
+        $this->assertNotNull($order->closed_at);
+        $this->assertEquals('available', $this->tableA->fresh()->status);
+        $this->assertStringContainsString('Comanda finalizada y mesa liberada (saldo pendiente $0)', $order->notes);
+    }
 }
 

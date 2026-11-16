@@ -481,6 +481,12 @@ class RestaurantOrderService
             ]);
         }
 
+        if ($order->hasEqualSplitPayments()) {
+            throw ValidationException::withMessages([
+                'item' => 'No se puede eliminar este plato porque la comanda ya registra pagos parciales sobre la cuenta dividida.',
+            ]);
+        }
+
         return DB::transaction(function () use ($order, $item, $reason, $admin, $quantityToRemove) {
             $lockedItem = RestaurantOrderItem::lockForUpdate()->findOrFail($item->id);
             $lockedOrder = RestaurantOrder::lockForUpdate()->findOrFail($order->id);
@@ -488,6 +494,12 @@ class RestaurantOrderService
             if (! $lockedOrder->canBeModified()) {
                 throw ValidationException::withMessages([
                     'order' => 'No se pueden eliminar platos de una comanda que ya fue cobrada, facturada o anulada.',
+                ]);
+            }
+
+            if ($lockedOrder->hasEqualSplitPayments()) {
+                throw ValidationException::withMessages([
+                    'item' => 'No se puede eliminar este plato porque la comanda ya registra pagos parciales sobre la cuenta dividida.',
                 ]);
             }
 
@@ -505,6 +517,13 @@ class RestaurantOrderService
 
             $currentQty = (float) $lockedItem->quantity;
             $qtyToRemove = $quantityToRemove !== null ? (float) $quantityToRemove : $currentQty;
+
+            $activeItemsSubtotalAfter = round($lockedOrder->itemsSubtotal() - ($qtyToRemove * (float) $lockedItem->unit_price), 2);
+            if ($activeItemsSubtotalAfter < (float) $lockedOrder->paidAmount()) {
+                throw ValidationException::withMessages([
+                    'item' => 'No se puede eliminar este plato porque el total de consumos quedaría por debajo del monto ya facturado.',
+                ]);
+            }
 
             if ($qtyToRemove <= 0) {
                 throw ValidationException::withMessages([
@@ -559,6 +578,58 @@ class RestaurantOrderService
 
             // 3. Recalcular la comanda
             $lockedOrder->recalculateTotals();
+
+            // 4. Cierre automático y liberación de mesa si ya se facturó previamente y no queda saldo pendiente (Caso ORD-0023)
+            $paidAmount = (float) $lockedOrder->paidAmount();
+            $pendingBalance = (float) $lockedOrder->pendingBalance();
+
+            if ($paidAmount > 0 && $pendingBalance <= 0.01) {
+                $now = now();
+                $timestamp = now('America/Bogota')->format('d/m/Y H:i');
+
+                // Asegurar descuento de stock de productos estándar en ítems ya pagados
+                $paidItems = $lockedOrder->items()
+                    ->where('status', '!=', 'cancelled')
+                    ->where('payment_status', 'paid')
+                    ->get();
+
+                foreach ($paidItems as $pItem) {
+                    if ($pItem->product && $pItem->product->isStandard()) {
+                        $movementExists = InventoryMovement::where('product_id', $pItem->product_id)
+                            ->where('reason', 'like', "%Comanda {$lockedOrder->order_number}%")
+                            ->exists();
+
+                        if (! $movementExists) {
+                            $this->inventoryService->registerMovement(
+                                product: $pItem->product,
+                                type: InventoryMovement::TYPE_EXIT,
+                                quantity: $pItem->quantity,
+                                reason: "Venta comanda #{$lockedOrder->order_number} cerrada tras anulación de ítems pendientes",
+                                userId: $admin->id,
+                            );
+                        }
+                    }
+                }
+
+                $existingNotes = $lockedOrder->notes ? trim($lockedOrder->notes) . "\n" : '';
+                $auditNote = "[AUDITORÍA] {$timestamp} — Comanda cerrada y mesa liberada automáticamente tras anularse el último ítem pendiente (consumos previos ya facturados).";
+
+                $lockedOrder->update([
+                    'status' => 'billed',
+                    'closed_at' => $now,
+                    'notes' => mb_substr($existingNotes . $auditNote, 0, 500),
+                ]);
+
+                if ($lockedOrder->table_id) {
+                    $table = RestaurantTable::where('business_id', $lockedOrder->business_id)
+                        ->lockForUpdate()
+                        ->find($lockedOrder->table_id);
+
+                    if ($table) {
+                        $table->update(['status' => 'available']);
+                    }
+                }
+            }
 
             return $lockedOrder->fresh(['items.product', 'table', 'user', 'customer']);
         });
@@ -648,6 +719,79 @@ class RestaurantOrderService
             ]);
 
             return $lockedOrder->fresh(['items.product', 'table', 'user', 'customer']);
+        });
+    }
+
+    /**
+     * Finaliza de forma segura una comanda cuyo saldo pendiente es $0 y libera la mesa asociada.
+     *
+     * @throws ValidationException
+     */
+    public function finalizeOrderWithZeroBalance(RestaurantOrder $order, ?User $user = null): RestaurantOrder
+    {
+        return DB::transaction(function () use ($order, $user) {
+            $lockedOrder = RestaurantOrder::where('business_id', $order->business_id)
+                ->lockForUpdate()
+                ->findOrFail($order->id);
+
+            if (! $lockedOrder->isOpen()) {
+                return $lockedOrder;
+            }
+
+            if ($lockedOrder->pendingBalance() > 0.05) {
+                throw ValidationException::withMessages([
+                    'order' => 'No se puede finalizar la comanda porque aún presenta saldo pendiente de cobro.',
+                ]);
+            }
+
+            $now = now();
+            $timestamp = now('America/Bogota')->format('d/m/Y H:i');
+            $userName = $user?->name ?? 'Sistema';
+
+            // Asegurar descuento de inventario en ítems pagados de productos estándar
+            $paidItems = $lockedOrder->items()
+                ->where('status', '!=', 'cancelled')
+                ->where('payment_status', 'paid')
+                ->get();
+
+            foreach ($paidItems as $item) {
+                if ($item->product && $item->product->isStandard()) {
+                    $movementExists = InventoryMovement::where('product_id', $item->product_id)
+                        ->where('reason', 'like', "%Comanda {$lockedOrder->order_number}%")
+                        ->exists();
+
+                    if (! $movementExists) {
+                        $this->inventoryService->registerMovement(
+                            product: $item->product,
+                            type: InventoryMovement::TYPE_EXIT,
+                            quantity: $item->quantity,
+                            reason: "Cierre comanda #{$lockedOrder->order_number}",
+                            userId: $user?->id ?? $lockedOrder->user_id,
+                        );
+                    }
+                }
+            }
+
+            $existingNotes = $lockedOrder->notes ? trim($lockedOrder->notes) . "\n" : '';
+            $auditNote = "[AUDITORÍA] {$timestamp} — Comanda finalizada y mesa liberada (saldo pendiente $0). Registrado en caja por: {$userName}.";
+
+            $lockedOrder->update([
+                'status' => 'billed',
+                'closed_at' => $now,
+                'notes' => mb_substr($existingNotes . $auditNote, 0, 500),
+            ]);
+
+            if ($lockedOrder->table_id) {
+                $table = RestaurantTable::where('business_id', $lockedOrder->business_id)
+                    ->lockForUpdate()
+                    ->find($lockedOrder->table_id);
+
+                if ($table) {
+                    $table->update(['status' => 'available']);
+                }
+            }
+
+            return $lockedOrder->fresh(['table', 'items.product', 'sales']);
         });
     }
 
@@ -836,14 +980,20 @@ class RestaurantOrderService
             throw new \RuntimeException('No hay un usuario autenticado para registrar el cobro.');
         }
 
-        $rawItemIds = (array) ($input['items'] ?? []);
-        if (empty($rawItemIds)) {
-            throw ValidationException::withMessages([
-                'items' => 'Debe seleccionar al menos un plato para liquidar.',
-            ]);
+        $splitMode = $input['split_mode'] ?? 'items';
+
+        if ($splitMode !== 'equal') {
+            $rawItemIds = (array) ($input['items'] ?? []);
+            if (empty($rawItemIds)) {
+                throw ValidationException::withMessages([
+                    'items' => 'Debe seleccionar al menos un plato para liquidar.',
+                ]);
+            }
+        } else {
+            $rawItemIds = [];
         }
 
-        return DB::transaction(function () use ($order, $input, $rawItemIds, $user) {
+        return DB::transaction(function () use ($order, $input, $rawItemIds, $user, $splitMode) {
             // 1. Multi-Tenant y Bloqueo Pesimista de la Orden
             $lockedOrder = RestaurantOrder::where('business_id', $order->business_id)
                 ->lockForUpdate()
@@ -855,40 +1005,140 @@ class RestaurantOrderService
                 ]);
             }
 
-            // 2. Bloquear y validar los ítems seleccionados
-            $itemIds = array_values(array_unique($rawItemIds));
-            $lockedItems = RestaurantOrderItem::where('business_id', $lockedOrder->business_id)
-                ->where('order_id', $lockedOrder->id)
-                ->whereIn('id', $itemIds)
-                ->lockForUpdate()
-                ->get();
+            $isEqualMode = ($splitMode === 'equal');
+            $lockedItems = collect();
+            $pendingItems = collect();
+            $orderItems = collect();
+            $itemsPayingMap = [];
+            $partsTotal = 2;
+            $partsPaying = 1;
+            $totalOrderSubtotal = 0.00;
+            $alreadyPaid = 0.00;
+            $pendingSubtotal = 0.00;
 
-            if ($lockedItems->count() !== count($itemIds)) {
-                throw ValidationException::withMessages([
-                    'items' => 'Uno o más platos seleccionados no pertenecen a esta comanda o al negocio.',
-                ]);
-            }
+            if ($isEqualMode) {
+                // Modo Partes Iguales: Bloquear todos los ítems activos de la comanda
+                $orderItems = RestaurantOrderItem::where('business_id', $lockedOrder->business_id)
+                    ->where('order_id', $lockedOrder->id)
+                    ->where('status', '!=', 'cancelled')
+                    ->lockForUpdate()
+                    ->get();
 
-            foreach ($lockedItems as $item) {
-                if ($item->payment_status !== 'pending') {
+                $pendingItems = $orderItems->where('payment_status', 'pending');
+
+                if ($pendingItems->isEmpty()) {
                     throw ValidationException::withMessages([
-                        'items' => "El plato '{$item->product?->name}' ya fue pagado previamente.",
+                        'order' => 'No hay consumos pendientes para liquidar en esta comanda.',
                     ]);
                 }
-                if ($item->status === 'cancelled') {
+
+                $activePlan = $lockedOrder->equalSplitPlan();
+                $inputPartsTotal = max(1, (int) ($input['equal_parts_total'] ?? 2));
+                $partsPaying = max(1, min($inputPartsTotal, (int) ($input['equal_parts_paying'] ?? 1)));
+
+                $totalOrderSubtotal = round((float) $orderItems->sum('subtotal'), 2);
+                $alreadyPaid = (float) $lockedOrder->paidAmount();
+                $pendingSubtotal = (float) $lockedOrder->pendingItemsSubtotal();
+
+                if ($activePlan !== null && ($inputPartsTotal === $activePlan['remaining_parts'] || $inputPartsTotal === $activePlan['total_parts'])) {
+                    // Continuidad del plan activo (ej: 2 partes restantes de $32.000)
+                    $partsTotal = $activePlan['total_parts'];
+                    $currentPart = $activePlan['paid_parts'] + $partsPaying;
+
+                    if ($partsPaying >= $activePlan['remaining_parts']) {
+                        $subtotal = $pendingSubtotal;
+                    } else {
+                        $subtotal = round($activePlan['quota_amount'] * $partsPaying, 2);
+                    }
+                } else {
+                    // Nueva partición o ajuste sobre el saldo actual
+                    $partsTotal = max(1, $inputPartsTotal);
+                    $partsPaying = max(1, min($partsTotal, (int) ($input['equal_parts_paying'] ?? 1)));
+                    $currentPart = $partsPaying;
+
+                    if ($partsPaying === $partsTotal) {
+                        $subtotal = $pendingSubtotal;
+                    } else {
+                        $subtotal = round(($pendingSubtotal / $partsTotal) * $partsPaying, 2);
+                    }
+                }
+
+                if (abs($pendingSubtotal - $subtotal) <= 5.0 || $subtotal > $pendingSubtotal) {
+                    $subtotal = $pendingSubtotal;
+                }
+
+                if ($subtotal <= 0) {
                     throw ValidationException::withMessages([
-                        'items' => "El plato '{$item->product?->name}' se encuentra anulado y no puede cobrarse.",
+                        'order' => 'El monto a liquidar en esta fracción debe ser mayor a cero.',
                     ]);
                 }
-            }
+            } else {
+                // Modo Por Platos / Ítems: Bloquear y validar los ítems seleccionados
+                $itemIds = array_values(array_unique($rawItemIds));
+                $lockedItems = RestaurantOrderItem::where('business_id', $lockedOrder->business_id)
+                    ->where('order_id', $lockedOrder->id)
+                    ->whereIn('id', $itemIds)
+                    ->lockForUpdate()
+                    ->get();
 
-            // 3. Cálculo Financiero Autoritativo con Descuento, Propina (10%) e INC (8%)
-            $subtotal = round((float) $lockedItems->sum('subtotal'), 2);
+                if ($lockedItems->count() !== count($itemIds)) {
+                    throw ValidationException::withMessages([
+                        'items' => 'Uno o más platos seleccionados no pertenecen a esta comanda o al negocio.',
+                    ]);
+                }
 
-            if ($subtotal <= 0) {
-                throw ValidationException::withMessages([
-                    'items' => 'El total de los consumos seleccionados debe ser mayor a cero.',
-                ]);
+                $itemQuantities = is_array($input['item_quantities'] ?? null) ? $input['item_quantities'] : [];
+                $rawItemCounts = is_array($rawItemIds) ? array_count_values(array_map('intval', $rawItemIds)) : [];
+
+                $itemsPayingMap = [];
+                $calculatedSubtotal = 0.0;
+
+                foreach ($lockedItems as $item) {
+                    if ($item->payment_status !== 'pending') {
+                        throw ValidationException::withMessages([
+                            'items' => "El plato '{$item->product?->name}' ya fue pagado previamente.",
+                        ]);
+                    }
+                    if ($item->status === 'cancelled') {
+                        throw ValidationException::withMessages([
+                            'items' => "El plato '{$item->product?->name}' se encuentra anulado y no puede cobrarse.",
+                        ]);
+                    }
+
+                    $currentQty = (float) $item->quantity;
+                    if (isset($itemQuantities[$item->id]) && is_numeric($itemQuantities[$item->id])) {
+                        $qtyToPay = min($currentQty, max(0.001, (float) $itemQuantities[$item->id]));
+                    } elseif (isset($rawItemCounts[$item->id]) && $rawItemCounts[$item->id] > 1) {
+                        $qtyToPay = min($currentQty, (float) $rawItemCounts[$item->id]);
+                    } else {
+                        // Fallback legacy: pagar la totalidad de unidades del ítem
+                        $qtyToPay = $currentQty;
+                    }
+
+                    if ($qtyToPay <= 0) {
+                        throw ValidationException::withMessages([
+                            'items' => "La cantidad a pagar para el plato '{$item->product?->name}' debe ser mayor a cero.",
+                        ]);
+                    }
+
+                    $itemPayingSubtotal = round($qtyToPay * (float) $item->unit_price, 2);
+                    $calculatedSubtotal += $itemPayingSubtotal;
+
+                    $itemsPayingMap[$item->id] = [
+                        'item' => $item,
+                        'qty_to_pay' => $qtyToPay,
+                        'unit_price' => (float) $item->unit_price,
+                        'subtotal' => $itemPayingSubtotal,
+                    ];
+                }
+
+                $subtotal = round($calculatedSubtotal, 2);
+
+                if ($subtotal <= 0) {
+                    throw ValidationException::withMessages([
+                        'items' => 'El total de los consumos seleccionados debe ser mayor a cero.',
+                    ]);
+                }
             }
 
             $discountPercentage = max(0, min(100, (float) ($input['discount_percentage'] ?? 0)));
@@ -1059,9 +1309,15 @@ class RestaurantOrderService
             $invoiceNumber = $this->generateInvoiceNumber($lockedOrder->business_id);
             $derivedPaymentMethod = count($payments) > 1 ? 'mixed' : $payments[0]['method'];
 
+            $defaultNotes = $isEqualMode
+                ? (isset($currentPart)
+                    ? "Pago de cuenta dividida (Parte {$currentPart}/{$partsTotal}) en comanda {$lockedOrder->order_number}"
+                    : "Pago de cuenta dividida (Parte {$partsPaying}/{$partsTotal}) en comanda {$lockedOrder->order_number}")
+                : "Pago parcial de platos en comanda {$lockedOrder->order_number}";
+
             $baseNotes = ! empty($input['notes'])
                 ? strip_tags(trim((string) $input['notes']))
-                : "Pago parcial de platos en comanda {$lockedOrder->order_number}";
+                : $defaultNotes;
 
             $cleanOrderNotes = $lockedOrder->clean_notes;
             if ($cleanOrderNotes) {
@@ -1070,7 +1326,7 @@ class RestaurantOrderService
                         ? "{$baseNotes} — Nota: {$cleanOrderNotes}"
                         : $baseNotes;
                 } else {
-                    $notes = "Pago parcial de platos en comanda {$lockedOrder->order_number} — Nota: {$cleanOrderNotes}";
+                    $notes = "{$defaultNotes} — Nota: {$cleanOrderNotes}";
                 }
             } else {
                 $notes = $baseNotes;
@@ -1111,37 +1367,194 @@ class RestaurantOrderService
                 ]);
             }
 
-            // 8. Crear detalles de venta y descontar stock si es producto estándar
-            foreach ($lockedItems as $item) {
+            if ($isEqualMode) {
+                // 8. Crear detalles de venta proporcionales para la fracción
+                $ratio = $totalOrderSubtotal > 0 ? ($subtotal / $totalOrderSubtotal) : 1.0;
+                $itemsForDetails = $orderItems;
+                $runningDetailSubtotal = 0.00;
+                $itemCount = $itemsForDetails->count();
+
+                foreach ($itemsForDetails->values() as $index => $item) {
+                    $isLast = ($index === $itemCount - 1);
+                    $detailQty = round((float) $item->quantity * $ratio, 3);
+                    if ($detailQty <= 0) {
+                        $detailQty = 1;
+                    }
+
+                    if ($isLast) {
+                        $detailSubtotal = round($subtotal - $runningDetailSubtotal, 2);
+                    } else {
+                        $detailSubtotal = round((float) $item->subtotal * $ratio, 2);
+                        $runningDetailSubtotal = round($runningDetailSubtotal + $detailSubtotal, 2);
+                    }
+
+                    SaleDetail::create([
+                        'sale_id' => $sale->id,
+                        'product_id' => $item->product_id,
+                        'quantity' => $detailQty,
+                        'unit_price' => $item->unit_price,
+                        'subtotal' => $detailSubtotal,
+                    ]);
+                }
+
+                // 9. Evaluación de Cierre de Comanda y Mesa en Partes Iguales
+                $newAlreadyPaid = round($alreadyPaid + $subtotal, 2);
+                $newPendingBalance = round(max(0.00, $totalOrderSubtotal - $newAlreadyPaid), 2);
+                $isFullyPaid = ($newPendingBalance <= 0.05);
+
+                $existingNotes = $lockedOrder->notes ? trim($lockedOrder->notes) . "\n" : '';
+                $timestamp = now('America/Bogota')->format('d/m/Y H:i');
+
+                if ($isFullyPaid) {
+                    $now = now();
+                    foreach ($pendingItems as $item) {
+                        $item->update([
+                            'payment_status' => 'paid',
+                            'paid_at' => $now,
+                            'payment_id' => $sale->id,
+                        ]);
+
+                        if ($item->product && $item->product->isStandard()) {
+                            $this->inventoryService->registerMovement(
+                                product: $item->product,
+                                type: InventoryMovement::TYPE_EXIT,
+                                quantity: $item->quantity,
+                                reason: "Venta división en partes iguales #{$invoiceNumber} (Comanda {$lockedOrder->order_number})",
+                                userId: $user->id,
+                                saleId: $sale->id,
+                            );
+                        }
+                    }
+
+                    $auditNote = "[AUDITORÍA] {$timestamp} — Comanda liquidada en su totalidad mediante división en partes iguales. Registrado en caja por: {$user->name}. Cobro final: $" . number_format($subtotal, 0, ',', '.') . ".";
+                    $lockedOrder->update([
+                        'status' => 'billed',
+                        'sale_id' => $sale->id,
+                        'closed_at' => $now,
+                        'notes' => mb_substr($existingNotes . $auditNote, 0, 500),
+                    ]);
+
+                    if ($lockedOrder->table_id) {
+                        $table = RestaurantTable::where('business_id', $lockedOrder->business_id)
+                            ->lockForUpdate()
+                            ->find($lockedOrder->table_id);
+
+                        if ($table) {
+                            $table->update(['status' => 'available']);
+                        }
+                    }
+                } else {
+                    $partLabel = isset($currentPart) ? "Parte {$currentPart}/{$partsTotal}" : "Parte {$partsPaying}/{$partsTotal}";
+                    $auditNote = "[AUDITORÍA] {$timestamp} — Cobro parcial ({$partLabel}) registrado en caja por: {$user->name} (Cliente: {$customerName}). Saldo restante: $" . number_format($newPendingBalance, 0, ',', '.') . ".";
+
+                    $lockedOrder->update([
+                        'status' => 'open',
+                        'notes' => mb_substr($existingNotes . $auditNote, 0, 500),
+                    ]);
+
+                    if ($lockedOrder->table_id) {
+                        $table = RestaurantTable::where('business_id', $lockedOrder->business_id)
+                            ->lockForUpdate()
+                            ->find($lockedOrder->table_id);
+
+                        if ($table && $table->status !== 'occupied') {
+                            $table->update(['status' => 'occupied']);
+                        }
+                    }
+                }
+
+                $totalCashReceived = array_sum(array_column($payments, 'cash_received'));
+                $totalChange = array_sum(array_column($payments, 'change_given'));
+
+                return [
+                    'split_mode' => 'equal',
+                    'parts_total' => $partsTotal,
+                    'parts_paying' => $partsPaying,
+                    'payment_id' => $sale->id,
+                    'sale' => $sale->load(['details.product', 'payments']),
+                    'split_total' => $totalToSettle,
+                    'subtotal' => $subtotal,
+                    'discount' => $discountAmount,
+                    'tip' => $tipAmount,
+                    'tax' => $taxAmount,
+                    'amount_received' => $totalCashReceived,
+                    'change' => $totalChange,
+                    'payment_method' => $derivedPaymentMethod,
+                    'items_count' => $pendingItems->count(),
+                    'is_fully_paid' => $isFullyPaid,
+                    'remaining_balance' => round($newPendingBalance, 2),
+                    'order' => $lockedOrder->fresh(['table', 'items.product', 'user', 'customer']),
+                ];
+            }
+
+            // 8. Crear detalles de venta y descontar stock si es producto estándar (Modo Por Platos)
+            $now = now();
+            foreach ($itemsPayingMap as $itemId => $itemData) {
+                /** @var RestaurantOrderItem $item */
+                $item = $itemData['item'];
+                $qtyToPay = $itemData['qty_to_pay'];
+                $itemSubtotal = $itemData['subtotal'];
+                $currentQty = (float) $item->quantity;
+
                 SaleDetail::create([
                     'sale_id' => $sale->id,
                     'product_id' => $item->product_id,
-                    'quantity' => $item->quantity,
-                    'unit_price' => $item->unit_price,
-                    'subtotal' => $item->subtotal,
+                    'quantity' => $qtyToPay,
+                    'unit_price' => $itemData['unit_price'],
+                    'subtotal' => $itemSubtotal,
                 ]);
 
                 if ($item->product && $item->product->isStandard()) {
                     $this->inventoryService->registerMovement(
                         product: $item->product,
                         type: InventoryMovement::TYPE_EXIT,
-                        quantity: $item->quantity,
+                        quantity: $qtyToPay,
                         reason: "Venta división de cuenta #{$invoiceNumber} (Comanda {$lockedOrder->order_number})",
                         userId: $user->id,
                         saleId: $sale->id,
                     );
                 }
+
+                // 9. Transición Atómica de Ítems a 'paid' (o partición si es pago parcial de cantidad)
+                if ($qtyToPay < $currentQty) {
+                    // Partición del ítem:
+                    // 1) Reducir la cantidad del ítem original que permanece 'pending'
+                    $remainingQty = round($currentQty - $qtyToPay, 3);
+                    $remainingSubtotal = round($remainingQty * (float) $item->unit_price, 2);
+                    $item->update([
+                        'quantity' => $remainingQty,
+                        'subtotal' => $remainingSubtotal,
+                    ]);
+
+                    // 2) Crear un nuevo RestaurantOrderItem con la porción pagada
+                    $newPaidItem = new RestaurantOrderItem([
+                        'order_id' => $lockedOrder->id,
+                        'product_id' => $item->product_id,
+                        'batch_number' => $item->batch_number,
+                        'quantity' => $qtyToPay,
+                        'unit_price' => $item->unit_price,
+                        'subtotal' => $itemSubtotal,
+                        'notes' => $item->notes,
+                        'status' => $item->status,
+                        'payment_status' => 'paid',
+                        'paid_at' => $now,
+                        'payment_id' => $sale->id,
+                        'printed_to_kitchen' => $item->printed_to_kitchen,
+                    ]);
+                    $newPaidItem->business_id = $lockedOrder->business_id;
+                    $newPaidItem->save();
+                } else {
+                    // Pago de la totalidad de unidades de esta línea
+                    $item->update([
+                        'payment_status' => 'paid',
+                        'paid_at' => $now,
+                        'payment_id' => $sale->id,
+                    ]);
+                }
             }
 
-            // 9. Transición Atómica de Ítems a 'paid'
-            $now = now();
-            foreach ($lockedItems as $item) {
-                $item->update([
-                    'payment_status' => 'paid',
-                    'paid_at' => $now,
-                    'payment_id' => $sale->id,
-                ]);
-            }
+            // Recalcular totales autoritativos de la orden
+            $lockedOrder->recalculateTotals();
 
             // 10. Evaluación de Cierre de Comanda y Mesa
             $pendingCount = $lockedOrder->items()
@@ -1155,7 +1568,7 @@ class RestaurantOrderService
 
             if ($isFullyPaid) {
                 // Comanda liquidada en su totalidad
-                $auditNote = "[AUDITORÍA] {$timestamp}: Comanda liquidada en su totalidad mediante división de cuenta por platos.";
+                $auditNote = "[AUDITORÍA] {$timestamp} — Comanda liquidada en su totalidad. Registrado en caja por: {$user->name}. Cobro final: $" . number_format($subtotal, 0, ',', '.') . ".";
                 $lockedOrder->update([
                     'status' => 'billed',
                     'sale_id' => $sale->id,
@@ -1179,8 +1592,11 @@ class RestaurantOrderService
                     ->where('status', '!=', 'cancelled')
                     ->sum('subtotal');
 
-                $itemNames = $lockedItems->map(fn ($i) => $i->product?->name ?? 'Ítem')->implode(', ');
-                $auditNote = "[AUDITORÍA] {$timestamp}: Pago parcial por {$user->name}. Platos cobrados: [{$itemNames}]. Saldo restante comanda: $" . number_format($remainingBalance, 0, ',', '.') . ".";
+                $itemNames = collect($itemsPayingMap)->map(function ($d) {
+                    $name = $d['item']->product?->name ?? 'Ítem';
+                    return $d['qty_to_pay'] > 1 ? "{$d['qty_to_pay']}x {$name}" : $name;
+                })->implode(', ');
+                $auditNote = "[AUDITORÍA] {$timestamp} — Cobro parcial de platos [{$itemNames}] registrado en caja por: {$user->name} (Cliente: {$customerName}). Saldo restante: $" . number_format($remainingBalance, 0, ',', '.') . ".";
 
                 $lockedOrder->update([
                     'status' => 'open',
@@ -1207,6 +1623,7 @@ class RestaurantOrderService
             $totalChange = array_sum(array_column($payments, 'change_given'));
 
             return [
+                'split_mode' => 'items',
                 'payment_id' => $sale->id,
                 'sale' => $sale->load(['details.product', 'payments']),
                 'split_total' => $totalToSettle,
@@ -1217,7 +1634,7 @@ class RestaurantOrderService
                 'amount_received' => $totalCashReceived,
                 'change' => $totalChange,
                 'payment_method' => $derivedPaymentMethod,
-                'items_count' => $lockedItems->count(),
+                'items_count' => count($itemsPayingMap),
                 'is_fully_paid' => $isFullyPaid,
                 'remaining_balance' => round($remainingBalance, 2),
                 'order' => $lockedOrder->fresh(['table', 'items.product', 'user', 'customer']),
@@ -1552,7 +1969,7 @@ class RestaurantOrderService
 
             // 9. Cierre y Liberación Atómica de la Comanda y Mesa
             $timestamp = now('America/Bogota')->format('d/m/Y H:i');
-            $auditNote = "[AUDITORÍA] {$timestamp}: Comanda cerrada y liquidada en su totalidad por {$user->name}. Cobro de saldo pendiente: $" . number_format($expectedTotalToSettle, 0, ',', '.') . ".";
+            $auditNote = "[AUDITORÍA] {$timestamp} — Comanda cerrada y liquidada en su totalidad. Registrado en caja por: {$user->name}. Cobro final: $" . number_format($expectedTotalToSettle, 0, ',', '.') . ".";
             $existingNotes = $lockedOrder->notes ? trim($lockedOrder->notes) . "\n" : '';
 
             $lockedOrder->update([

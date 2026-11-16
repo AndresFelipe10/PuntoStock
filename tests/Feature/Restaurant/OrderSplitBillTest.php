@@ -770,5 +770,241 @@ class OrderSplitBillTest extends TestCase
             'reference' => 'NEQUI-M445566',
         ]);
     }
+
+    public function test_can_split_multi_quantity_order_item_unit_by_unit_across_multiple_diners(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'user_id' => $this->employeeA->id,
+            'table_id' => $this->tableA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-TEST-MULTI-QTY',
+            'status' => 'open',
+            'subtotal' => 84000,
+            'tax' => 0,
+            'total' => 84000,
+        ]);
+
+        $itemMulti = RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->productBurger->id,
+            'quantity' => 3,
+            'unit_price' => 28000,
+            'subtotal' => 84000,
+            'payment_status' => 'pending',
+            'status' => 'served',
+        ]);
+
+        // 1. Verificar desglose unitario en la vista show (Und. 1/3, Und. 2/3, Und. 3/3)
+        $viewResponse = $this->actingAs($this->employeeA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('restaurant.orders.show', $order));
+
+        $viewResponse->assertOk();
+        $viewResponse->assertSee('Und. 1/3');
+        $viewResponse->assertSee('Und. 2/3');
+        $viewResponse->assertSee('Und. 3/3');
+        $viewResponse->assertSee('split_item_' . $itemMulti->id . '_1');
+        $viewResponse->assertSee('split_item_' . $itemMulti->id . '_2');
+        $viewResponse->assertSee('split_item_' . $itemMulti->id . '_3');
+
+        // 2. Comensal 1 paga 1 unidad ($28.000)
+        $pay1Response = $this->actingAs($this->employeeA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'items',
+                'items' => [$itemMulti->id],
+                'item_quantities' => [
+                    $itemMulti->id => 1,
+                ],
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 28000,
+                        'cash_received' => 30000,
+                    ],
+                ],
+            ]);
+
+        $pay1Response->assertRedirect(route('restaurant.orders.show', $order));
+
+        // Verificar partición atómica en base de datos
+        // Debe existir 1 ítem pagado de cantidad 1 ($28.000)
+        $this->assertDatabaseHas('restaurant_order_items', [
+            'order_id' => $order->id,
+            'product_id' => $this->productBurger->id,
+            'quantity' => 1,
+            'subtotal' => 28000,
+            'payment_status' => 'paid',
+        ]);
+
+        // El ítem pendiente debe quedar con cantidad 2 ($56.000)
+        $this->assertDatabaseHas('restaurant_order_items', [
+            'order_id' => $order->id,
+            'product_id' => $this->productBurger->id,
+            'quantity' => 2,
+            'subtotal' => 56000,
+            'payment_status' => 'pending',
+        ]);
+
+        // La orden debe mantenerse open y la mesa occupied
+        $this->assertEquals('open', $order->fresh()->status);
+        $this->assertEquals('occupied', $this->tableA->fresh()->status);
+
+        // 3. Comensal 2 paga las 2 unidades restantes ($56.000)
+        $pendingItem = RestaurantOrderItem::where('order_id', $order->id)
+            ->where('payment_status', 'pending')
+            ->firstOrFail();
+
+        $pay2Response = $this->actingAs($this->employeeA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'items',
+                'items' => [$pendingItem->id],
+                'item_quantities' => [
+                    $pendingItem->id => 2,
+                ],
+                'payments' => [
+                    [
+                        'method' => 'card',
+                        'amount' => 56000,
+                    ],
+                ],
+            ]);
+
+        $pay2Response->assertRedirect(route('restaurant.orders.show', $order));
+
+        // Verificar que no queden ítems pendientes
+        $this->assertEquals(0, $order->unpaidItems()->count());
+
+        // La orden debe cerrarse a billed y la mesa liberarse a available
+        $this->assertEquals('billed', $order->fresh()->status);
+        $this->assertEquals('available', $this->tableA->fresh()->status);
+    }
+
+    public function test_print_split_precount_reflects_partial_item_quantities(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'user_id' => $this->employeeA->id,
+            'table_id' => $this->tableA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-TEST-PRECOUNT-QTY',
+            'status' => 'open',
+            'subtotal' => 84000,
+            'tax' => 0,
+            'total' => 84000,
+        ]);
+
+        $itemMulti = RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->productBurger->id,
+            'quantity' => 3,
+            'unit_price' => 28000,
+            'subtotal' => 84000,
+            'payment_status' => 'pending',
+            'status' => 'served',
+        ]);
+
+        $response = $this->actingAs($this->employeeA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('restaurant.orders.print-split-precount', [
+                'order' => $order,
+                'split_mode' => 'items',
+                'items' => [$itemMulti->id],
+                'item_quantities' => [
+                    $itemMulti->id => 1,
+                ],
+            ]));
+
+        $response->assertOk();
+        $response->assertSee('Hamburguesa Especial');
+        $response->assertSee('$28.000');
+    }
+
+    public function test_can_split_multi_quantity_standard_inventory_item_unit_by_unit_and_decrements_stock(): void
+    {
+        $initialStock = (float) $this->productBeer->fresh()->stock;
+
+        $order = RestaurantOrder::create([
+            'business_id' => $this->businessA->id,
+            'user_id' => $this->employeeA->id,
+            'table_id' => $this->tableA->id,
+            'order_type' => 'table',
+            'order_number' => 'ORD-TEST-BEER-MULTI',
+            'status' => 'open',
+            'subtotal' => 24000,
+            'tax' => 0,
+            'total' => 24000,
+        ]);
+
+        $itemBeer = RestaurantOrderItem::create([
+            'business_id' => $this->businessA->id,
+            'order_id' => $order->id,
+            'product_id' => $this->productBeer->id,
+            'quantity' => 3,
+            'unit_price' => 8000,
+            'subtotal' => 24000,
+            'payment_status' => 'pending',
+            'status' => 'served',
+        ]);
+
+        // Comensal 1 paga 1 cerveza ($8.000)
+        $this->actingAs($this->employeeA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'items',
+                'items' => [$itemBeer->id],
+                'item_quantities' => [
+                    $itemBeer->id => 1,
+                ],
+                'payments' => [
+                    [
+                        'method' => 'cash',
+                        'amount' => 8000,
+                        'cash_received' => 10000,
+                    ],
+                ],
+            ])
+            ->assertRedirect(route('restaurant.orders.show', $order));
+
+        // El stock debe descontarse en exactamente 1 unidad
+        $this->assertEquals($initialStock - 1, (float) $this->productBeer->fresh()->stock);
+
+        // El ítem pendiente debe quedar con 2 unidades ($16.000)
+        $pendingBeer = RestaurantOrderItem::where('order_id', $order->id)
+            ->where('payment_status', 'pending')
+            ->firstOrFail();
+        $this->assertEquals(2, (float) $pendingBeer->quantity);
+        $this->assertEquals(16000, (float) $pendingBeer->subtotal);
+
+        // Comensal 2 paga las 2 cervezas restantes ($16.000)
+        $this->actingAs($this->employeeA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('restaurant.orders.split-payment', $order), [
+                'split_mode' => 'items',
+                'items' => [$pendingBeer->id],
+                'item_quantities' => [
+                    $pendingBeer->id => 2,
+                ],
+                'payments' => [
+                    [
+                        'method' => 'transfer',
+                        'amount' => 16000,
+                        'reference' => 'TRANSF-001',
+                    ],
+                ],
+            ])
+            ->assertRedirect(route('restaurant.orders.show', $order));
+
+        // El stock total descontado debe ser 3 unidades
+        $this->assertEquals($initialStock - 3, (float) $this->productBeer->fresh()->stock);
+
+        // La orden debe estar billed y la mesa available
+        $this->assertEquals('billed', $order->fresh()->status);
+        $this->assertEquals('available', $this->tableA->fresh()->status);
+    }
 }
 

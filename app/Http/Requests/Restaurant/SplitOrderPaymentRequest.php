@@ -45,7 +45,19 @@ class SplitOrderPaymentRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
-        // 1. Limpieza de efectivo recibido y monto si vienen en formato moneda COP
+        // 1. Detección y normalización del modo de división
+        if (! $this->has('split_mode')) {
+            $this->merge(['split_mode' => $this->has('equal_parts_total') ? 'equal' : 'items']);
+        }
+
+        // Sincronización bidireccional entre 'items' e 'item_ids'
+        if (! $this->has('items') && $this->has('item_ids')) {
+            $this->merge(['items' => $this->input('item_ids')]);
+        } elseif ($this->has('items') && ! $this->has('item_ids')) {
+            $this->merge(['item_ids' => array_values(array_unique(array_filter((array) $this->input('items'), 'is_numeric')))]);
+        }
+
+        // 2. Limpieza de efectivo recibido y monto si vienen en formato moneda COP
         if ($this->has('cash_received')) {
             $this->merge(['cash_received' => $this->normalizeCopMoney($this->input('cash_received'))]);
         }
@@ -53,7 +65,7 @@ class SplitOrderPaymentRequest extends FormRequest
             $this->merge(['amount' => $this->normalizeCopMoney($this->input('amount'))]);
         }
 
-        // 2. Normalizar billeteras electrónicas hacia 'transfer' en payment_method y reference legacy
+        // 3. Normalizar billeteras electrónicas hacia 'transfer' en payment_method y reference legacy
         if ($this->filled('payment_method')) {
             $rawMethod = strtolower($this->input('payment_method'));
             if (in_array($rawMethod, ['nequi', 'daviplata'], true)) {
@@ -65,31 +77,76 @@ class SplitOrderPaymentRequest extends FormRequest
             }
         }
 
-        // 3. Compatibilidad hacia atrás: si no viene el arreglo 'payments', construirlo desde payment_method
+        // 4. Compatibilidad hacia atrás: si no viene el arreglo 'payments', construirlo desde payment_method
         if (! $this->has('payments') && $this->filled('payment_method')) {
             $method = $this->input('payment_method');
             $received = $this->input('cash_received');
             $ref = $this->input('reference');
             $amt = $this->input('amount');
 
-            // Si no se especificó un monto explícito en la llamada de método único, calcular subtotal de ítems
-            // filtrando autoritativamente por orden de la ruta, tenant activo, estado pendiente y no cancelado
-            if ($amt === null && $this->has('items') && is_array($this->input('items'))) {
+            // Si no se especificó un monto explícito en la llamada de método único, calcular subtotal
+            if ($amt === null) {
                 $order = $this->route('order');
-                $orderId = $order instanceof RestaurantOrder ? $order->id : (is_numeric($order) ? (int) $order : null);
+                $orderModel = $order instanceof RestaurantOrder ? $order : (is_numeric($order) ? RestaurantOrder::find((int) $order) : null);
                 $businessId = (int) (session('current_business_id') ?? $this->user()?->business_id);
 
-                $query = RestaurantOrderItem::whereIn('id', $this->input('items'))
-                    ->where('business_id', $businessId)
-                    ->where('payment_status', 'pending')
-                    ->where('status', '!=', 'cancelled');
+                if ($this->input('split_mode') === 'equal' && $orderModel) {
+                    $activePlan = $orderModel->equalSplitPlan();
+                    $inputPartsTotal = max(1, (int) ($this->input('equal_parts_total') ?? 2));
+                    $partsPaying = max(1, min($inputPartsTotal, (int) ($this->input('equal_parts_paying') ?? 1)));
+                    $pendingSubtotal = (float) $orderModel->pendingItemsSubtotal();
 
-                if ($orderId) {
-                    $query->where('order_id', $orderId);
+                    if ($activePlan !== null && ($inputPartsTotal === $activePlan['remaining_parts'] || $inputPartsTotal === $activePlan['total_parts'])) {
+                        if ($partsPaying >= $activePlan['remaining_parts']) {
+                            $share = $pendingSubtotal;
+                        } else {
+                            $share = round($activePlan['quota_amount'] * $partsPaying, 2);
+                        }
+                    } else {
+                        $partsTotal = max(1, $inputPartsTotal);
+                        $partsPaying = max(1, min($partsTotal, (int) ($this->input('equal_parts_paying') ?? 1)));
+                        if ($partsPaying === $partsTotal) {
+                            $share = $pendingSubtotal;
+                        } else {
+                            $share = round(($pendingSubtotal / $partsTotal) * $partsPaying, 2);
+                        }
+                    }
+
+                    if ($partsPaying === $inputPartsTotal || abs($pendingSubtotal - $share) <= 5.0 || $share > $pendingSubtotal) {
+                        $share = $pendingSubtotal;
+                    }
+                    $amt = $share > 0 ? $share : 0.01;
+                } elseif (($this->has('items') && is_array($this->input('items'))) || ($this->has('item_ids') && is_array($this->input('item_ids')))) {
+                    $rawItems = $this->input('items') ?? $this->input('item_ids');
+                    $uniqueIds = array_values(array_unique(array_filter((array) $rawItems, 'is_numeric')));
+                    $itemQuantities = $this->input('item_quantities', []);
+
+                    $query = RestaurantOrderItem::whereIn('id', $uniqueIds)
+                        ->where('business_id', $businessId)
+                        ->where('payment_status', 'pending')
+                        ->where('status', '!=', 'cancelled');
+
+                    if ($orderModel) {
+                        $query->where('order_id', $orderModel->id);
+                    }
+
+                    $dbItems = $query->get();
+                    $itemsSubtotal = 0.0;
+                    $itemCounts = is_array($rawItems) ? array_count_values(array_map('intval', $rawItems)) : [];
+
+                    foreach ($dbItems as $dbItem) {
+                        if (isset($itemQuantities[$dbItem->id]) && is_numeric($itemQuantities[$dbItem->id])) {
+                            $qtyToPay = min((float) $dbItem->quantity, max(0.001, (float) $itemQuantities[$dbItem->id]));
+                        } elseif (isset($itemCounts[$dbItem->id]) && $itemCounts[$dbItem->id] > 1) {
+                            $qtyToPay = min((float) $dbItem->quantity, max(1, (float) $itemCounts[$dbItem->id]));
+                        } else {
+                            $qtyToPay = (float) $dbItem->quantity;
+                        }
+                        $itemsSubtotal += round($qtyToPay * (float) $dbItem->unit_price, 2);
+                    }
+
+                    $amt = $itemsSubtotal > 0 ? $itemsSubtotal : 0.01;
                 }
-
-                $itemsSubtotal = (float) $query->sum('subtotal');
-                $amt = $itemsSubtotal > 0 ? $itemsSubtotal : 0.01;
             }
 
             $this->merge([
@@ -149,8 +206,15 @@ class SplitOrderPaymentRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'items' => ['required', 'array', 'min:1'],
-            'items.*' => ['required', 'integer', 'exists:restaurant_order_items,id'],
+            'split_mode' => ['nullable', 'string', 'in:items,equal'],
+            'equal_parts_total' => ['nullable', 'required_if:split_mode,equal', 'integer', 'min:1'],
+            'equal_parts_paying' => ['nullable', 'required_if:split_mode,equal', 'integer', 'min:1'],
+            'items' => ['required_if:split_mode,items', 'nullable', 'array'],
+            'items.*' => ['required_with:items', 'integer', 'exists:restaurant_order_items,id'],
+            'item_ids' => ['nullable', 'array'],
+            'item_ids.*' => ['integer', 'exists:restaurant_order_items,id'],
+            'item_quantities' => ['nullable', 'array'],
+            'item_quantities.*' => ['numeric', 'min:0.001'],
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
             'discount_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'include_tip' => ['nullable', 'boolean'],
@@ -178,9 +242,14 @@ class SplitOrderPaymentRequest extends FormRequest
     {
         return [
             'items.required' => 'Debe seleccionar al menos un plato para liquidar.',
+            'items.required_if' => 'Debe seleccionar al menos un plato para liquidar.',
             'items.array' => 'El formato de selección de platos no es válido.',
             'items.min' => 'Debe seleccionar al menos un plato para liquidar.',
             'items.*.exists' => 'Uno de los platos seleccionados no existe en el sistema.',
+            'equal_parts_total.required_if' => 'Debe indicar el número de personas para dividir la cuenta.',
+            'equal_parts_total.min' => 'El número de partes a dividir debe ser al menos 1.',
+            'equal_parts_paying.required_if' => 'Debe indicar cuántas partes va a pagar.',
+            'equal_parts_paying.min' => 'El número de partes a pagar debe ser al menos 1.',
             'customer_id.exists' => 'El cliente seleccionado no es válido.',
             'discount_percentage.numeric' => 'El porcentaje de descuento debe ser un valor numérico.',
             'discount_percentage.min' => 'El descuento no puede ser inferior a 0%.',
@@ -214,19 +283,45 @@ class SplitOrderPaymentRequest extends FormRequest
             }
 
             $businessId = (int) (session('current_business_id') ?? $this->user()?->business_id);
-            $itemIds = $this->input('items', []);
+
+            // Validación de partes iguales
+            if ($this->input('split_mode') === 'equal') {
+                $total = (int) $this->input('equal_parts_total');
+                $paying = (int) $this->input('equal_parts_paying');
+                if ($total >= 2 && $paying > $total) {
+                    $validator->errors()->add('equal_parts_paying', 'El número de partes a pagar no puede superar el total de personas.');
+                }
+            }
+
+            $rawItemIds = $this->input('items', []) ?: $this->input('item_ids', []);
+            $itemQuantities = $this->input('item_quantities', []);
 
             // Validación de pertenencia tenant, orden y estado de los ítems
-            if (is_array($itemIds) && ! empty($itemIds)) {
+            if (is_array($rawItemIds) && ! empty($rawItemIds)) {
+                $uniqueIds = array_values(array_unique(array_filter($rawItemIds, 'is_numeric')));
                 $items = RestaurantOrderItem::where('order_id', $order->id)
                     ->where('business_id', $businessId)
-                    ->whereIn('id', $itemIds)
+                    ->whereIn('id', $uniqueIds)
                     ->where('payment_status', 'pending')
                     ->where('status', '!=', 'cancelled')
                     ->get();
 
-                if ($items->count() !== count(array_unique($itemIds))) {
+                if ($items->count() !== count($uniqueIds)) {
                     $validator->errors()->add('items', 'Uno o más platos seleccionados no pertenecen a esta comanda, ya fueron pagados o están cancelados.');
+                }
+
+                // Si se suministró item_quantities, validar que cada cantidad solicitada no exceda la cantidad pendiente del ítem
+                if (is_array($itemQuantities) && ! empty($itemQuantities)) {
+                    foreach ($items as $item) {
+                        if (isset($itemQuantities[$item->id])) {
+                            $requestedQty = (float) $itemQuantities[$item->id];
+                            if ($requestedQty <= 0) {
+                                $validator->errors()->add('item_quantities.' . $item->id, 'La cantidad a pagar para cada plato debe ser mayor a cero.');
+                            } elseif ($requestedQty > (float) $item->quantity) {
+                                $validator->errors()->add('item_quantities.' . $item->id, "La cantidad a pagar ({$requestedQty}) no puede superar la cantidad pendiente ({$item->quantity}) del ítem {$item->id}.");
+                            }
+                        }
+                    }
                 }
             }
 

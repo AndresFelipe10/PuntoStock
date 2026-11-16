@@ -232,7 +232,7 @@
             <div class="business-nit">NIT: {{ $order->business->tax_id ?? $order->business->nit }}</div>
         @endif
 
-        <div class="ticket-title">PRE-CUENTA PARCIAL ({{ $order->table ? $order->table->name : 'Mesa' }})</div>
+        <div class="ticket-title">{{ ($splitMode ?? 'items') === 'equal' ? 'PRE-CUENTA PARCIAL (PARTES IGUALES)' : 'PRE-CUENTA PARCIAL' }} ({{ $order->table ? $order->table->name : 'Mesa' }})</div>
 
         <div class="meta-info">
             <div class="meta-row">
@@ -259,35 +259,63 @@
                 <span>Fecha / Hora:</span>
                 <span>{{ now('America/Bogota')->format('d/m/Y H:i:s') }}</span>
             </div>
-            <div class="meta-row">
-                <span>Platos a liquidar:</span>
-                <span>{{ $items->count() }} ítem(s)</span>
-            </div>
+            @if(($splitMode ?? 'items') === 'equal')
+                <div class="meta-row">
+                    <span>División de cuenta:</span>
+                    <span>{{ $partsTotal ?? 2 }} partes iguales</span>
+                </div>
+                <div class="meta-row">
+                    <span>Cuota(s) a liquidar:</span>
+                    <strong>{{ $partsPaying ?? 1 }} de {{ $partsTotal ?? 2 }} (${{ number_format($quotaAmount ?? 0, 0, ',', '.') }} c/u)</strong>
+                </div>
+            @else
+                <div class="meta-row">
+                    <span>Platos a liquidar:</span>
+                    <span>{{ $items->count() }} ítem(s)</span>
+                </div>
+            @endif
         </div>
 
-        <table class="items-table">
-            <thead>
-                <tr>
-                    <th style="width: 15%;">Cant.</th>
-                    <th style="width: 55%;">Descripción</th>
-                    <th style="width: 30%;" class="text-end">Subtotal</th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach($items as $item)
+        @if(($splitMode ?? 'items') === 'equal')
+            <div style="border-top: 1.5px dashed #000; border-bottom: 1.5px dashed #000; padding: 6px 0; margin-bottom: 8px; font-size: 12px;">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 3px;">
+                    <span>Saldo pendiente comanda:</span>
+                    <span>${{ number_format($order->pendingBalance(), 0, ',', '.') }}</span>
+                </div>
+                <div style="display: flex; justify-content: space-between; margin-bottom: 3px;">
+                    <span>Cuotas a cobrar:</span>
+                    <span>{{ $partsPaying ?? 1 }} cuota(s) x ${{ number_format($quotaAmount ?? 0, 0, ',', '.') }}</span>
+                </div>
+                <div style="display: flex; justify-content: space-between; font-weight: bold;">
+                    <span>Subtotal seleccionado:</span>
+                    <span>${{ number_format($splitTotal, 0, ',', '.') }}</span>
+                </div>
+            </div>
+        @else
+            <table class="items-table">
+                <thead>
                     <tr>
-                        <td class="text-center">{{ (float)$item->quantity == (int)$item->quantity ? (int)$item->quantity : number_format($item->quantity, 1) }}</td>
-                        <td>
-                            <strong>{{ $item->product?->name ?? 'Plato / Consumo' }}</strong>
-                            @if(!empty($item->notes))
-                                <br><small>({{ $item->notes }})</small>
-                            @endif
-                        </td>
-                        <td class="text-end">${{ number_format($item->subtotal, 0, ',', '.') }}</td>
+                        <th style="width: 15%;">Cant.</th>
+                        <th style="width: 55%;">Descripción</th>
+                        <th style="width: 30%;" class="text-end">Subtotal</th>
                     </tr>
-                @endforeach
-            </tbody>
-        </table>
+                </thead>
+                <tbody>
+                    @foreach($items as $item)
+                        <tr>
+                            <td class="text-center">{{ (float)$item->quantity == (int)$item->quantity ? (int)$item->quantity : number_format($item->quantity, 1) }}</td>
+                            <td>
+                                <strong>{{ $item->product?->name ?? 'Plato / Consumo' }}</strong>
+                                @if(!empty($item->notes))
+                                    <br><small>({{ $item->notes }})</small>
+                                @endif
+                            </td>
+                            <td class="text-end">${{ number_format($item->subtotal, 0, ',', '.') }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        @endif
 
         @if(!empty($order->clean_notes))
             <div style="border-top: 1px dashed #000; padding: 6px 0; margin-top: 4px; font-size: 12px;">
@@ -298,7 +326,7 @@
 
         <div class="totals-section">
             <div class="total-row">
-                <span>Subtotal Platos:</span>
+                <span>{{ ($splitMode ?? 'items') === 'equal' ? 'Subtotal Cuota(s):' : 'Subtotal Platos:' }}</span>
                 <span>${{ number_format($splitTotal, 0, ',', '.') }}</span>
             </div>
             @if(isset($discountAmount) && $discountAmount > 0)
@@ -330,7 +358,7 @@
         </div>
 
         <div class="footer-note">
-            Pre-cuenta parcial generada para comensal individual.<br>
+            {{ ($splitMode ?? 'items') === 'equal' ? 'Pre-cuenta parcial por partes iguales generada para comensal individual.' : 'Pre-cuenta parcial generada para comensal individual.' }}<br>
             Gracias por su visita.
         </div>
     </div>

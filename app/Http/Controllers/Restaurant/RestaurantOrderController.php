@@ -475,6 +475,26 @@ class RestaurantOrderController extends Controller
     }
 
     /**
+     * Finalize an open order that has $0 pending balance (e.g. after split payments or cancellations) and free its table.
+     */
+    public function finalizeZeroBalance(
+        Request $request,
+        RestaurantOrder $order,
+        RestaurantOrderService $orderService
+    ): RedirectResponse {
+        Gate::authorize('update', $order);
+
+        if ((int) $order->business_id !== (int) session('current_business_id')) {
+            abort(403);
+        }
+
+        $orderService->finalizeOrderWithZeroBalance($order, $request->user());
+
+        return redirect()->route('restaurant.orders.show', $order)
+            ->with('success', "Comanda {$order->order_number} finalizada y mesa liberada exitosamente.");
+    }
+
+    /**
      * Change the assigned table of an active order.
      */
     public function changeTable(
@@ -520,9 +540,16 @@ class RestaurantOrderController extends Controller
                 user: $request->user()
             );
 
-            $msg = $result['is_fully_paid']
-                ? "Comanda {$order->order_number} saldada en su totalidad por división de cuenta. Mesa liberada."
-                : "Pago parcial de {$result['items_count']} plato(s) por $" . number_format($result['split_total'], 0, ',', '.') . " registrado exitosamente.";
+            $isEqual = ($result['split_mode'] ?? '') === 'equal';
+            if ($isEqual) {
+                $msg = $result['is_fully_paid']
+                    ? "Comanda {$order->order_number} saldada en su totalidad por división en partes iguales. Mesa liberada."
+                    : "Pago parcial (Parte {$result['parts_paying']}/{$result['parts_total']}) por $" . number_format($result['split_total'], 0, ',', '.') . " registrado exitosamente.";
+            } else {
+                $msg = $result['is_fully_paid']
+                    ? "Comanda {$order->order_number} saldada en su totalidad por división de cuenta. Mesa liberada."
+                    : "Pago parcial de {$result['items_count']} plato(s) por $" . number_format($result['split_total'], 0, ',', '.') . " registrado exitosamente.";
+            }
 
             return redirect()->route('restaurant.orders.show', $order)
                 ->with('success', $msg)
@@ -542,22 +569,55 @@ class RestaurantOrderController extends Controller
     {
         Gate::authorize('view', $order);
 
-        $itemIds = $request->query('items', []);
-        if (is_string($itemIds)) {
-            $itemIds = explode(',', $itemIds);
+        $splitMode = $request->query('split_mode', 'items');
+        $plan = $order->equalSplitPlan();
+        $partsTotal = (int) $request->query('parts_total', $plan['total_parts'] ?? 2);
+        $partsPaying = (int) $request->query('parts_paying', 1);
+
+        $order->load(['table', 'user', 'customer', 'business']);
+
+        if ($splitMode === 'equal') {
+            $quotaAmount = $plan['quota_amount'] ?? ($partsTotal > 0 ? round($order->pendingBalance() / $partsTotal, 2) : 0);
+            $subtotalPaying = round($quotaAmount * $partsPaying, 2);
+            $splitTotal = $subtotalPaying;
+
+            $items = collect();
+        } else {
+            $itemIds = $request->query('items', []);
+            if (is_string($itemIds)) {
+                $itemIds = explode(',', $itemIds);
+            }
+            $itemQuantities = $request->query('item_quantities', []);
+
+            $itemsQuery = $order->items()
+                ->where('status', '!=', 'cancelled')
+                ->where('payment_status', 'pending')
+                ->with('product');
+
+            if (! empty($itemIds)) {
+                $itemsQuery->whereIn('id', (array) $itemIds);
+            }
+
+            $rawItems = $itemsQuery->get();
+            $items = collect();
+            $splitTotal = 0.0;
+
+            foreach ($rawItems as $rawItem) {
+                $qty = isset($itemQuantities[$rawItem->id]) && is_numeric($itemQuantities[$rawItem->id])
+                    ? min((float) $rawItem->quantity, max(0.001, (float) $itemQuantities[$rawItem->id]))
+                    : (float) $rawItem->quantity;
+
+                $itemSubtotal = round($qty * (float) $rawItem->unit_price, 2);
+                $splitTotal += $itemSubtotal;
+
+                $clone = clone $rawItem;
+                $clone->quantity = $qty;
+                $clone->subtotal = $itemSubtotal;
+                $items->push($clone);
+            }
+
+            $quotaAmount = 0;
         }
-
-        $itemsQuery = $order->items()
-            ->where('status', '!=', 'cancelled')
-            ->where('payment_status', 'pending')
-            ->with('product');
-
-        if (! empty($itemIds)) {
-            $itemsQuery->whereIn('id', (array) $itemIds);
-        }
-
-        $items = $itemsQuery->get();
-        $splitTotal = (float) $items->sum('subtotal');
 
         $customerId = $request->query('customer_id');
         $customer = null;
@@ -575,12 +635,15 @@ class RestaurantOrderController extends Controller
         $taxAmount = $includeTax ? round($base * 0.08, 2) : 0;
         $finalTotal = round($base + $tipAmount + $taxAmount, 2);
 
-        $order->load(['table', 'user', 'customer', 'business']);
-
         return view('restaurant.orders.split-precount-ticket', [
             'order' => $order,
+            'splitMode' => $splitMode,
             'items' => $items,
             'splitTotal' => $splitTotal,
+            'partsTotal' => $partsTotal,
+            'partsPaying' => $partsPaying,
+            'quotaAmount' => $quotaAmount,
+            'plan' => $plan,
             'customer' => $customer,
             'discountPct' => $discountPct,
             'discountAmount' => $discountAmount,

@@ -475,13 +475,14 @@ class RestaurantMenuManagementTest extends TestCase
             'status' => 'available',
         ]);
 
-        // 1. En create de mesa se rotula Nombre del Mesero (Opcional)
+        // 1. En create de mesa se rotula Nombre del Mesero:
         $responseCreate = $this->actingAs($this->adminA)
             ->withSession(['current_business_id' => $this->restaurantA->id])
             ->get(route('restaurant.orders.create', ['table_id' => $table->id]));
 
         $responseCreate->assertOk();
-        $responseCreate->assertSee('Nombre del Mesero (Opcional)');
+        $responseCreate->assertSee('Nombre del Mesero:');
+        $responseCreate->assertDontSee('Nombre del Mesero (Opcional)');
         $responseCreate->assertDontSee('Ej. Juan, Mesa ventana, etc.');
 
         // 2. En domicilios el nombre del cliente es obligatorio

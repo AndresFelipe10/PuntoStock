@@ -9,6 +9,11 @@
     $clientName = $order->client_display_name;
 @endphp
 <style>
+    .new-row-flash {
+        outline: 2px solid #3b82f6 !important;
+        box-shadow: 0 0 12px rgba(59, 130, 246, 0.45) !important;
+        transition: outline 0.3s ease, box-shadow 0.3s ease;
+    }
     .btn-action-icon-danger {
         display: inline-flex;
         align-items: center;
@@ -102,6 +107,7 @@
                         $dishSubtotal += (float)$item->quantity * (float)$item->unit_price;
                     }
                 }
+                $activePlan = $order->equalSplitPlan();
             @endphp
 
             @if(!in_array($order->status, ['closed', 'cancelled', 'billed']))
@@ -134,9 +140,16 @@
 
             {{-- Botón Dividir Cuenta por Platos (Mesas) --}}
             @if($order->order_type === 'table' && $order->canBeModified() && !in_array($order->status, ['closed', 'cancelled', 'billed']) && $order->unpaidItems()->isNotEmpty())
-                <button type="button" class="btn btn-outline-success fw-semibold rounded-pill px-3" data-bs-toggle="modal" data-bs-target="#splitBillModal">
-                    <i class="bi bi-pie-chart me-1"></i> Dividir Cuenta por Platos
-                </button>
+                @if($activePlan)
+                    <button type="button" class="btn btn-warning text-dark fw-bold rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#splitBillModal">
+                        <i class="bi bi-pie-chart-fill me-1"></i> Cobrar Siguiente Cuota (${{ number_format($activePlan['quota_amount'], 0, ',', '.') }})
+                        <span class="badge bg-dark text-white ms-1">Parte {{ $activePlan['paid_parts'] + 1 }}/{{ $activePlan['total_parts'] }}</span>
+                    </button>
+                @else
+                    <button type="button" class="btn btn-outline-success fw-semibold rounded-pill px-3" data-bs-toggle="modal" data-bs-target="#splitBillModal">
+                        <i class="bi bi-pie-chart me-1"></i> Dividir Cuenta / Cobrar por Partes
+                    </button>
+                @endif
             @endif
 
             {{-- Botón Cancelar Comanda Vacía --}}
@@ -146,8 +159,15 @@
                 </button>
             @endif
 
-            {{-- Botón Cobrar / Facturar --}}
-            @if(!in_array($order->status, ['closed', 'cancelled', 'billed']) && !$order->isFullyPaid())
+            {{-- Botón Cobrar / Facturar o Finalizar Mesa en $0 --}}
+            @if($order->isOpen() && $order->pendingBalance() <= 0.05)
+                <form action="{{ route('restaurant.orders.finalize-zero-balance', $order) }}" method="POST" class="d-inline">
+                    @csrf
+                    <button type="submit" class="btn btn-success fw-bold text-white shadow-sm">
+                        <i class="bi bi-check2-all me-1"></i> Finalizar y Liberar Mesa
+                    </button>
+                </form>
+            @elseif(!in_array($order->status, ['closed', 'cancelled', 'billed']) && !$order->isFullyPaid())
                 <button type="button" class="btn btn-success fw-bold text-white shadow-sm" data-bs-toggle="modal" data-bs-target="#settlementModal" {{ $activeItems->isEmpty() ? 'disabled' : '' }}>
                     <i class="bi bi-cash-coin me-1"></i> {{ $order->hasPartialPayments() ? 'Cobrar Saldo Restante ($' . number_format($order->pendingBalance(), 0, ',', '.') . ')' : 'Cobrar / Facturar' }}
                 </button>
@@ -278,17 +298,23 @@
                                                     @if(auth()->check() && auth()->user()->hasRole('admin') && $order->canBeModified())
                                                         <td class="text-center">
                                                             @if(! $item->isCancelled() && ! $item->isPaid())
-                                                                <button type="button" 
-                                                                        class="btn-action-icon-danger" 
-                                                                        title="Gestionar o retirar plato de la comanda"
-                                                                        data-bs-toggle="modal" 
-                                                                        data-bs-target="#deleteItemModal"
-                                                                        data-item-name="{{ $item->product->name }}"
-                                                                        data-item-qty="{{ (float) $item->quantity == (int) $item->quantity ? (int) $item->quantity : $item->quantity }}"
-                                                                        data-item-unit-price="{{ (float) $item->unit_price }}"
-                                                                        data-action-url="{{ route('restaurant.orders.items.destroy', [$order, $item]) }}">
-                                                                    <i class="bi bi-trash3"></i>
-                                                                </button>
+                                                                @if($order->hasEqualSplitPayments())
+                                                                    <span class="badge bg-info-subtle text-info border border-info-subtle small" title="Plato bloqueado: la comanda registra pagos parciales sobre la cuenta dividida">
+                                                                        <i class="bi bi-lock-fill me-1"></i>En cobro parcial
+                                                                    </span>
+                                                                @else
+                                                                    <button type="button" 
+                                                                            class="btn-action-icon-danger" 
+                                                                            title="Gestionar o retirar plato de la comanda"
+                                                                            data-bs-toggle="modal" 
+                                                                            data-bs-target="#deleteItemModal"
+                                                                            data-item-name="{{ $item->product->name }}"
+                                                                            data-item-qty="{{ (float) $item->quantity == (int) $item->quantity ? (int) $item->quantity : $item->quantity }}"
+                                                                            data-item-unit-price="{{ (float) $item->unit_price }}"
+                                                                            data-action-url="{{ route('restaurant.orders.items.destroy', [$order, $item]) }}">
+                                                                        <i class="bi bi-trash3"></i>
+                                                                    </button>
+                                                                @endif
                                                             @elseif($item->isPaid())
                                                                 <span class="badge bg-success-subtle text-success border border-success-subtle small" title="Plato pagado con soporte contable"><i class="bi bi-lock-fill me-1"></i>Pagado</span>
                                                             @else
@@ -311,11 +337,17 @@
             {{-- Formulario para Agregar Más Platos o Panel Informativo de Comanda Cerrada --}}
             @if($order->canBeModified())
                 <div class="card border-0 shadow-sm rounded-4">
-                    <div class="card-header bg-white border-0 pt-4 pb-2 px-4">
-                        <h5 class="fw-bold mb-0">
-                            <i class="bi bi-plus-circle-fill me-2 text-primary"></i>Agregar Platos a la Comanda
-                        </h5>
-                        <p class="text-muted small mb-0">Los platos agregados formarán parte de una nueva tanda para despacho.</p>
+                    <div class="card-header bg-white border-0 pt-4 pb-2 px-4 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <h5 class="fw-bold mb-0">
+                                <i class="bi bi-plus-circle-fill me-2 text-primary"></i>Agregar Platos a la Comanda
+                            </h5>
+                            <p class="text-muted small mb-0">Los platos agregados formarán parte de una nueva tanda para despacho.</p>
+                        </div>
+                        <button type="button" class="btn btn-outline-primary fw-semibold px-3 py-2 d-inline-flex align-items-center gap-2" id="btn-add-more-row" style="min-height: 44px;">
+                            <i class="bi bi-plus-circle fs-5"></i>
+                            <span>Agregar plato</span>
+                        </button>
                     </div>
 
                     <div class="card-body p-4">
@@ -393,11 +425,14 @@
                                 </div>
                             </div>
 
-                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-3 border-top">
-                                <button type="button" class="btn btn-outline-primary fw-semibold px-3 py-2 d-inline-flex align-items-center gap-2" id="btn-add-more-row" style="min-height: 44px;">
-                                    <i class="bi bi-plus-circle fs-5"></i>
-                                    <span>Agregar otro plato</span>
+                            {{-- Botón ergonómico inferior para agregar platos sin scroll repetitivo --}}
+                            <div class="mt-2 mb-3 d-flex justify-content-start" id="show-bottom-add-container">
+                                <button type="button" id="btn-add-item-bottom" class="btn btn-outline-primary rounded-pill px-3 py-2 fw-medium d-none">
+                                    <i class="bi bi-plus-circle me-1"></i> Agregar otro plato
                                 </button>
+                            </div>
+
+                            <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 pt-3 border-top">
                                 <button type="submit" class="btn btn-primary px-4 py-2 fw-bold d-inline-flex align-items-center shadow-sm" style="min-height: 44px;">
                                     <i class="bi bi-send-check fs-5 me-2"></i> Confirmar y Enviar a Cocina
                                 </button>
@@ -554,15 +589,42 @@
                                     <span class="badge bg-secondary fs-6">{{ ucfirst($order->status) }}</span>
                             @endswitch
                         </div>
-                        @if($order->notes)
+                        {{-- Notas Operativas --}}
+                        <div class="mt-2 pt-2 border-top">
+                            <span class="text-muted d-block fw-semibold small">Notas Operativas:</span>
+                            @if(!empty($order->clean_notes))
+                                <span class="text-dark small">{{ $order->clean_notes }}</span>
+                            @else
+                                <span class="text-muted fst-italic small">Sin notas operativas</span>
+                            @endif
+                        </div>
+
+                        {{-- Registro de Auditoría y Cobros --}}
+                        @if(!empty($order->audit_notes))
                             <div class="mt-2 pt-2 border-top">
-                                <span class="text-muted d-block fw-semibold">Notas:</span>
-                                <span class="text-dark">{{ $order->notes }}</span>
+                                <span class="text-muted d-block fw-semibold small mb-1">Registro de Auditoría y Cobros:</span>
+                                <div class="bg-light p-2 rounded-2 border" style="max-height: 180px; overflow-y: auto;">
+                                    <ul class="list-unstyled mb-0" style="font-size: 0.75rem; line-height: 1.4;">
+                                        @foreach($order->audit_notes as $auditLine)
+                                            <li class="mb-1 d-flex align-items-start gap-1">
+                                                <i class="bi bi-clock-history text-primary flex-shrink-0 mt-1" style="font-size: 0.7rem;"></i>
+                                                <span class="text-secondary">{{ $auditLine }}</span>
+                                            </li>
+                                        @endforeach
+                                    </ul>
+                                </div>
                             </div>
                         @endif
                     </div>
 
-                    @if($order->canBeModified() && !$order->isFullyPaid())
+                    @if($order->isOpen() && $order->pendingBalance() <= 0.05)
+                        <form action="{{ route('restaurant.orders.finalize-zero-balance', $order) }}" method="POST" class="mt-3">
+                            @csrf
+                            <button type="submit" class="btn btn-success btn-lg w-100 fw-bold text-white shadow-sm">
+                                <i class="bi bi-check2-all me-1"></i> Finalizar y Liberar Mesa
+                            </button>
+                        </form>
+                    @elseif($order->canBeModified() && !$order->isFullyPaid())
                         <button type="button" class="btn btn-success btn-lg w-100 fw-bold text-white shadow-sm mt-3" data-bs-toggle="modal" data-bs-target="#settlementModal" {{ $activeItems->isEmpty() ? 'disabled' : '' }}>
                             <i class="bi bi-cash-coin me-1"></i> {{ $order->hasPartialPayments() ? 'Cobrar Saldo Restante ($' . number_format($order->pendingBalance(), 0, ',', '.') . ')' : 'Cobrar / Facturar' }}
                         </button>
@@ -666,16 +728,24 @@
                         <div class="card bg-light border-0 p-3 mb-3 rounded-3">
                             <div class="d-flex justify-content-between text-muted small mb-1">
                                 <span>Total Consumo Comanda:</span>
-                                <span>${{ number_format($order->totalAmount(), 2) }}</span>
+                                <span>${{ number_format($order->totalAmount(), 0, ',', '.') }}</span>
                             </div>
                             <div class="d-flex justify-content-between text-success small mb-2">
                                 <span>Pagos Parciales Realizados:</span>
-                                <span>- ${{ number_format($order->paidAmount(), 2) }}</span>
+                                <span>- ${{ number_format($order->paidAmount(), 0, ',', '.') }}</span>
                             </div>
                             <div class="d-flex justify-content-between align-items-center border-top pt-2">
-                                <span class="fw-bold">Total a Liquidar (Saldo Pendiente):</span>
-                                <span class="fs-4 fw-bold text-primary" id="checkoutTotalDisplay">${{ number_format($order->pendingBalance(), 2) }}</span>
+                                <span class="fw-bold">Total a Liquidar (Saldo Pendiente Completo):</span>
+                                <span class="fs-4 fw-bold text-primary" id="checkoutTotalDisplay">${{ number_format($order->pendingBalance(), 0, ',', '.') }}</span>
                             </div>
+                            @if($activePlan)
+                                <div class="mt-2 pt-2 border-top text-center">
+                                    <span class="small text-muted">¿Desea cobrar solo una cuota individual (${{ number_format($activePlan['quota_amount'], 0, ',', '.') }})?</span>
+                                    <button type="button" class="btn btn-sm btn-link text-decoration-none fw-bold p-0 ms-1" data-bs-dismiss="modal" data-bs-toggle="modal" data-bs-target="#splitBillModal">
+                                        Ir a División de Cuenta
+                                    </button>
+                                </div>
+                            @endif
                         </div>
                     @endif
 
@@ -1545,29 +1615,77 @@ document.addEventListener('DOMContentLoaded', function () {
     const container = document.getElementById('new-items-container');
     const template = document.getElementById('more-row-template');
     const addBtn = document.getElementById('btn-add-more-row');
+    const addBtnBottom = document.getElementById('btn-add-item-bottom');
     let rowIndex = 1;
 
-    if (addBtn && template && container) {
-        addBtn.addEventListener('click', function () {
-            const clone = template.content.cloneNode(true);
-            const row = clone.querySelector('.new-item-row');
-            row.innerHTML = row.innerHTML.replace(/INDEX/g, rowIndex);
-            
-            row.querySelector('.remove-row-btn').addEventListener('click', function () {
-                row.remove();
-            });
-
-            attachQuantityControls(row);
-            attachProductSearch(row);
-            const sel = row.querySelector('.product-select');
-            if (sel && sel.selectedIndex >= 0) {
-                updateStockHint(row, sel.options[sel.selectedIndex]);
-            }
-
-            container.appendChild(clone);
-            rowIndex++;
-        });
+    let isTopBtnIntersecting = true;
+    function updateShowBottomBtnVisibility() {
+        if (!addBtnBottom || !container) return;
+        const rowsCount = container.querySelectorAll('.new-item-row').length;
+        if (!isTopBtnIntersecting && rowsCount >= 1) {
+            addBtnBottom.classList.remove('d-none');
+        } else {
+            addBtnBottom.classList.add('d-none');
+        }
     }
+
+    if (addBtn && 'IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                isTopBtnIntersecting = entry.isIntersecting;
+                updateShowBottomBtnVisibility();
+            });
+        }, { threshold: 0.1 });
+        observer.observe(addBtn);
+    }
+
+    function addMoreRow() {
+        if (!template || !container) return;
+        const clone = template.content.cloneNode(true);
+        const row = clone.querySelector('.new-item-row');
+        row.innerHTML = row.innerHTML.replace(/INDEX/g, rowIndex);
+        
+        row.querySelector('.remove-row-btn').addEventListener('click', function () {
+            row.remove();
+            updateShowBottomBtnVisibility();
+        });
+
+        attachQuantityControls(row);
+        attachProductSearch(row);
+        const sel = row.querySelector('.product-select');
+        if (sel && sel.selectedIndex >= 0) {
+            updateStockHint(row, sel.options[sel.selectedIndex]);
+        }
+
+        container.appendChild(clone);
+        rowIndex++;
+        updateShowBottomBtnVisibility();
+
+        // Auto-scroll suave, auto-foco y destello visual ergonómico
+        const newRow = container.lastElementChild;
+        if (newRow) {
+            newRow.classList.add('new-row-flash');
+            setTimeout(() => {
+                newRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                const searchInput = newRow.querySelector('.product-search-input');
+                if (searchInput) {
+                    searchInput.focus({ preventScroll: true });
+                }
+            }, 50);
+            setTimeout(() => {
+                newRow.classList.remove('new-row-flash');
+            }, 900);
+        }
+    }
+
+    if (addBtn) {
+        addBtn.addEventListener('click', addMoreRow);
+    }
+    if (addBtnBottom) {
+        addBtnBottom.addEventListener('click', addMoreRow);
+    }
+
+    updateShowBottomBtnVisibility();
 
     // 2. Lógica Reactiva de la Pasarela de Liquidación / Cobro
     const BASE_ITEMS_PENDING = parseFloat("{{ $order->pendingItemsSubtotal() }}") || 0;
@@ -2438,7 +2556,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     </div>
                     <div>
                         <div class="d-flex align-items-center gap-2">
-                            <h5 class="modal-title fw-bold text-dark mb-0" id="splitBillModalLabel">División de Cuenta por Platos</h5>
+                            <h5 class="modal-title fw-bold text-dark mb-0" id="splitBillModalLabel">División de Cuenta</h5>
                             @if($order->table)
                                 <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle px-2 py-1">
                                     <i class="bi bi-aspect-ratio me-1"></i>{{ $order->table->name }}
@@ -2457,78 +2575,220 @@ document.addEventListener('DOMContentLoaded', function () {
             <form action="{{ route('restaurant.orders.split-payment', $order) }}" method="POST" id="splitBillForm">
                 @csrf
                 <div class="modal-body p-4 bg-white">
+                    {{-- Selector de Modo de División --}}
+                    <input type="hidden" name="split_mode" id="split_mode" value="items">
+                    <div id="splitItemQuantitiesContainer"></div>
+                    <div class="d-flex justify-content-center mb-4">
+                        <div class="btn-group p-1 bg-light rounded-pill border" role="group" aria-label="Modo de División">
+                            <button type="button" class="btn btn-sm rounded-pill px-4 py-2 fw-bold btn-success shadow-sm" id="btnModeItems">
+                                <i class="bi bi-card-checklist me-1"></i> Por Platos / Ítems
+                            </button>
+                            <button type="button" class="btn btn-sm rounded-pill px-4 py-2 fw-semibold text-secondary" id="btnModeEqual">
+                                <i class="bi bi-pie-chart me-1"></i> En Partes Iguales
+                            </button>
+                        </div>
+                    </div>
+
                     <div class="row g-4">
-                        {{-- Columna Izquierda: Platos y Consumos de la Comanda (col-lg-7) --}}
+                        {{-- Columna Izquierda: Platos / Partes Iguales (col-lg-7) --}}
                         <div class="col-12 col-lg-7">
-                            <div class="d-flex justify-content-between align-items-center mb-3">
-                                <div>
+                            {{-- Vista 1: Modo Por Platos / Ítems --}}
+                            <div id="splitItemsSection">
+                                <div class="mb-3">
                                     <h6 class="fw-bold mb-0 text-dark">Platos y Consumos de la Comanda</h6>
                                     <small class="text-muted">Seleccione los platos que pagará este comensal:</small>
                                 </div>
-                                <button type="button" id="btnSelectAllSplit" class="btn btn-sm btn-outline-success rounded-pill px-3 fw-semibold">
-                                    <i class="bi bi-check2-all me-1"></i>Marcar todos
-                                </button>
+
+                                <div class="table-responsive border rounded-3" style="max-height: 420px; overflow-y: auto;">
+                                    <table class="table table-hover align-middle mb-0">
+                                        <thead class="table-light sticky-top">
+                                            <tr>
+                                                <th style="width: 45px;" class="text-center">
+                                                    <i class="bi bi-check2-square text-muted"></i>
+                                                </th>
+                                                <th>Plato / Consumo</th>
+                                                <th class="text-center" style="width: 80px;">Cant.</th>
+                                                <th class="text-end" style="width: 120px;">Subtotal</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @forelse($order->unpaidItems() as $item)
+                                                @php
+                                                    $itemQtyInt = (int) round($item->quantity);
+                                                    $isMultiQty = $itemQtyInt > 1 && abs($item->quantity - $itemQtyInt) < 0.001;
+                                                @endphp
+
+                                                @if($isMultiQty)
+                                                    @for($u = 1; $u <= $itemQtyInt; $u++)
+                                                        <tr class="split-item-row" style="cursor: pointer;">
+                                                            <td class="text-center">
+                                                                <input type="checkbox"
+                                                                       class="form-check-input split-item-checkbox"
+                                                                       name="items[]"
+                                                                       value="{{ $item->id }}"
+                                                                       data-item-id="{{ $item->id }}"
+                                                                       data-unit-index="{{ $u }}"
+                                                                       data-price="{{ (float) $item->unit_price }}"
+                                                                       id="split_item_{{ $item->id }}_{{ $u }}"
+                                                                       style="cursor: pointer; width: 20px; height: 20px;">
+                                                            </td>
+                                                            <td>
+                                                                <label for="split_item_{{ $item->id }}_{{ $u }}" class="mb-0 fw-semibold text-dark d-block" style="cursor: pointer;">
+                                                                    {{ $item->product?->name ?? 'Plato / Consumo' }}
+                                                                    <span class="badge bg-light text-secondary border ms-1 align-middle">Und. {{ $u }}/{{ $itemQtyInt }}</span>
+                                                                </label>
+                                                                @if(!empty($item->notes))
+                                                                    <span class="small text-muted fst-italic">Nota: {{ $item->notes }}</span>
+                                                                @endif
+                                                            </td>
+                                                            <td class="text-center">
+                                                                <span class="badge bg-light text-dark border">1</span>
+                                                            </td>
+                                                            <td class="text-end fw-bold text-dark">
+                                                                ${{ number_format($item->unit_price, 0, ',', '.') }}
+                                                            </td>
+                                                        </tr>
+                                                    @endfor
+                                                @else
+                                                    <tr class="split-item-row" style="cursor: pointer;">
+                                                        <td class="text-center">
+                                                            <input type="checkbox"
+                                                                   class="form-check-input split-item-checkbox"
+                                                                   name="items[]"
+                                                                   value="{{ $item->id }}"
+                                                                   data-item-id="{{ $item->id }}"
+                                                                   data-unit-index="1"
+                                                                   data-price="{{ (float) $item->subtotal }}"
+                                                                   id="split_item_{{ $item->id }}"
+                                                                   style="cursor: pointer; width: 20px; height: 20px;">
+                                                        </td>
+                                                        <td>
+                                                            <label for="split_item_{{ $item->id }}" class="mb-0 fw-semibold text-dark d-block" style="cursor: pointer;">
+                                                                {{ $item->product?->name ?? 'Plato / Consumo' }}
+                                                            </label>
+                                                            @if(!empty($item->notes))
+                                                                <span class="small text-muted fst-italic">Nota: {{ $item->notes }}</span>
+                                                            @endif
+                                                        </td>
+                                                        <td class="text-center">
+                                                            <span class="badge bg-light text-dark border">
+                                                                {{ (float)$item->quantity == (int)$item->quantity ? (int)$item->quantity : number_format($item->quantity, 1) }}
+                                                            </span>
+                                                        </td>
+                                                        <td class="text-end fw-bold text-dark">
+                                                            ${{ number_format($item->subtotal, 0, ',', '.') }}
+                                                        </td>
+                                                    </tr>
+                                                @endif
+                                            @empty
+                                                <tr>
+                                                    <td colspan="4" class="text-center py-4 text-muted">
+                                                        <i class="bi bi-check-circle-fill text-success fs-3 d-block mb-2"></i>
+                                                        Todos los platos de esta comanda ya han sido pagados.
+                                                    </td>
+                                                </tr>
+                                            @endforelse
+                                        </tbody>
+                                    </table>
+                                </div>
                             </div>
 
-                            <div class="table-responsive border rounded-3" style="max-height: 420px; overflow-y: auto;">
-                                <table class="table table-hover align-middle mb-0">
-                                    <thead class="table-light sticky-top">
-                                        <tr>
-                                            <th style="width: 45px;" class="text-center">
-                                                <i class="bi bi-check2-square text-muted"></i>
-                                            </th>
-                                            <th>Plato / Consumo</th>
-                                            <th class="text-center" style="width: 80px;">Cant.</th>
-                                            <th class="text-end" style="width: 120px;">Subtotal</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        @forelse($order->unpaidItems() as $item)
-                                            <tr>
-                                                <td class="text-center">
-                                                    <input type="checkbox"
-                                                           class="form-check-input split-item-checkbox"
-                                                           name="items[]"
-                                                           value="{{ $item->id }}"
-                                                           data-price="{{ $item->subtotal }}"
-                                                           id="split_item_{{ $item->id }}"
-                                                           style="cursor: pointer; width: 20px; height: 20px;">
-                                                </td>
-                                                <td>
-                                                    <label for="split_item_{{ $item->id }}" class="mb-0 fw-semibold text-dark d-block" style="cursor: pointer;">
-                                                        {{ $item->product?->name ?? 'Plato / Consumo' }}
-                                                    </label>
-                                                    @if(!empty($item->notes))
-                                                        <span class="small text-muted fst-italic">Nota: {{ $item->notes }}</span>
-                                                    @endif
-                                                </td>
-                                                <td class="text-center">
-                                                    <span class="badge bg-light text-dark border">
-                                                        {{ (float)$item->quantity == (int)$item->quantity ? (int)$item->quantity : number_format($item->quantity, 1) }}
-                                                    </span>
-                                                </td>
-                                                <td class="text-end fw-bold text-dark">
-                                                    ${{ number_format($item->subtotal, 0, ',', '.') }}
-                                                </td>
-                                            </tr>
-                                        @empty
-                                            <tr>
-                                                <td colspan="4" class="text-center py-4 text-muted">
-                                                    <i class="bi bi-check-circle-fill text-success fs-3 d-block mb-2"></i>
-                                                    Todos los platos de esta comanda ya han sido pagados.
-                                                </td>
-                                            </tr>
-                                        @endforelse
-                                    </tbody>
-                                </table>
+                            {{-- Vista 2: Modo En Partes Iguales --}}
+                            <div id="splitEqualSection" class="d-none" data-active-plan="{{ $activePlan ? json_encode($activePlan) : '' }}">
+                                <div class="card border rounded-4 p-4 shadow-sm bg-white mb-3">
+                                    <div class="d-flex align-items-center gap-2 mb-3">
+                                        <div class="rounded-circle bg-success-subtle text-success p-2 d-inline-flex align-items-center justify-content-center" style="width: 40px; height: 40px;">
+                                            <i class="bi bi-people-fill fs-5"></i>
+                                        </div>
+                                        <div>
+                                            <h6 class="fw-bold mb-0 text-dark">División en Partes Iguales</h6>
+                                            <small class="text-muted">Divida el saldo pendiente en cuotas exactas y equitativas</small>
+                                        </div>
+                                    </div>
+
+                                    @if($activePlan)
+                                        <div class="alert alert-info border-info-subtle rounded-3 p-3 mb-3" id="activePlanAlert">
+                                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <i class="bi bi-info-circle-fill text-info fs-5"></i>
+                                                    <strong class="text-dark">Plan activo de división de cuenta</strong>
+                                                </div>
+                                                <span class="badge bg-primary text-white">Cuota fijada: ${{ number_format($activePlan['quota_amount'], 0, ',', '.') }}</span>
+                                            </div>
+                                            <p class="small text-muted mb-2">
+                                                Comanda dividida originalmente en <strong>{{ $activePlan['total_parts'] }} partes</strong>.
+                                                Ya se cobraron <strong>{{ $activePlan['paid_parts'] }}</strong> parte(s). Quedan <strong>{{ $activePlan['remaining_parts'] }}</strong> parte(s) pendiente(s) (${{ number_format($activePlan['pending_balance'], 0, ',', '.') }}).
+                                            </p>
+                                            <div class="d-flex align-items-center justify-content-between small">
+                                                <span class="text-muted">Por defecto se liquidará la siguiente cuota individual.</span>
+                                                <button type="button" class="btn btn-sm btn-link text-decoration-none p-0 fw-semibold" id="btnResetSplitPlan">
+                                                    Cambiar número de partes
+                                                </button>
+                                            </div>
+                                        </div>
+                                    @endif
+
+                                    <div class="p-3 bg-light rounded-3 mb-4 border">
+                                        <div class="d-flex justify-content-between align-items-center">
+                                            <span class="text-muted small fw-semibold">Saldo pendiente comanda:</span>
+                                            <span class="fs-5 fw-bold text-dark" id="equalOrderPendingBalanceDisplay" data-pending="{{ $order->pendingBalance() }}">${{ number_format($order->pendingBalance(), 0, ',', '.') }}</span>
+                                        </div>
+                                    </div>
+
+                                    {{-- Selector de Comensales --}}
+                                    <div class="mb-4" id="equalPartsGroup">
+                                        <label class="form-label small fw-bold text-dark mb-2">
+                                            1. ¿Entre cuántas personas dividen la cuenta?
+                                        </label>
+                                        <div class="d-flex flex-wrap gap-2 mb-2" id="equalPartsPills">
+                                            <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-1 btn-equal-pill active" data-parts="2">2 personas</button>
+                                            <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-1 btn-equal-pill" data-parts="3">3 personas</button>
+                                            <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-1 btn-equal-pill" data-parts="4">4 personas</button>
+                                            <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-1 btn-equal-pill" data-parts="5">5 personas</button>
+                                            <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-1 btn-equal-pill" data-parts="6">6 personas</button>
+                                        </div>
+                                        <div class="input-group input-group-sm" style="max-width: 220px;">
+                                            <button type="button" class="btn btn-outline-secondary" id="btnDecEqualTotal"><i class="bi bi-dash"></i></button>
+                                            <input type="number" name="equal_parts_total" id="equal_parts_total" class="form-control text-center fw-bold" min="1" max="50" value="{{ $activePlan ? $activePlan['remaining_parts'] : 2 }}">
+                                            <button type="button" class="btn btn-outline-secondary" id="btnIncEqualTotal"><i class="bi bi-plus"></i></button>
+                                            <span class="input-group-text bg-light text-muted small">personas</span>
+                                        </div>
+                                    </div>
+
+                                    {{-- Selector de Cuotas a Pagar Ahora --}}
+                                    <div class="mb-4">
+                                        <label class="form-label small fw-bold text-dark mb-2">
+                                            2. ¿Cuántas partes paga ahora este comensal?
+                                        </label>
+                                        <div class="input-group input-group-sm" style="max-width: 220px;">
+                                            <button type="button" class="btn btn-outline-secondary" id="btnDecEqualPaying"><i class="bi bi-dash"></i></button>
+                                            <input type="number" name="equal_parts_paying" id="equal_parts_paying" class="form-control text-center fw-bold" min="1" max="{{ $activePlan ? $activePlan['remaining_parts'] : 2 }}" value="1">
+                                            <button type="button" class="btn btn-outline-secondary" id="btnIncEqualPaying"><i class="bi bi-plus"></i></button>
+                                            <span class="input-group-text bg-light text-muted small">parte(s)</span>
+                                        </div>
+                                        <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">Por defecto 1 parte. Si una persona paga por dos o más, aumente este valor.</small>
+                                    </div>
+
+                                    {{-- Resumen de la Fracción Calculada --}}
+                                    <div class="card bg-success-subtle border border-success-subtle rounded-3 p-3">
+                                        <div class="d-flex justify-content-between align-items-center mb-1">
+                                            <span class="small text-success-emphasis">Valor por persona:</span>
+                                            <span class="fw-bold text-success-emphasis" id="equalPerPersonDisplay">$0</span>
+                                        </div>
+                                        <div class="d-flex justify-content-between align-items-center">
+                                            <span class="fw-bold text-success-emphasis">Base de esta cuota (<span id="equalPayingCountDisplay">1</span> parte):</span>
+                                            <span class="fs-5 fw-bold text-success" id="equalPayingBaseDisplay">$0</span>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
-                        {{-- Columna Derecha: Liquidación de Platos Seleccionados (col-lg-5) --}}
+                        {{-- Columna Derecha: Liquidación de Platos / Cuota (col-lg-5) --}}
                         <div class="col-12 col-lg-5">
                             <div class="card border bg-light-subtle rounded-4 p-4 h-100 shadow-sm">
                                 <h6 class="fw-bold mb-3 text-dark d-flex align-items-center">
-                                    <i class="bi bi-calculator me-2 text-success"></i>Liquidación de Platos Seleccionados
+                                    <i class="bi bi-calculator me-2 text-success"></i><span id="splitRightColTitle">Liquidación de Platos Seleccionados</span>
                                 </h6>
 
                                 {{-- Datos del Comprador y Descuento --}}
@@ -2604,7 +2864,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                 {{-- Tarjeta de Desglose Financiero Transparente --}}
                                 <div class="card bg-white border p-3 mb-3 rounded-3 shadow-sm">
                                     <div class="d-flex justify-content-between small mb-1">
-                                        <span class="text-muted">Subtotal Platos (<span id="splitRefsCount">0</span> ref):</span>
+                                        <span class="text-muted" id="splitBaseLabel">Subtotal Platos (<span id="splitRefsCount">0</span> ref):</span>
                                         <span class="fw-semibold text-dark" id="splitBaseSubtotal">$0</span>
                                     </div>
                                     <div class="d-flex justify-content-between small mb-1">
@@ -2714,7 +2974,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                 </button>
 
                                 <button type="submit" id="btnSubmitSplitPayment" class="btn btn-success w-100 py-2 fw-bold rounded-3 shadow-sm" disabled>
-                                    <i class="bi bi-check2-circle me-1"></i> Cobrar Platos e Imprimir Factura
+                                    <i class="bi bi-check2-circle me-1"></i> <span id="btnSubmitSplitText">Cobrar Platos e Imprimir Factura</span>
                                 </button>
 
                                 <div class="text-center mt-3">
@@ -2737,11 +2997,33 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!splitModal) return;
 
     const checkboxes = splitModal.querySelectorAll('.split-item-checkbox');
-    const btnSelectAll = document.getElementById('btnSelectAllSplit');
     const customerSelect = document.getElementById('split_customer_id');
     const discountInput = document.getElementById('split_discount_percentage');
     const switchTip = document.getElementById('split_include_tip');
     const switchTax = document.getElementById('split_include_tax');
+
+    const splitModeInput = document.getElementById('split_mode');
+    const btnModeItems = document.getElementById('btnModeItems');
+    const btnModeEqual = document.getElementById('btnModeEqual');
+    const splitItemsSection = document.getElementById('splitItemsSection');
+    const splitEqualSection = document.getElementById('splitEqualSection');
+    const splitRightColTitle = document.getElementById('splitRightColTitle');
+    const splitBaseLabel = document.getElementById('splitBaseLabel');
+    const btnSubmitSplitText = document.getElementById('btnSubmitSplitText');
+
+    const equalOrderPendingBalanceDisplay = document.getElementById('equalOrderPendingBalanceDisplay');
+    const equalTotalInput = document.getElementById('equal_parts_total');
+    const equalPayingInput = document.getElementById('equal_parts_paying');
+    const btnDecEqualTotal = document.getElementById('btnDecEqualTotal');
+    const btnIncEqualTotal = document.getElementById('btnIncEqualTotal');
+    const btnDecEqualPaying = document.getElementById('btnDecEqualPaying');
+    const btnIncEqualPaying = document.getElementById('btnIncEqualPaying');
+    const equalPills = document.querySelectorAll('.btn-equal-pill');
+    const equalPerPersonDisplay = document.getElementById('equalPerPersonDisplay');
+    const equalPayingCountDisplay = document.getElementById('equalPayingCountDisplay');
+    const equalPayingBaseDisplay = document.getElementById('equalPayingBaseDisplay');
+
+    const pendingBalanceVal = parseFloat(equalOrderPendingBalanceDisplay?.dataset.pending || 0);
 
     const refsCountDisplay = document.getElementById('splitRefsCount');
     const baseSubtotalDisplay = document.getElementById('splitBaseSubtotal');
@@ -2766,26 +3048,268 @@ document.addEventListener('DOMContentLoaded', function () {
     let currentBaseSubtotal = 0;
     let currentFinalTotal = 0;
     let paymentLineIndex = 1;
-    let allSelected = false;
+
+    let activePlan = null;
+    let isPlanActive = false;
+    if (splitEqualSection && splitEqualSection.dataset.activePlan) {
+        try {
+            activePlan = JSON.parse(splitEqualSection.dataset.activePlan);
+            if (activePlan && activePlan.remaining_parts > 0) {
+                isPlanActive = true;
+            }
+        } catch (e) {
+            console.warn('Error parsing active split plan:', e);
+        }
+    }
+
+    const btnResetSplitPlan = document.getElementById('btnResetSplitPlan');
+    const activePlanAlert = document.getElementById('activePlanAlert');
+
+    if (btnResetSplitPlan) {
+        btnResetSplitPlan.addEventListener('click', function () {
+            isPlanActive = false;
+            if (activePlanAlert) activePlanAlert.classList.add('d-none');
+            if (equalTotalInput) {
+                equalTotalInput.value = 2;
+                equalTotalInput.min = 2;
+            }
+            if (equalPayingInput) {
+                equalPayingInput.value = 1;
+                equalPayingInput.max = 2;
+            }
+            updateEqualPills(2);
+            calculateSplitTotals();
+        });
+    }
 
     function formatCurrency(amount) {
         return '$' + Math.round(amount).toLocaleString('es-CO');
     }
 
-    function calculateSplitTotals() {
-        let sum = 0;
-        let count = 0;
+    function setSplitMode(mode) {
+        if (!splitModeInput) return;
+        splitModeInput.value = mode;
 
-        checkboxes.forEach(function (cb) {
-            if (cb.checked) {
-                sum += parseFloat(cb.dataset.price || 0);
-                count++;
+        if (mode === 'equal') {
+            if (btnModeEqual) {
+                btnModeEqual.className = 'btn btn-sm rounded-pill px-4 py-2 fw-bold btn-success shadow-sm';
+            }
+            if (btnModeItems) {
+                btnModeItems.className = 'btn btn-sm rounded-pill px-4 py-2 fw-semibold text-secondary';
+            }
+            if (splitItemsSection) splitItemsSection.classList.add('d-none');
+            if (splitEqualSection) splitEqualSection.classList.remove('d-none');
+            if (splitRightColTitle) splitRightColTitle.textContent = 'Liquidación de Cuota';
+            if (btnSubmitSplitText) btnSubmitSplitText.textContent = 'Cobrar Cuota e Imprimir Factura';
+            if (btnPrecount) {
+                btnPrecount.style.display = 'block';
+                btnPrecount.disabled = false;
+                btnPrecount.innerHTML = '<i class="bi bi-printer me-1"></i> Imprimir Pre-cuenta (Cuota Seleccionada)';
+            }
+        } else {
+            if (btnModeItems) {
+                btnModeItems.className = 'btn btn-sm rounded-pill px-4 py-2 fw-bold btn-success shadow-sm';
+            }
+            if (btnModeEqual) {
+                btnModeEqual.className = 'btn btn-sm rounded-pill px-4 py-2 fw-semibold text-secondary';
+            }
+            if (splitItemsSection) splitItemsSection.classList.remove('d-none');
+            if (splitEqualSection) splitEqualSection.classList.add('d-none');
+            if (splitRightColTitle) splitRightColTitle.textContent = 'Liquidación de Platos Seleccionados';
+            if (btnSubmitSplitText) btnSubmitSplitText.textContent = 'Cobrar Platos e Imprimir Factura';
+            if (btnPrecount) {
+                btnPrecount.style.display = 'block';
+                btnPrecount.innerHTML = '<i class="bi bi-printer me-1"></i> Imprimir Pre-cuenta (Platos Seleccionados)';
+            }
+        }
+
+        calculateSplitTotals();
+    }
+
+    if (btnModeItems) {
+        btnModeItems.addEventListener('click', function () { setSplitMode('items'); });
+    }
+    if (btnModeEqual) {
+        btnModeEqual.addEventListener('click', function () { setSplitMode('equal'); });
+    }
+
+    function updateEqualPills(activeParts) {
+        equalPills.forEach(function (pill) {
+            const parts = parseInt(pill.dataset.parts || 0);
+            if (parts === activeParts) {
+                pill.classList.add('active', 'btn-success');
+                pill.classList.remove('btn-outline-success');
+            } else {
+                pill.classList.remove('active', 'btn-success');
+                pill.classList.add('btn-outline-success');
             }
         });
+    }
 
-        currentBaseSubtotal = roundToCents(sum);
-        if (refsCountDisplay) refsCountDisplay.textContent = count;
-        if (baseSubtotalDisplay) baseSubtotalDisplay.textContent = formatCurrency(currentBaseSubtotal);
+    equalPills.forEach(function (pill) {
+        pill.addEventListener('click', function () {
+            const parts = parseInt(this.dataset.parts || 2);
+            if (equalTotalInput) {
+                equalTotalInput.value = parts;
+            }
+            if (equalPayingInput) {
+                equalPayingInput.max = parts;
+                if (parseInt(equalPayingInput.value) > parts) {
+                    equalPayingInput.value = parts;
+                }
+            }
+            updateEqualPills(parts);
+            calculateSplitTotals();
+        });
+    });
+
+    if (btnDecEqualTotal && equalTotalInput) {
+        btnDecEqualTotal.addEventListener('click', function () {
+            const current = parseInt(equalTotalInput.value) || 2;
+            const next = Math.max(2, current - 1);
+            equalTotalInput.value = next;
+            if (equalPayingInput) {
+                equalPayingInput.max = next;
+                if (parseInt(equalPayingInput.value) > next) equalPayingInput.value = next;
+            }
+            updateEqualPills(next);
+            calculateSplitTotals();
+        });
+    }
+
+    if (btnIncEqualTotal && equalTotalInput) {
+        btnIncEqualTotal.addEventListener('click', function () {
+            const current = parseInt(equalTotalInput.value) || 2;
+            const next = Math.min(50, current + 1);
+            equalTotalInput.value = next;
+            if (equalPayingInput) equalPayingInput.max = next;
+            updateEqualPills(next);
+            calculateSplitTotals();
+        });
+    }
+
+    if (equalTotalInput) {
+        equalTotalInput.addEventListener('input', function () {
+            const val = Math.max(2, parseInt(this.value) || 2);
+            if (equalPayingInput) {
+                equalPayingInput.max = val;
+                if (parseInt(equalPayingInput.value) > val) equalPayingInput.value = val;
+            }
+            updateEqualPills(val);
+            calculateSplitTotals();
+        });
+    }
+
+    if (btnDecEqualPaying && equalPayingInput) {
+        btnDecEqualPaying.addEventListener('click', function () {
+            const current = parseInt(equalPayingInput.value) || 1;
+            equalPayingInput.value = Math.max(1, current - 1);
+            calculateSplitTotals();
+        });
+    }
+
+    if (btnIncEqualPaying && equalPayingInput && equalTotalInput) {
+        btnIncEqualPaying.addEventListener('click', function () {
+            const current = parseInt(equalPayingInput.value) || 1;
+            const max = parseInt(equalTotalInput.value) || 2;
+            equalPayingInput.value = Math.min(max, current + 1);
+            calculateSplitTotals();
+        });
+    }
+
+    if (equalPayingInput) {
+        equalPayingInput.addEventListener('input', function () {
+            const max = parseInt(equalTotalInput?.value || 2);
+            let val = parseInt(this.value) || 1;
+            if (val < 1) val = 1;
+            if (val > max) val = max;
+            this.value = val;
+            calculateSplitTotals();
+        });
+    }
+
+    function calculateSplitTotals() {
+        const isModeEqual = splitModeInput && splitModeInput.value === 'equal';
+
+        if (isModeEqual) {
+            let totalParts;
+            let payingParts;
+            let perPerson;
+            let share;
+
+            if (isPlanActive && activePlan) {
+                totalParts = activePlan.remaining_parts;
+                payingParts = Math.max(1, Math.min(totalParts, parseInt(equalPayingInput ? equalPayingInput.value : 1) || 1));
+                perPerson = activePlan.quota_amount;
+                if (payingParts === totalParts || Math.abs(pendingBalanceVal - (perPerson * payingParts)) <= 5.0) {
+                    share = pendingBalanceVal;
+                } else {
+                    share = roundToCents(perPerson * payingParts);
+                }
+            } else {
+                totalParts = Math.max(2, parseInt(equalTotalInput ? equalTotalInput.value : 2) || 2);
+                payingParts = Math.max(1, Math.min(totalParts, parseInt(equalPayingInput ? equalPayingInput.value : 1) || 1));
+                perPerson = roundToCents(pendingBalanceVal / totalParts);
+                share = roundToCents(perPerson * payingParts);
+
+                if (payingParts === totalParts || Math.abs(pendingBalanceVal - share) <= 5.0) {
+                    share = pendingBalanceVal;
+                }
+            }
+
+            currentBaseSubtotal = share;
+
+            if (equalPerPersonDisplay) equalPerPersonDisplay.textContent = formatCurrency(perPerson);
+            if (equalPayingCountDisplay) equalPayingCountDisplay.textContent = payingParts;
+            if (equalPayingBaseDisplay) equalPayingBaseDisplay.textContent = formatCurrency(share);
+
+            if (splitBaseLabel) {
+                splitBaseLabel.innerHTML = `Base cuota (<span id="splitRefsCount">${payingParts}/${totalParts}</span>):`;
+            }
+            if (baseSubtotalDisplay) baseSubtotalDisplay.textContent = formatCurrency(currentBaseSubtotal);
+            if (btnPrecount) btnPrecount.disabled = false;
+        } else {
+            let sum = 0;
+            let count = 0;
+            const itemCounts = {};
+
+            checkboxes.forEach(function (cb) {
+                if (cb.checked) {
+                    sum += parseFloat(cb.dataset.price || 0);
+                    count++;
+                    const id = cb.dataset.itemId || cb.value;
+                    itemCounts[id] = (itemCounts[id] || 0) + 1;
+                }
+            });
+
+            // Sincronizar hidden inputs de item_quantities e item_ids
+            const qtyContainer = document.getElementById('splitItemQuantitiesContainer');
+            if (qtyContainer) {
+                qtyContainer.innerHTML = '';
+                Object.keys(itemCounts).forEach(function (id) {
+                    const hiddenQty = document.createElement('input');
+                    hiddenQty.type = 'hidden';
+                    hiddenQty.name = `item_quantities[${id}]`;
+                    hiddenQty.value = itemCounts[id];
+                    qtyContainer.appendChild(hiddenQty);
+
+                    const hiddenId = document.createElement('input');
+                    hiddenId.type = 'hidden';
+                    hiddenId.name = 'item_ids[]';
+                    hiddenId.value = id;
+                    qtyContainer.appendChild(hiddenId);
+                });
+            }
+
+            currentBaseSubtotal = roundToCents(sum);
+            if (splitBaseLabel) {
+                splitBaseLabel.innerHTML = `Subtotal Platos (<span id="splitRefsCount">${count}</span> ref):`;
+            }
+            if (baseSubtotalDisplay) baseSubtotalDisplay.textContent = formatCurrency(currentBaseSubtotal);
+
+            const hasSelected = count > 0;
+            if (btnPrecount) btnPrecount.disabled = !hasSelected;
+        }
 
         // Descuento
         let discPct = parseFloat(discountInput ? discountInput.value : 0) || 0;
@@ -2816,9 +3340,6 @@ document.addEventListener('DOMContentLoaded', function () {
         currentFinalTotal = roundToCents(baseAjustada + tipAmount + taxAmount);
         if (finalTotalDisplay) finalTotalDisplay.textContent = formatCurrency(currentFinalTotal);
 
-        const hasSelected = count > 0;
-        if (btnPrecount) btnPrecount.disabled = !hasSelected;
-
         // Si solo hay una línea de pago, sincronizar automáticamente su monto con currentFinalTotal
         const lines = paymentsContainer.querySelectorAll('.split-payment-line');
         if (lines.length === 1) {
@@ -2835,13 +3356,6 @@ document.addEventListener('DOMContentLoaded', function () {
         renderQuickCashButtons(currentFinalTotal);
         updatePaymentLinesChange();
         calculatePaymentBalance();
-
-        allSelected = count === checkboxes.length && checkboxes.length > 0;
-        if (btnSelectAll) {
-            btnSelectAll.innerHTML = allSelected
-                ? '<i class="bi bi-dash-circle me-1"></i>Desmarcar todos'
-                : '<i class="bi bi-check2-all me-1"></i>Marcar todos';
-        }
     }
 
     function roundToCents(val) {
@@ -2951,15 +3465,27 @@ document.addEventListener('DOMContentLoaded', function () {
         sumPayments = roundToCents(sumPayments);
         const diff = roundToCents(currentFinalTotal - sumPayments);
 
+        const isModeEqual = splitModeInput && splitModeInput.value === 'equal';
         let count = 0;
-        checkboxes.forEach(function (cb) { if (cb.checked) count++; });
 
-        if (count === 0 || currentFinalTotal <= 0) {
-            balanceAlert.className = 'alert alert-secondary py-2 px-3 small rounded-3 mt-2';
-            balanceMessage.innerHTML = '<i class="bi bi-info-circle me-1"></i> Seleccione al menos un plato en la columna izquierda.';
-            balanceAlert.classList.remove('d-none');
-            if (btnSubmit) btnSubmit.disabled = true;
-            return;
+        if (!isModeEqual) {
+            checkboxes.forEach(function (cb) { if (cb.checked) count++; });
+
+            if (count === 0 || currentFinalTotal <= 0) {
+                balanceAlert.className = 'alert alert-secondary py-2 px-3 small rounded-3 mt-2';
+                balanceMessage.innerHTML = '<i class="bi bi-info-circle me-1"></i> Seleccione al menos un plato en la columna izquierda.';
+                balanceAlert.classList.remove('d-none');
+                if (btnSubmit) btnSubmit.disabled = true;
+                return;
+            }
+        } else {
+            if (currentFinalTotal <= 0) {
+                balanceAlert.className = 'alert alert-secondary py-2 px-3 small rounded-3 mt-2';
+                balanceMessage.innerHTML = '<i class="bi bi-info-circle me-1"></i> Defina las cuotas a liquidar en partes iguales.';
+                balanceAlert.classList.remove('d-none');
+                if (btnSubmit) btnSubmit.disabled = true;
+                return;
+            }
         }
 
         if (Math.abs(diff) < 0.05) {
@@ -3078,14 +3604,20 @@ document.addEventListener('DOMContentLoaded', function () {
         cb.addEventListener('change', calculateSplitTotals);
     });
 
-    // Marcar / Desmarcar todos
-    if (btnSelectAll) {
-        btnSelectAll.addEventListener('click', function () {
-            allSelected = !allSelected;
-            checkboxes.forEach(function (cb) { cb.checked = allSelected; });
-            calculateSplitTotals();
+    // Delegación de clic ergonómico en toda la fila del plato
+    splitModal.querySelectorAll('.split-item-row').forEach(function (row) {
+        row.addEventListener('click', function (e) {
+            if (e.target.closest('input[type="checkbox"], label, a, button')) {
+                return;
+            }
+            const cb = row.querySelector('.split-item-checkbox');
+            if (cb) {
+                cb.checked = !cb.checked;
+                calculateSplitTotals();
+                calculatePaymentBalance();
+            }
         });
-    }
+    });
 
     // Cambios en Descuento y Switches
     if (discountInput) {
@@ -3197,27 +3729,52 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // Impresión de Pre-cuenta con parámetros enriquecidos
+    // Impresión de Pre-cuenta con soporte tanto para ítems como para partes iguales
     if (btnPrecount) {
         btnPrecount.addEventListener('click', function () {
-            const selectedIds = [];
-            checkboxes.forEach(function (cb) {
-                if (cb.checked) selectedIds.push(cb.value);
-            });
-
-            if (selectedIds.length === 0) return;
-
+            const isModeEqual = splitModeInput && splitModeInput.value === 'equal';
             const custId = customerSelect ? customerSelect.value : '';
             const disc = parseFloat(discountInput ? discountInput.value : 0) || 0;
             const tip = switchTip && switchTip.checked ? 1 : 0;
             const tax = switchTax && switchTax.checked ? 1 : 0;
 
-            let url = "{{ route('restaurant.orders.print-split-precount', $order) }}?items[]=" + selectedIds.join('&items[]=');
-            if (custId) url += '&customer_id=' + encodeURIComponent(custId);
-            if (disc > 0) url += '&discount_percentage=' + encodeURIComponent(disc);
-            if (tip) url += '&include_tip=1';
-            if (tax) url += '&include_tax=1';
+            let url = "{{ route('restaurant.orders.print-split-precount', $order) }}";
+            const params = [];
 
+            if (isModeEqual) {
+                const totalParts = equalTotalInput ? parseInt(equalTotalInput.value) || 2 : 2;
+                const payingParts = equalPayingInput ? parseInt(equalPayingInput.value) || 1 : 1;
+                params.push('split_mode=equal');
+                params.push('parts_total=' + encodeURIComponent(totalParts));
+                params.push('parts_paying=' + encodeURIComponent(payingParts));
+            } else {
+                const selectedIds = [];
+                const itemCounts = {};
+                checkboxes.forEach(function (cb) {
+                    if (cb.checked) {
+                        const id = cb.dataset.itemId || cb.value;
+                        if (!selectedIds.includes(id)) {
+                            selectedIds.push(id);
+                        }
+                        itemCounts[id] = (itemCounts[id] || 0) + 1;
+                    }
+                });
+
+                if (selectedIds.length === 0) return;
+
+                params.push('split_mode=items');
+                selectedIds.forEach(function (id) {
+                    params.push('items[]=' + encodeURIComponent(id));
+                    params.push('item_quantities[' + encodeURIComponent(id) + ']=' + encodeURIComponent(itemCounts[id]));
+                });
+            }
+
+            if (custId) params.push('customer_id=' + encodeURIComponent(custId));
+            if (disc > 0) params.push('discount_percentage=' + encodeURIComponent(disc));
+            if (tip) params.push('include_tip=1');
+            if (tax) params.push('include_tax=1');
+
+            url += '?' + params.join('&');
             window.open(url, '_blank', 'width=450,height=650,scrollbars=yes');
         });
     }
@@ -3230,8 +3787,12 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // Cálculo inicial
-    calculateSplitTotals();
+    // Inicialización según plan activo
+    if (isPlanActive) {
+        setSplitMode('equal');
+    } else {
+        calculateSplitTotals();
+    }
 });
 </script>
 @endif

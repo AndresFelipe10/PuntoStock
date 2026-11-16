@@ -175,4 +175,34 @@ class Sale extends Model
     {
         return (float) ($this->tax_inc ?? 0);
     }
+
+    /**
+     * Get clean notes for sales tickets without internal [AUDITORÍA] strings.
+     */
+    public function getCleanNotesAttribute(): ?string
+    {
+        if (empty($this->notes)) {
+            return null;
+        }
+
+        $pos = false;
+        $variants = ['[auditoría]', '[auditoria]'];
+        $lowerNotes = mb_strtolower($this->notes, 'UTF-8');
+        foreach ($variants as $var) {
+            $p = mb_strpos($lowerNotes, $var, 0, 'UTF-8');
+            if ($p !== false && ($pos === false || $p < $pos)) {
+                $pos = $p;
+            }
+        }
+
+        if ($pos !== false) {
+            $clean = mb_substr($this->notes, 0, $pos, 'UTF-8');
+        } else {
+            $clean = preg_replace('/\[auditor[ií]a\].*$/isu', '', $this->notes);
+        }
+
+        $clean = trim($clean ?? '');
+
+        return $clean !== '' ? $clean : null;
+    }
 }

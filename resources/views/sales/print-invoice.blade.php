@@ -155,8 +155,8 @@
                         @default Otro
                     @endswitch
                 </p>
-                @if($sale->notes)
-                    <p><strong>Notas:</strong> {{ $sale->notes }}</p>
+                @if(!empty($sale->clean_notes))
+                    <p><strong>Notas:</strong> {{ $sale->clean_notes }}</p>
                 @endif
             </div>
         </div>
