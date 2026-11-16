@@ -800,11 +800,11 @@
                         <div class="row g-3">
                             {{-- Servicio Voluntario / Propina --}}
                             <div class="col-12 col-md-6 border-end-md">
-                                <div class="form-check form-switch mb-2">
-                                    <input class="form-check-input" type="checkbox" id="switch_service_fee" role="switch">
-                                    <label class="form-check-label fw-semibold small text-dark" for="switch_service_fee">
+                                <div class="form-check form-switch form-check-reverse d-flex justify-content-between justify-content-md-start align-items-center gap-md-3 mb-2 ps-0">
+                                    <label class="form-check-label fw-semibold small text-dark mb-0" for="switch_service_fee" style="cursor: pointer;">
                                         <i class="bi bi-heart text-danger me-1"></i> Incluir Servicio / Propina (10%)
                                     </label>
+                                    <input class="form-check-input ms-0 me-0 flex-shrink-0" type="checkbox" id="switch_service_fee" role="switch" style="cursor: pointer;">
                                 </div>
                                 <div id="service_fee_container" class="d-none">
                                     <div class="input-group input-group-sm mb-1">
@@ -820,11 +820,11 @@
 
                             {{-- Impuesto Nacional al Consumo (INC) --}}
                             <div class="col-12 col-md-6">
-                                <div class="form-check form-switch mb-2">
-                                    <input class="form-check-input" type="checkbox" id="switch_tax_inc" role="switch">
-                                    <label class="form-check-label fw-semibold small text-dark" for="switch_tax_inc">
+                                <div class="form-check form-switch form-check-reverse d-flex justify-content-between justify-content-md-start align-items-center gap-md-3 mb-2 ps-0">
+                                    <label class="form-check-label fw-semibold small text-dark mb-0" for="switch_tax_inc" style="cursor: pointer;">
                                         <i class="bi bi-receipt text-primary me-1"></i> Aplicar Impuesto al Consumo (INC 8%)
                                     </label>
+                                    <input class="form-check-input ms-0 me-0 flex-shrink-0" type="checkbox" id="switch_tax_inc" role="switch" style="cursor: pointer;">
                                 </div>
                                 <div id="tax_inc_container" class="d-none">
                                     <div class="input-group input-group-sm mb-1">
@@ -938,7 +938,6 @@
 
                         {{-- Validación de diferencia de balance --}}
                         <div id="paymentBalanceAlert" class="alert alert-warning py-2 px-3 small d-none rounded-3 mt-2">
-                            <i class="bi bi-exclamation-triangle-fill me-1"></i>
                             <span id="paymentBalanceMessage">La suma de los pagos no coincide con el total.</span>
                         </div>
                     </div>
@@ -2841,20 +2840,20 @@ document.addEventListener('DOMContentLoaded', function () {
                                 <div class="card border p-3 mb-3 rounded-3 bg-white">
                                     <div class="row g-2">
                                         <div class="col-12 col-sm-6 border-end-sm">
-                                            <div class="form-check form-switch mb-0">
-                                                <input class="form-check-input" type="checkbox" id="split_include_tip" name="include_tip" value="1" role="switch">
-                                                <label class="form-check-label fw-semibold small text-dark" for="split_include_tip">
+                                            <div class="form-check form-switch form-check-reverse d-flex justify-content-between align-items-center mb-0 ps-0">
+                                                <label class="form-check-label fw-semibold small text-dark mb-0" for="split_include_tip" style="cursor: pointer;">
                                                     <i class="bi bi-heart text-danger me-1"></i> Propina (10%)
                                                 </label>
+                                                <input class="form-check-input ms-0 flex-shrink-0" type="checkbox" id="split_include_tip" name="include_tip" value="1" role="switch" style="cursor: pointer;">
                                             </div>
                                             <small class="text-muted d-block" style="font-size: 0.7rem;">Sugerido voluntario</small>
                                         </div>
                                         <div class="col-12 col-sm-6">
-                                            <div class="form-check form-switch mb-0">
-                                                <input class="form-check-input" type="checkbox" id="split_include_tax" name="include_tax" value="1" role="switch">
-                                                <label class="form-check-label fw-semibold small text-dark" for="split_include_tax">
+                                            <div class="form-check form-switch form-check-reverse d-flex justify-content-between align-items-center mb-0 ps-0">
+                                                <label class="form-check-label fw-semibold small text-dark mb-0" for="split_include_tax" style="cursor: pointer;">
                                                     <i class="bi bi-receipt text-primary me-1"></i> Impuesto (INC 8%)
                                                 </label>
+                                                <input class="form-check-input ms-0 flex-shrink-0" type="checkbox" id="split_include_tax" name="include_tax" value="1" role="switch" style="cursor: pointer;">
                                             </div>
                                             <small class="text-muted d-block" style="font-size: 0.7rem;">Consumo gravable</small>
                                         </div>
@@ -3496,18 +3495,18 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (btnSubmit) btnSubmit.disabled = true;
             } else {
                 balanceAlert.className = 'alert alert-success py-2 px-3 small rounded-3 mt-2';
-                balanceMessage.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i> Total cubierto exactamente: ${formatCurrency(sumPayments)}`;
+                balanceMessage.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i><strong>Total cubierto exactamente:</strong> ${formatCurrency(sumPayments)}`;
                 balanceAlert.classList.remove('d-none');
                 if (btnSubmit) btnSubmit.disabled = false;
             }
         } else if (diff > 0) {
             balanceAlert.className = 'alert alert-warning py-2 px-3 small rounded-3 mt-2';
-            balanceMessage.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i> ⚠️ Falta cubrir: ${formatCurrency(diff)} (Total a liquidar: ${formatCurrency(currentFinalTotal)})`;
+            balanceMessage.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i><strong>Falta cubrir:</strong> ${formatCurrency(diff)} (Total a liquidar: ${formatCurrency(currentFinalTotal)})`;
             balanceAlert.classList.remove('d-none');
             if (btnSubmit) btnSubmit.disabled = true;
         } else {
             balanceAlert.className = 'alert alert-danger py-2 px-3 small rounded-3 mt-2';
-            balanceMessage.innerHTML = `<i class="bi bi-exclamation-octagon-fill me-1"></i> ⚠️ El monto ingresado excede el total a liquidar por ${formatCurrency(Math.abs(diff))}`;
+            balanceMessage.innerHTML = `<i class="bi bi-exclamation-octagon-fill me-1"></i><strong>Monto ingresado excede el total en:</strong> ${formatCurrency(Math.abs(diff))}`;
             balanceAlert.classList.remove('d-none');
             if (btnSubmit) btnSubmit.disabled = true;
         }
