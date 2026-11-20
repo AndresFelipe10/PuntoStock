@@ -849,6 +849,7 @@ class ProductBulkImportTest extends TestCase
         file_put_contents($tempFile, $response->streamedContent());
 
         $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tempFile);
+        \PhpOffice\PhpSpreadsheet\Calculation\Calculation::getInstance($spreadsheet)->disableCalculationCache();
         $sheet1 = $spreadsheet->getSheetByName('Menu_y_Productos');
         $sheet2 = $spreadsheet->getSheetByName('Recetas_Escandallo');
 
@@ -889,6 +890,16 @@ class ProductBulkImportTest extends TestCase
 
         $this->assertSame('Mililitros (ml)', $sheet2->getCell('D7')->getCalculatedValue());
         $this->assertEquals(240, (float) $sheet2->getCell('E7')->getCalculatedValue());
+
+        // Filas vacías (8, 20, 100) deben evaluar a "" y NO a "Verificar Insumo" ni 0
+        foreach ([8, 20, 100] as $emptyRow) {
+            $this->assertSame('', $sheet2->getCell("D{$emptyRow}")->getCalculatedValue(), "La celda D{$emptyRow} vacía debe evaluar a cadena vacía");
+            $this->assertSame('', $sheet2->getCell("E{$emptyRow}")->getCalculatedValue(), "La celda E{$emptyRow} vacía debe evaluar a cadena vacía");
+        }
+
+        // Si se asigna un insumo no existente en B8, D8 debe devolver "Verificar Insumo"
+        $sheet2->setCellValue('B8', 'Insumo Fantasma Inexistente');
+        $this->assertSame('Verificar Insumo', $sheet2->getCell('D8')->getCalculatedValue());
 
         @unlink($tempFile);
     }

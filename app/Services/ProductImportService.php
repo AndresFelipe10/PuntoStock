@@ -1340,7 +1340,7 @@ class ProductImportService
             for ($r = 5; $r <= 100; $r++) {
                 $sheet2->setCellValue(
                     "D{$r}",
-                    "=IFERROR(INDEX(Menu_y_Productos!\$E\$5:\$E\$500, MATCH(TRIM(B{$r}), Menu_y_Productos!\$A\$5:\$A\$500, 0)), IFERROR(INDEX(Menu_y_Productos!\$E\$5:\$E\$500, MATCH(TRIM(B{$r}), Menu_y_Productos!\$J\$5:\$J\$500, 0)), \"Verificar Insumo\"))"
+                    "=IF(TRIM(B{$r})=\"\", \"\", IFERROR(INDEX(Menu_y_Productos!\$E\$5:\$E\$500, MATCH(TRIM(B{$r}), Menu_y_Productos!\$A\$5:\$A\$500, 0)), IFERROR(INDEX(Menu_y_Productos!\$E\$5:\$E\$500, MATCH(TRIM(B{$r}), Menu_y_Productos!\$J\$5:\$J\$500, 0)), \"Verificar Insumo\")))"
                 );
 
                 $c = sprintf($costFmt, $r, $r);
@@ -1348,7 +1348,7 @@ class ProductImportService
                 $st = sprintf($stockFmt, $r, $r);
                 $div = "IF(ISNUMBER(SEARCH(\"500\", {$p})), 500, IF(OR(ISNUMBER(SEARCH(\"kilo\", {$p})), ISNUMBER(SEARCH(\"litro\", {$p})), ISNUMBER(SEARCH(\"1.000\", {$p}))), 1000, IF(ISNUMBER(SEARCH(\"stock\", {$p})), MAX(1, {$st}), 1)))";
 
-                $sheet2->setCellValue("E{$r}", "=IFERROR(ROUND(C{$r} * ({$c} / ({$div})), 2), 0)");
+                $sheet2->setCellValue("E{$r}", "=IF(OR(TRIM(B{$r})=\"\", C{$r}=\"\"), \"\", IFERROR(ROUND(C{$r} * ({$c} / ({$div})), 2), 0))");
             }
 
             // Validación de cantidad > 0 en Columna C como rango limpio
