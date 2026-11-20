@@ -55,7 +55,7 @@
         </div>
 
         <!-- Precios y Márgenes -->
-        <div class="card card-custom p-4 bg-white">
+        <div class="card card-custom p-4 bg-white mb-4">
             <h5 class="fw-bold mb-3 border-bottom pb-2">Precios y Rentabilidad</h5>
 
             <div class="row g-3 text-center">
@@ -84,6 +84,44 @@
                 </div>
             </div>
         </div>
+
+        @if ($product->recipeItems->isNotEmpty())
+            <div class="card card-custom p-4 bg-white mb-4">
+                <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-diagram-3-fill text-primary me-2"></i>Receta e Insumos (Escandallo)</h5>
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-1 fw-bold">
+                        Costo Teórico: ${{ number_format($product->calculateRecipeCost(), 2) }}
+                    </span>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle table-hover mb-0">
+                        <thead class="table-light small">
+                            <tr>
+                                <th>Insumo / Materia Prima</th>
+                                <th class="text-center">Cantidad</th>
+                                <th class="text-center">Unidad</th>
+                                <th class="text-end">Costo Unit.</th>
+                                <th class="text-end">Subtotal Costo</th>
+                            </tr>
+                        </thead>
+                        <tbody class="small">
+                            @foreach ($product->recipeItems as $item)
+                                <tr>
+                                    <td>
+                                        <span class="fw-semibold">{{ $item->ingredient?->name ?? 'Insumo no disponible' }}</span>
+                                        <small class="text-muted d-block font-monospace">SKU: {{ $item->ingredient?->sku ?? 'N/A' }}</small>
+                                    </td>
+                                    <td class="text-center fw-bold">{{ number_format($item->quantity, 3) }}</td>
+                                    <td class="text-center text-muted">{{ $item->unit ?? 'und' }}</td>
+                                    <td class="text-end text-muted">${{ number_format($item->ingredient?->cost_price ?? 0, 2) }}</td>
+                                    <td class="text-end fw-semibold text-dark">${{ number_format($item->calculateSubtotalCost(), 2) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
     </div>
 
     <!-- Existencias y Alertas -->
@@ -93,17 +131,21 @@
 
             @php
                 $isLowStock = $product->stock <= $product->min_stock;
+                $unit = $product->unitAbbreviation();
+                $formattedStock = $product->formatQuantity($product->stock);
+                $formattedMin = $product->formatQuantity($product->min_stock);
+                $unitLabel = ($unit === 'und.') ? 'unidades' : $unit;
             @endphp
 
             <div class="p-3 rounded-3 mb-3 text-center {{ $isLowStock ? 'bg-danger-subtle border border-danger-subtle text-danger' : 'bg-light text-dark' }}">
                 <span class="small d-block fw-semibold">Stock Actual Disponible</span>
-                <span class="display-5 fw-bold">{{ $product->stock }}</span>
-                <span class="d-block small mt-1">unidades en inventario</span>
+                <span class="display-5 fw-bold">{{ $formattedStock }}</span>
+                <span class="d-block small mt-1">{{ $unitLabel }} en inventario</span>
             </div>
 
             <div class="d-flex justify-content-between align-items-center py-2 border-top">
                 <span class="text-muted small">Nivel de alerta (Stock mínimo)</span>
-                <span class="fw-semibold">{{ $product->min_stock }} unidades</span>
+                <span class="fw-semibold">{{ $formattedMin }} {{ $unitLabel }}</span>
             </div>
 
             <div class="d-flex justify-content-between align-items-center py-2 border-top">

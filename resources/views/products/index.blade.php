@@ -18,11 +18,41 @@
                 <p class="mb-2 text-dark" style="font-size: 0.95rem;">
                     Se registraron con éxito <strong>{{ session('import_result')['created_count'] }}</strong> producto(s) nuevo(s)
                     y se actualizaron <strong>{{ session('import_result')['updated_count'] }}</strong> existente(s).
+                    @if(isset(session('import_result')['dishes_count']) || isset(session('import_result')['recipes_count']))
+                        <div class="d-flex flex-wrap gap-2 mt-2">
+                            @if(!empty(session('import_result')['dishes_count']))
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle py-1 px-2">
+                                    <i class="bi bi-egg-fried me-1"></i> {{ session('import_result')['dishes_count'] }} plato(s)
+                                </span>
+                            @endif
+                            @if(!empty(session('import_result')['merchandise_count']))
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle py-1 px-2">
+                                    <i class="bi bi-box me-1"></i> {{ session('import_result')['merchandise_count'] }} mercancía(s)
+                                </span>
+                            @endif
+                            @if(!empty(session('import_result')['raw_materials_count']))
+                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle py-1 px-2">
+                                    <i class="bi bi-layers-fill me-1"></i> {{ session('import_result')['raw_materials_count'] }} insumo(s)
+                                </span>
+                            @endif
+                            @if(isset(session('import_result')['recipes_count']))
+                                @if(session('import_result')['recipes_count'] > 0)
+                                    <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle py-1 px-2">
+                                        <i class="bi bi-diagram-3-fill me-1"></i> {{ session('import_result')['recipes_count'] }} receta(s) vinculada(s)
+                                    </span>
+                                @elseif(!empty(session('import_result')['errors']))
+                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle py-1 px-2">
+                                        <i class="bi bi-exclamation-triangle-fill me-1"></i> 0 recetas vinculadas
+                                    </span>
+                                @endif
+                            @endif
+                        </div>
+                    @endif
                 </p>
                 @if(session('import_result')['skipped_count'] > 0 || !empty(session('import_result')['errors']))
                     <div class="mt-3">
                         <a class="text-decoration-none fw-semibold text-success" data-bs-toggle="collapse" href="#importErrorsCollapse" role="button" aria-expanded="false" aria-controls="importErrorsCollapse" style="font-size: 0.875rem;">
-                            <i class="bi bi-chevron-down me-1"></i> Ver detalles y advertencias ({{ session('import_result')['skipped_count'] }})
+                            <i class="bi bi-chevron-down me-1"></i> Ver detalles y advertencias ({{ count(session('import_result')['errors'] ?? []) }})
                         </a>
                         <div class="collapse mt-2" id="importErrorsCollapse">
                             <div class="card card-body bg-white border-0 p-3" style="max-height: 200px; overflow-y: auto;">
@@ -86,6 +116,12 @@
                 <a class="nav-link rounded-pill px-4 {{ ($activeTab ?? 'all') === 'merchandise' ? 'active shadow-sm' : 'bg-white text-secondary shadow-sm' }}" 
                    href="{{ route('products.index', array_merge(request()->except('page'), ['tab' => 'merchandise'])) }}">
                     <i class="bi bi-boxes me-1"></i> Mercancía y Mostrador
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link rounded-pill px-4 {{ ($activeTab ?? 'all') === 'ingredients' ? 'active shadow-sm' : 'bg-white text-secondary shadow-sm' }}" 
+                   href="{{ route('products.index', array_merge(request()->except('page'), ['tab' => 'ingredients'])) }}">
+                    <i class="bi bi-egg-fried me-1"></i> Insumos y Materias Primas
                 </a>
             </li>
             <li class="nav-item">
@@ -199,6 +235,10 @@
                                     <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill">
                                         <i class="bi bi-book-half me-1"></i>Plato Menú
                                     </span>
+                                @elseif ($product->isRawMaterial())
+                                    <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle rounded-pill">
+                                        <i class="bi bi-egg-fried me-1"></i>Insumo
+                                    </span>
                                 @else
                                     <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill">
                                         <i class="bi bi-boxes me-1"></i>Mercancía
@@ -218,12 +258,27 @@
                         <td class="text-secondary small">
                             @if ($isRestaurant && $product->isDish())
                                 <span class="text-muted">—</span>
+                            @elseif ($isRestaurant && $product->isRawMaterial())
+                                @php
+                                    $unitSym = match($product->base_unit) { 'gram' => 'g', 'milliliter' => 'ml', default => 'und' };
+                                    $refQty = $product->cost_reference_qty ?: 1;
+                                    $rawLabel = $product->cost_reference_label ?? (number_format($refQty, 0, ',', '.') . ' ' . $unitSym);
+                                    $cleanLabel = preg_replace('/^Por\s+/i', '', trim($rawLabel));
+                                    if ($cleanLabel === '500 g (1 Libra)') {
+                                        $cleanLabel = 'Libra (500 g)';
+                                    }
+                                @endphp
+                                <span class="text-nowrap">${{ number_format($product->cost_price, 0, ',', '.') }} <span class="text-muted">/ {{ $cleanLabel }}</span></span>
                             @else
                                 ${{ number_format($product->cost_price, 2) }}
                             @endif
                         </td>
                         <td class="fw-bold text-success">
-                            ${{ number_format($product->sale_price, 2) }}
+                            @if ($isRestaurant && $product->isRawMaterial())
+                                <span class="text-muted small fw-normal">— (Uso en recetas)</span>
+                            @else
+                                ${{ number_format($product->sale_price, 2) }}
+                            @endif
                         </td>
                         <td>
                             @if ($isRestaurant && $product->isDish())
@@ -231,13 +286,21 @@
                                     <i class="bi bi-cup-hot me-1"></i>Cocina
                                 </span>
                             @else
+                                @php
+                                    $unitLabel = match($product->base_unit) {
+                                        'gram' => 'g',
+                                        'milliliter' => 'ml',
+                                        default => 'und',
+                                    };
+                                    $decimals = ($product->base_unit === 'unit' || empty($product->base_unit)) ? 0 : 2;
+                                @endphp
                                 @if ($isLowStock)
-                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2.5 py-1 rounded-pill" title="Stock mínimo: {{ $product->min_stock }}">
-                                        <i class="bi bi-exclamation-circle-fill me-1"></i> {{ $product->stock }} unid.
+                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2.5 py-1 rounded-pill" title="Stock mínimo: {{ $product->min_stock }} {{ $unitLabel }}">
+                                        <i class="bi bi-exclamation-circle-fill me-1"></i> {{ number_format($product->stock, $decimals) }} {{ $unitLabel }}
                                     </span>
                                 @else
                                     <span class="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 rounded-pill">
-                                        <i class="bi bi-check-circle-fill me-1"></i> {{ $product->stock }} unid.
+                                        <i class="bi bi-check-circle-fill me-1"></i> {{ number_format($product->stock, $decimals) }} {{ $unitLabel }}
                                     </span>
                                 @endif
                             @endif

@@ -55,6 +55,8 @@ class ProductController extends Controller
                 $query->where('product_type', 'dish');
             } elseif ($tab === 'merchandise') {
                 $query->where('product_type', 'standard');
+            } elseif ($tab === 'ingredients') {
+                $query->where('product_type', 'raw_material');
             }
         }
 
@@ -80,9 +82,20 @@ class ProductController extends Controller
         Gate::authorize('create', Product::class);
 
         $categories = Category::where('is_active', true)->orderBy('name')->get();
+        $tenant = app(\App\Services\Tenant\TenantManager::class)->get();
+        $isRestaurant = $tenant?->isRestaurant() ?? false;
+
+        $availableIngredients = $isRestaurant
+            ? Product::where('business_id', $tenant->id)
+                ->whereIn('product_type', ['standard', 'raw_material'])
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get()
+            : collect();
 
         return view('products.create', [
             'categories' => $categories,
+            'availableIngredients' => $availableIngredients,
         ]);
     }
 
@@ -92,14 +105,21 @@ class ProductController extends Controller
     public function store(StoreProductRequest $request): RedirectResponse
     {
         $data = $request->validated();
+        $recipeItems = $request->input('recipe_items', []);
 
-        $product = DB::transaction(function () use ($data) {
+        $product = DB::transaction(function () use ($data, $recipeItems) {
             if (empty($data['sku'])) {
                 $tenantId = app(\App\Services\Tenant\TenantManager::class)->id();
                 $data['sku'] = Product::generateUniqueSku($tenantId, $data['product_type'] ?? 'standard');
             }
 
-            return Product::create($data);
+            $created = Product::create($data);
+
+            if (!empty($recipeItems) && ($created->product_type === 'dish' || empty($created->product_type))) {
+                $created->syncRecipeItems($recipeItems);
+            }
+
+            return $created;
         });
 
         return redirect()->route('products.index')
@@ -113,7 +133,7 @@ class ProductController extends Controller
     {
         Gate::authorize('view', $product);
 
-        $product->load(['category', 'inventoryMovements' => function ($q) {
+        $product->load(['category', 'recipeItems.ingredient', 'inventoryMovements' => function ($q) {
             $q->latest()->take(10);
         }]);
 
@@ -129,11 +149,24 @@ class ProductController extends Controller
     {
         Gate::authorize('update', $product);
 
+        $product->load(['recipeItems.ingredient']);
         $categories = Category::where('is_active', true)->orderBy('name')->get();
+        $tenant = app(\App\Services\Tenant\TenantManager::class)->get();
+        $isRestaurant = $tenant?->isRestaurant() ?? false;
+
+        $availableIngredients = $isRestaurant
+            ? Product::where('business_id', $tenant->id)
+                ->whereIn('product_type', ['standard', 'raw_material'])
+                ->where('id', '!=', $product->id)
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get()
+            : collect();
 
         return view('products.edit', [
             'product' => $product,
             'categories' => $categories,
+            'availableIngredients' => $availableIngredients,
         ]);
     }
 
@@ -142,7 +175,16 @@ class ProductController extends Controller
      */
     public function update(UpdateProductRequest $request, Product $product): RedirectResponse
     {
-        $product->update($request->validated());
+        $data = $request->validated();
+        $recipeItems = $request->input('recipe_items', []);
+
+        DB::transaction(function () use ($product, $data, $recipeItems, $request) {
+            $product->update($data);
+
+            if ($request->has('recipe_items')) {
+                $product->syncRecipeItems($recipeItems);
+            }
+        });
 
         return redirect()->route('products.index')
             ->with('status', "Producto '{$product->name}' actualizado correctamente.");

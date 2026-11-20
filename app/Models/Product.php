@@ -7,6 +7,7 @@ use App\Models\RestaurantOrderItem;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Product extends Model
@@ -24,10 +25,14 @@ class Product extends Model
         'sku',
         'cost',
         'cost_price',
+        'cost_per_unit',
+        'cost_reference_qty',
+        'cost_reference_label',
         'purchase_price',
         'price',
         'sale_price',
         'stock',
+        'initial_stock',
         'min_stock',
         'is_active',
     ];
@@ -36,8 +41,11 @@ class Product extends Model
     {
         return [
             'cost_price' => 'decimal:2',
+            'cost_per_unit' => 'float',
+            'cost_reference_qty' => 'float',
             'sale_price' => 'decimal:2',
             'stock' => 'float',
+            'initial_stock' => 'float',
             'min_stock' => 'float',
             'is_active' => 'boolean',
         ];
@@ -86,6 +94,65 @@ class Product extends Model
     public function isStandard(): bool
     {
         return $this->product_type === 'standard' || empty($this->product_type);
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (Product $product) {
+            if ($product->isRawMaterial()) {
+                if (in_array($product->base_unit, ['gram', 'milliliter'])) {
+                    if (($product->cost_reference_qty === null || (float) $product->cost_reference_qty <= 1) && (float) ($product->initial_stock ?? 0) > 1) {
+                        $product->cost_reference_qty = (float) $product->initial_stock;
+                    }
+                }
+                if ($product->cost_per_unit === null || (float) $product->cost_per_unit <= 0) {
+                    $refQty = (float) ($product->cost_reference_qty ?? 1);
+                    $cost = (float) ($product->cost_price ?? 0);
+                    if ($refQty > 0 && $cost > 0) {
+                        $product->cost_per_unit = round($cost / $refQty, 6);
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * Calcula el costo real por unidad base (ej. por gramo, mililitro o unidad).
+     * Si cuenta con cost_per_unit o presentación de referencia (cost_reference_qty),
+     * devuelve el costo inmutable por unidad base, desacoplado del stock actual.
+     */
+    public function getBaseUnitCost(): float
+    {
+        if ($this->cost_per_unit !== null && (float) $this->cost_per_unit > 0) {
+            return (float) $this->cost_per_unit;
+        }
+
+        $cost = (float) ($this->cost_price ?? 0);
+        if ($cost <= 0) {
+            return 0.0;
+        }
+
+        if (in_array($this->base_unit, ['gram', 'milliliter'])) {
+            if ($this->cost_reference_qty !== null && (float) $this->cost_reference_qty > 1) {
+                return round($cost / (float) $this->cost_reference_qty, 6);
+            }
+            $baseStock = (float) ($this->initial_stock ?? 0);
+            if ($baseStock > 0) {
+                return round($cost / $baseStock, 6);
+            }
+            if ($this->cost_reference_qty !== null && (float) $this->cost_reference_qty > 0) {
+                return round($cost / (float) $this->cost_reference_qty, 6);
+            }
+        } elseif ($this->cost_reference_qty !== null && (float) $this->cost_reference_qty > 0) {
+            return round($cost / (float) $this->cost_reference_qty, 6);
+        }
+
+        return $cost;
+    }
+
+    public function getUnitCostForRecipeAttribute(): float
+    {
+        return $this->getBaseUnitCost();
     }
 
     /**
@@ -211,9 +278,56 @@ class Product extends Model
 
     public function getFormattedStockAttribute(): string
     {
-        return (float) $this->stock == (int) $this->stock
-            ? (string) (int) $this->stock
-            : rtrim(rtrim(number_format((float) $this->stock, 3, '.', ''), '0'), '.');
+        return static::formatQuantityValue($this->stock);
+    }
+
+    /**
+     * Retorna la abreviatura canónica de la unidad de medida del producto (g, ml, und.).
+     */
+    public function unitAbbreviation(): string
+    {
+        $unit = mb_strtolower(trim((string) ($this->base_unit ?? '')));
+
+        return match ($unit) {
+            'gram', 'g', 'gramos', 'gramo' => 'g',
+            'milliliter', 'ml', 'mililitros', 'mililitro' => 'ml',
+            default => 'und.',
+        };
+    }
+
+    /**
+     * Accessor para abreviatura de unidad.
+     */
+    public function getUnitAbbreviationAttribute(): string
+    {
+        return $this->unitAbbreviation();
+    }
+
+    /**
+     * Formatea una cantidad numérica eliminando decimales .00 sobrantes cuando es entero
+     * pero preservando decimales cuando son fraccionarios.
+     */
+    public static function formatQuantityValue(float|int|string|null $qty): string
+    {
+        if ($qty === null || $qty === '') {
+            return '0';
+        }
+
+        $num = (float) $qty;
+
+        if (floor($num) == $num) {
+            return (string) (int) $num;
+        }
+
+        return rtrim(rtrim(number_format($num, 3, '.', ''), '0'), '.');
+    }
+
+    /**
+     * Helper de instancia para formatear cantidades.
+     */
+    public function formatQuantity(float|int|string|null $qty): string
+    {
+        return static::formatQuantityValue($qty);
     }
 
     public function category(): BelongsTo
@@ -231,12 +345,120 @@ class Product extends Model
         return $this->hasMany(InventoryMovement::class);
     }
 
+    public function recipeItems(): HasMany
+    {
+        return $this->hasMany(ProductRecipe::class, 'product_id');
+    }
+
+    public function ingredients(): BelongsToMany
+    {
+        return $this->belongsToMany(Product::class, 'product_recipes', 'product_id', 'ingredient_id')
+            ->withPivot('id', 'quantity', 'unit')
+            ->withTimestamps();
+    }
+
+    public function hasRecipe(): bool
+    {
+        return $this->recipeItems()->exists();
+    }
+
+    public function calculateRecipeCost(): float
+    {
+        $items = $this->relationLoaded('recipeItems')
+            ? $this->recipeItems
+            : $this->recipeItems()->with('ingredient')->get();
+
+        $total = 0.0;
+        foreach ($items as $item) {
+            $total += $item->calculateSubtotalCost();
+        }
+
+        return round($total, 2);
+    }
+
+    /**
+     * Retorna lista de insumos de receta con stock insuficiente para elaborar la porción base o dada.
+     *
+     * @return array<int, array{name: string, stock: float, required: float, unit: string}>
+     */
+    public function getInsufficientRecipeIngredients(float $quantity = 1): array
+    {
+        if (! $this->hasRecipe()) {
+            return [];
+        }
+
+        $insufficient = [];
+        $recipeItems = $this->relationLoaded('recipeItems')
+            ? $this->recipeItems
+            : $this->recipeItems()->with('ingredient')->get();
+
+        foreach ($recipeItems as $item) {
+            $ingredient = $item->relationLoaded('ingredient') ? $item->ingredient : $item->ingredient()->first();
+            if (! $ingredient) {
+                continue;
+            }
+
+            $needed = round((float) $item->quantity * $quantity, 3);
+            $currentStock = (float) ($ingredient->stock ?? 0);
+
+            if ($currentStock < $needed) {
+                $unitLabel = match($ingredient->base_unit) {
+                    'gram' => 'g',
+                    'milliliter' => 'ml',
+                    default => 'und',
+                };
+                $insufficient[] = [
+                    'name' => $ingredient->name,
+                    'stock' => $currentStock,
+                    'required' => $needed,
+                    'unit' => $unitLabel,
+                ];
+            }
+        }
+
+        return $insufficient;
+    }
+
+    public function syncRecipeItems(array $items): void
+    {
+        $this->recipeItems()->delete();
+
+        foreach ($items as $item) {
+            $ingredientId = (int) ($item['ingredient_id'] ?? 0);
+            $quantity = (float) ($item['quantity'] ?? 0);
+            $unit = !empty($item['unit']) ? trim((string) $item['unit']) : null;
+
+            if ($ingredientId > 0 && $quantity > 0) {
+                // Validación estricta multi-tenant e integridad: solo insumos/mercancías del mismo negocio
+                $ingredient = Product::where('id', $ingredientId)
+                    ->where('business_id', $this->business_id)
+                    ->whereIn('product_type', ['standard', 'raw_material'])
+                    ->where('id', '!=', $this->id)
+                    ->first();
+
+                if ($ingredient) {
+                    ProductRecipe::create([
+                        'business_id' => $this->business_id,
+                        'product_id' => $this->id,
+                        'ingredient_id' => $ingredientId,
+                        'quantity' => $quantity,
+                        'unit' => $unit ?: ($ingredient->base_unit ?? 'und'),
+                    ]);
+                }
+            }
+        }
+    }
+
     /**
      * Genera un SKU único, legible y secuencial aislado por negocio.
      */
     public static function generateUniqueSku(int $businessId, ?string $productType = 'standard'): string
     {
-        $prefix = ($productType === 'dish') ? 'MNU-' : 'ART-';
+        $prefix = match ($productType) {
+            'dish' => 'MNU-',
+            'raw_material' => 'INS-',
+            default => 'ART-',
+        };
 
         $query = static::withoutGlobalScopes()
             ->where('business_id', $businessId)

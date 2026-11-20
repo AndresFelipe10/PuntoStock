@@ -309,4 +309,117 @@ class InventoryMovementTest extends TestCase
             'new_stock' => 11.5,
         ]);
     }
+
+    public function test_inventory_movements_history_displays_product_specific_units_instead_of_hardcoded_unid(): void
+    {
+        // 1. Insumo en gramos (g)
+        $carne = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Carne hamburguesa',
+            'sku' => 'INS-CARNE-01',
+            'product_type' => 'raw_material',
+            'base_unit' => 'gram',
+            'cost_price' => 16000,
+            'cost_per_unit' => 32,
+            'cost_reference_qty' => 500,
+            'cost_reference_label' => 'Por Libra (500g)',
+            'stock' => 4750,
+            'min_stock' => 1000,
+            'is_active' => true,
+        ]);
+
+        InventoryMovement::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'product_id' => $carne->id,
+            'user_id' => $this->adminUser->id,
+            'type' => InventoryMovement::TYPE_EXIT,
+            'quantity' => 250,
+            'previous_stock' => 5000,
+            'new_stock' => 4750,
+            'reason' => 'Consumo comanda burger',
+            'movement_date' => now(),
+        ]);
+
+        // 2. Insumo en mililitros (ml)
+        $aceite = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Aceite Vegetal',
+            'sku' => 'INS-ACEITE-01',
+            'product_type' => 'raw_material',
+            'base_unit' => 'milliliter',
+            'cost_price' => 12000,
+            'cost_per_unit' => 12,
+            'cost_reference_qty' => 1000,
+            'cost_reference_label' => 'Por Litro (1.000ml)',
+            'stock' => 2980,
+            'min_stock' => 500,
+            'is_active' => true,
+        ]);
+
+        InventoryMovement::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'product_id' => $aceite->id,
+            'user_id' => $this->adminUser->id,
+            'type' => InventoryMovement::TYPE_EXIT,
+            'quantity' => 20,
+            'previous_stock' => 3000,
+            'new_stock' => 2980,
+            'reason' => 'Consumo fritura',
+            'movement_date' => now(),
+        ]);
+
+        // 3. Mercancía en unidades (und.)
+        $pan = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Pan hamburguesa',
+            'sku' => 'MER-PAN-01',
+            'product_type' => 'standard',
+            'base_unit' => 'unit',
+            'cost_price' => 2000,
+            'sale_price' => 3500,
+            'stock' => 15,
+            'min_stock' => 5,
+            'is_active' => true,
+        ]);
+
+        InventoryMovement::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'product_id' => $pan->id,
+            'user_id' => $this->adminUser->id,
+            'type' => InventoryMovement::TYPE_EXIT,
+            'quantity' => 1,
+            'previous_stock' => 16,
+            'new_stock' => 15,
+            'reason' => 'Venta en mostrador',
+            'movement_date' => now(),
+        ]);
+
+        $response = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('inventory.index'));
+
+        $response->assertOk();
+
+        // Variaciones y cantidades con sus respectivas unidades canónicas
+        $response->assertSeeInOrder(['5000', '→', '4750 g'], false);
+        $response->assertSee('-250 g', false);
+
+        $response->assertSeeInOrder(['3000', '→', '2980 ml'], false);
+        $response->assertSee('-20 ml', false);
+
+        $response->assertSeeInOrder(['16', '→', '15 und.'], false);
+        $response->assertSee('-1 und.', false);
+
+        // No debe aparecer la unidad fija antigua "unid."
+        $response->assertDontSee('4750 unid.', false);
+        $response->assertDontSee('2980 unid.', false);
+        $response->assertDontSee('15 unid.', false);
+
+        // Verificación de los métodos de formateo canónico
+        $this->assertSame('g', $carne->unitAbbreviation());
+        $this->assertSame('ml', $aceite->unitAbbreviation());
+        $this->assertSame('und.', $pan->unitAbbreviation());
+        $this->assertSame('1300', Product::formatQuantityValue(1300));
+        $this->assertSame('12.5', Product::formatQuantityValue(12.50));
+    }
 }

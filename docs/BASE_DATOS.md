@@ -22,8 +22,9 @@ MySQL 8+, con integridad referencial, índices, constraints, transacciones y nor
 | `restaurant_tables` | Catálogo y estado de mesas de salón, por `business_id` |
 | `restaurant_orders` | Comandas y pedidos de salón/domicilio por tandas, por `business_id` |
 | `restaurant_order_items` | Platos y productos por tanda de comanda, por `business_id` |
+| `product_recipes` | Recetas y escandallo de platos (BOM) con deducción de insumos, por `business_id` |
 
-*(Nota: Las tablas `recipes` y `recipe_items` fueron retiradas de forma segura en la migración `2026_09_30_000008` conforme a la Decisión Técnica 60, simplificando el catálogo a ítems de menú directo).*
+*(Nota: La tabla `product_recipes` fue incorporada en la migración `2026_11_16_000001` conforme a las Decisiones Técnicas 71 y 72, permitiendo escandallo estricto de insumos y materias primas `raw_material` en restaurantes).*
 
 Agregar tablas nuevas solo si son estrictamente necesarias, justificándolo en `docs/DECISIONES_TECNICAS.md`.
 
@@ -41,6 +42,7 @@ Agregar tablas nuevas solo si son estrictamente necesarias, justificándolo en `
 - **restaurant_tables**: `id`, `business_id` (FK cascade), `name` (varchar 50), `capacity` (int unsigned default 4 con CHECK `capacity > 0`), `status` (enum: `available`, `occupied`, `billed` default `available`), `is_active` (boolean default true), timestamps. UNIQUE(`business_id`, `name`).
 - **restaurant_orders**: `id`, `business_id` (FK cascade), `table_id` (FK restaurant_tables nullable), `user_id` (FK users), `sale_id` (FK sales nullable), `order_number` (varchar 30), `order_type` (enum: `table`, `delivery`, `takeout` default `table`), `status` (enum: `open`, `in_kitchen`, `dispatched`, `delivered`, `closed`, `cancelled` default `open`), `customer_id` (FK nullable), `customer_name` (varchar 150 nullable), `delivery_fee` (decimal 12,2 default 0.00 con CHECK `delivery_fee >= 0`), `subtotal` (decimal 12,2), `total` (decimal 12,2), `notes` (varchar 500 nullable), `closed_at` (timestamp nullable), timestamps. UNIQUE(`business_id`, `order_number`).
 - **restaurant_order_items**: `id`, `business_id` (FK cascade), `order_id` (FK restaurant_orders cascade), `product_id` (FK products restrict), `quantity` (`decimal 12,3` con CHECK `quantity > 0`), `unit_price` (decimal 12,2), `subtotal` (decimal 12,2), `notes` (varchar 255 nullable), `status` (enum: `pending`, `kitchen`, `served`, `cancelled` default `pending`), `printed_to_kitchen` (boolean default false), `batch_number` (int unsigned default 1), timestamps.
+- **product_recipes**: `id`, `business_id` (FK cascade), `product_id` (FK products cascade), `ingredient_id` (FK products restrict), `quantity` (`decimal 12,3` con CHECK `quantity > 0`), `unit` (varchar 20 default `'unit'`), timestamps. UNIQUE(`business_id`, `product_id`, `ingredient_id`).
 
 ## Estrategia multi-tenant
 Multi-tenancy **lógico** mediante columna `business_id` en toda tabla tenant-aware, sobre una única base compartida.
@@ -54,7 +56,8 @@ Reglas de aplicación (Global Scope + Middleware + Policy) → `.agents/rules/02
 - Toda modificación de inventario pasa por `inventory_movements` (trazabilidad).
 - Operaciones críticas (venta, ajuste de stock) dentro de una transacción DB.
 - Prevención de stock negativo salvo regla de negocio explícita.
-- **Venta directa de ítems de menú en Restaurantes**: Al confirmar la liquidación de una comanda de restaurante, los productos y platos se procesan de forma directa en `SaleService::processSale` con bloqueo pesimista `lockForUpdate`. Las bebidas y platos con control de stock descuentan sus unidades directamente, permitiendo a negocios de comidas rápidas y restaurantes operar con agilidad sin requerir formulación de recetas ni insumos fraccionarios.
+- **Venta de platos y deducción de recetas (Escandallo)**: Al liquidar una comanda de restaurante o venta POS, el motor `InventoryService::deductProductOrRecipeStock` evalúa cada producto: si es mercancía (`standard`), descuenta su existencia física directa; si es un plato elaborado (`dish`) con receta en `product_recipes`, descuenta automáticamente y de forma proporcional cada una de sus materias primas (`raw_material`) o ingredientes con bloqueo pesimista `lockForUpdate`. Si el plato no tiene receta configurada, se factura sin alterar inventario. La anulación en `cancelSale` revierte simétricamente todas las deducciones realizadas.
+- **Purga de Platos en Inventario**: Los platos de cocina (`dish`) no manejan stock directo y no admiten movimientos manuales en `inventory_movements`. Solo las mercancías (`standard`) y las materias primas (`raw_material`) participan en el módulo de Inventario y en las alertas de reposición de `InventoryIntelligenceService`.
 - **Regla contable de gastos**: El registro de gastos de categoría mercancía (`merchandise`) no genera movimientos de inventario ni altera el stock físico; este último se gestiona de forma estrictamente desacoplada en el módulo de Inventario.
 
 ## Índices y constraints mínimos

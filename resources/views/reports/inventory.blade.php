@@ -133,7 +133,7 @@
                         </td>
                         <td class="text-center">
                             <span class="fw-bold {{ $prod->stock <= $prod->min_stock ? 'text-warning' : 'text-dark' }}">
-                                {{ $prod->stock }}
+                                {{ $prod->formatQuantity($prod->stock) }} {{ $prod->unitAbbreviation() }}
                             </span>
                         </td>
                         <td class="text-end text-muted">${{ number_format($prod->cost_price, 0, ',', '.') }}</td>

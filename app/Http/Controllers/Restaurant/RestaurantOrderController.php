@@ -94,15 +94,17 @@ class RestaurantOrderController extends Controller
             ->get();
 
         $products = Product::where('is_active', true)
-            ->with('category')
+            ->where('product_type', '!=', 'raw_material')
+            ->with(['category', 'recipeItems.ingredient'])
             ->orderBy('name')
             ->get();
 
         Product::attachAvailableStock($products);
 
+        $groupedProducts = $products->groupBy(fn($p) => $p->category?->name ?? 'General / Sin Categoría');
         $selectedTableId = $request->query('table_id');
 
-        return view('restaurant.orders.create', compact('tables', 'products', 'selectedTableId'));
+        return view('restaurant.orders.create', compact('tables', 'products', 'selectedTableId', 'groupedProducts'));
     }
 
     /**
@@ -146,7 +148,8 @@ class RestaurantOrderController extends Controller
         $order->load(['table', 'user', 'items.product', 'customer', 'sales']);
 
         $products = Product::where('is_active', true)
-            ->with('category')
+            ->where('product_type', '!=', 'raw_material')
+            ->with(['category', 'recipeItems.ingredient'])
             ->orderBy('name')
             ->get();
 
@@ -241,7 +244,8 @@ class RestaurantOrderController extends Controller
         $businessId = session('current_business_id') ?? auth()->user()?->business_id ?? $request->user()?->business_id;
 
         $products = Product::where('is_active', true)
-            ->with('category')
+            ->where('product_type', '!=', 'raw_material')
+            ->with(['category', 'recipeItems.ingredient'])
             ->orderBy('name')
             ->get();
 

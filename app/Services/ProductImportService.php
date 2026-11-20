@@ -6,8 +6,10 @@ use App\Models\Business;
 use App\Models\Category;
 use App\Models\InventoryMovement;
 use App\Models\Product;
+use App\Models\ProductRecipe;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use PhpOffice\PhpSpreadsheet\Cell\DataValidation;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Reader\Csv as CsvReader;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
@@ -21,7 +23,7 @@ class ProductImportService
 {
     /**
      * Asegura la existencia física de la plantilla oficial según el tipo de negocio.
-     * Si no existe en public/templates/, la genera al vuelo con 2 hojas (Datos + Instrucciones).
+     * Si no existe en public/templates/, la genera al vuelo.
      */
     public function ensureTemplateExists(string $type = 'retail'): string
     {
@@ -73,14 +75,19 @@ class ProductImportService
     }
 
     /**
-     * Procesa la importación masiva de productos e inventario desde un archivo Excel o CSV.
+     * Procesa la importación masiva de productos, inventario y recetas en dos pases dentro de una transacción atómica.
      *
      * @return array{
      *     created_count: int,
      *     updated_count: int,
      *     skipped_count: int,
      *     errors: array<int, string>,
-     *     total_rows_processed: int
+     *     total_rows_processed: int,
+     *     dishes_count: int,
+     *     merchandise_count: int,
+     *     raw_materials_count: int,
+     *     recipes_count: int,
+     *     message: string
      * }
      */
     public function import(UploadedFile|string $file, Business $business, int $userId, bool $updateExisting = true): array
@@ -89,7 +96,9 @@ class ProductImportService
         $originalName = $file instanceof UploadedFile ? $file->getClientOriginalName() : basename($realPath);
         $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
 
-        $rows = $this->readRowsFromFile($realPath, $extension);
+        $sheetData = $this->readSpreadsheetRows($realPath, $extension);
+        $rows = $sheetData['sheet1'];
+        $recipeRows = $sheetData['sheet2'];
 
         if (empty($rows)) {
             return [
@@ -98,10 +107,15 @@ class ProductImportService
                 'skipped_count' => 0,
                 'errors' => ['El archivo cargado está vacío o no contiene filas procesables.'],
                 'total_rows_processed' => 0,
+                'dishes_count' => 0,
+                'merchandise_count' => 0,
+                'raw_materials_count' => 0,
+                'recipes_count' => 0,
+                'message' => 'El archivo cargado está vacío.',
             ];
         }
 
-        // 1. Detectar fila de encabezados en las primeras 10 filas
+        // 1. Detectar fila de encabezados en el catálogo (primeras 10 filas)
         $headerInfo = $this->detectHeaderRow($rows);
         if (! $headerInfo) {
             return [
@@ -110,231 +124,464 @@ class ProductImportService
                 'skipped_count' => 0,
                 'errors' => ['No se encontraron los encabezados requeridos. Verifique que el archivo contenga la columna "Nombre del Producto" o "Nombre del Plato".'],
                 'total_rows_processed' => 0,
+                'dishes_count' => 0,
+                'merchandise_count' => 0,
+                'raw_materials_count' => 0,
+                'recipes_count' => 0,
+                'message' => 'No se encontraron los encabezados requeridos.',
             ];
         }
 
         $headerRowIndex = $headerInfo['row_index'];
-        $columnMap = $headerInfo['column_map']; // ['name' => 0, 'sale_price' => 2, ...]
-
-        // 2. Caché en memoria de categorías y productos existentes para el negocio
-        $categoriesCache = Category::where('business_id', $business->id)
-            ->get()
-            ->keyBy(fn ($c) => mb_strtolower(trim($c->name)));
-
-        $existingProductsBySku = Product::withoutGlobalScopes()
-            ->where('business_id', $business->id)
-            ->whereNotNull('sku')
-            ->get()
-            ->keyBy(fn ($p) => mb_strtolower(trim($p->sku)));
-
-        $existingProductsByName = Product::withoutGlobalScopes()
-            ->where('business_id', $business->id)
-            ->get()
-            ->keyBy(fn ($p) => mb_strtolower(trim($p->name)));
-
-        $created = 0;
-        $updated = 0;
-        $skipped = 0;
-        $errors = [];
+        $columnMap = $headerInfo['column_map'];
 
         $isRestaurant = $business->isRestaurant();
 
-        // 3. Procesar filas a partir de la fila siguiente a los encabezados
-        $totalRows = count($rows);
-        for ($i = $headerRowIndex + 1; $i < $totalRows; $i++) {
-            $row = $rows[$i];
-            $visualRowNumber = $i + 1;
+        return DB::transaction(function () use (
+            $rows,
+            $recipeRows,
+            $headerRowIndex,
+            $columnMap,
+            $business,
+            $userId,
+            $updateExisting,
+            $isRestaurant
+        ) {
+            // Caché en memoria para optimizar rendimiento y mantener aislamiento multi-tenant
+            $categoriesCache = Category::where('business_id', $business->id)
+                ->get()
+                ->keyBy(fn ($c) => mb_strtolower(trim($c->name)));
 
-            // Ignorar fila si está completamente vacía
-            if ($this->isRowEmpty($row)) {
-                continue;
-            }
+            $existingProductsBySku = Product::withoutGlobalScopes()
+                ->where('business_id', $business->id)
+                ->whereNotNull('sku')
+                ->get()
+                ->keyBy(fn ($p) => mb_strtoupper(trim($p->sku)));
 
-            $rawName = isset($columnMap['name']) ? ($row[$columnMap['name']] ?? null) : null;
-            $rawName = trim((string) $rawName);
+            $existingProductsByName = Product::withoutGlobalScopes()
+                ->where('business_id', $business->id)
+                ->get()
+                ->keyBy(fn ($p) => mb_strtolower($this->normalizeString($p->name)));
 
-            if ($rawName === '') {
-                $errors[] = "Fila {$visualRowNumber}: El nombre del producto es obligatorio.";
-                continue;
-            }
+            $created = 0;
+            $updated = 0;
+            $skipped = 0;
+            $dishesCount = 0;
+            $merchandiseCount = 0;
+            $rawMaterialsCount = 0;
+            $recipesCount = 0;
+            $errors = [];
 
-            // Validar Precio de Venta
-            $rawSalePrice = isset($columnMap['sale_price']) ? ($row[$columnMap['sale_price']] ?? null) : null;
-            $parsedSalePrice = $this->parseCopCurrency($rawSalePrice);
+            // ==========================================
+            // PASO 1: Procesar Catálogo de Productos (Hoja 1)
+            // ==========================================
+            $totalRows = count($rows);
+            for ($i = $headerRowIndex + 1; $i < $totalRows; $i++) {
+                $row = $rows[$i];
+                $visualRowNumber = $i + 1;
 
-            if ($parsedSalePrice === null || $parsedSalePrice < 0) {
-                $errors[] = "Fila {$visualRowNumber}: El Precio de Venta es obligatorio y debe ser mayor o igual a cero.";
-                continue;
-            }
-
-            // Validar Precio de Compra / Costo
-            $rawPurchasePrice = isset($columnMap['purchase_price']) ? ($row[$columnMap['purchase_price']] ?? null) : null;
-            $parsedPurchasePrice = $this->parseCopCurrency($rawPurchasePrice) ?? 0.00;
-
-            if ($parsedPurchasePrice < 0) {
-                $errors[] = "Fila {$visualRowNumber}: El Precio de Compra / Costo no puede ser negativo.";
-                continue;
-            }
-
-            // Modalidad / product_type
-            $rawModality = isset($columnMap['modality']) ? ($row[$columnMap['modality']] ?? null) : null;
-            $productType = $this->resolveProductType($isRestaurant, $rawModality, $row, $columnMap);
-
-            // Stock y Stock Mínimo
-            if ($productType === 'dish') {
-                $stock = 0.0;
-                $minStock = 0.0;
-            } else {
-                $rawStock = isset($columnMap['stock']) ? ($row[$columnMap['stock']] ?? null) : null;
-                $rawMinStock = isset($columnMap['min_stock']) ? ($row[$columnMap['min_stock']] ?? null) : null;
-                $stock = $this->parseStock($rawStock) ?? 0.0;
-                $minStock = $this->parseStock($rawMinStock) ?? 0.0;
-            }
-
-            // Categoría
-            $rawCategory = isset($columnMap['category']) ? ($row[$columnMap['category']] ?? null) : null;
-            $categoryName = trim((string) $rawCategory);
-            $categoryId = null;
-
-            if ($categoryName !== '') {
-                $catKey = mb_strtolower($categoryName);
-                if (isset($categoriesCache[$catKey])) {
-                    $categoryId = $categoriesCache[$catKey]->id;
-                } else {
-                    $newCategory = Category::create([
-                        'business_id' => $business->id,
-                        'name' => $categoryName,
-                        'is_active' => true,
-                    ]);
-                    $categoriesCache[$catKey] = $newCategory;
-                    $categoryId = $newCategory->id;
+                // Ignorar fila si está completamente vacía
+                if ($this->isRowEmpty($row)) {
+                    continue;
                 }
-            } else {
-                // Fallback categoría "General"
-                $generalKey = 'general';
-                if (isset($categoriesCache[$generalKey])) {
-                    $categoryId = $categoriesCache[$generalKey]->id;
-                } else {
-                    $genCat = Category::firstOrCreate(
-                        ['business_id' => $business->id, 'name' => 'General'],
-                        ['is_active' => true]
-                    );
-                    $categoriesCache[$generalKey] = $genCat;
-                    $categoryId = $genCat->id;
+
+                $rawName = isset($columnMap['name']) ? ($row[$columnMap['name']] ?? null) : null;
+                $normName = $this->normalizeString($rawName);
+
+                if ($normName === '') {
+                    $errors[] = "Fila {$visualRowNumber}: El nombre del producto es obligatorio.";
+                    $skipped++;
+                    continue;
                 }
-            }
 
-            // SKU y Descripción
-            $rawSku = isset($columnMap['sku']) ? ($row[$columnMap['sku']] ?? null) : null;
-            $sku = trim((string) $rawSku);
-            $sku = $sku !== '' ? $sku : null;
+                // Resolver modalidad y tipo de producto
+                $rawModality = isset($columnMap['modality']) ? ($row[$columnMap['modality']] ?? null) : null;
+                $productType = $this->resolveProductType($isRestaurant, $rawModality, $row, $columnMap);
 
-            $rawDesc = isset($columnMap['description']) ? ($row[$columnMap['description']] ?? null) : null;
-            $description = trim((string) $rawDesc);
-            $description = $description !== '' ? $description : null;
+                // Validar Precio de Compra / Costo
+                $rawPurchasePrice = isset($columnMap['purchase_price']) ? ($row[$columnMap['purchase_price']] ?? null) : null;
+                $parsedPurchasePrice = $this->parseCopCurrency($rawPurchasePrice) ?? 0.00;
 
-            // 4. Buscar coincidencia por SKU o por Nombre
-            $existingProduct = null;
-            if ($sku !== null && isset($existingProductsBySku[mb_strtolower($sku)])) {
-                $existingProduct = $existingProductsBySku[mb_strtolower($sku)];
-            } elseif (isset($existingProductsByName[mb_strtolower($rawName)])) {
-                $existingProduct = $existingProductsByName[mb_strtolower($rawName)];
-            }
+                if ($parsedPurchasePrice < 0) {
+                    $errors[] = "Fila {$visualRowNumber}: El Precio de Compra / Costo no puede ser negativo.";
+                    $skipped++;
+                    continue;
+                }
 
-            try {
-                DB::transaction(function () use (
-                    $existingProduct,
-                    $updateExisting,
-                    $business,
-                    $userId,
-                    $categoryId,
-                    $rawName,
-                    $productType,
-                    $sku,
-                    $parsedSalePrice,
-                    $parsedPurchasePrice,
-                    $stock,
-                    $minStock,
-                    $description,
-                    &$created,
-                    &$updated,
-                    &$skipped,
-                    &$existingProductsBySku,
-                    &$existingProductsByName
-                ) {
-                    if ($existingProduct) {
-                        if ($updateExisting) {
-                            $existingProduct->sale_price = $parsedSalePrice;
-                            $existingProduct->cost_price = $parsedPurchasePrice;
-                            if ($categoryId) {
-                                $existingProduct->category_id = $categoryId;
-                            }
-                            if ($description !== null) {
-                                $existingProduct->description = $description;
-                            }
-                            if ($productType) {
-                                $existingProduct->product_type = $productType;
-                            }
-                            if ($existingProduct->isStandard()) {
-                                $existingProduct->stock = $stock;
-                                $existingProduct->min_stock = $minStock;
-                            }
-                            $existingProduct->save();
-                            $updated++;
-                        } else {
-                            $skipped++;
-                        }
+                // Validar Precio de Venta
+                $rawSalePrice = isset($columnMap['sale_price']) ? ($row[$columnMap['sale_price']] ?? null) : null;
+                $parsedSalePrice = $this->parseCopCurrency($rawSalePrice);
+
+                if ($productType === 'raw_material') {
+                    $parsedSalePrice = $parsedSalePrice ?? 0.00;
+                } else {
+                    if ($parsedSalePrice === null || $parsedSalePrice < 0) {
+                        $errors[] = "Fila {$visualRowNumber}: El Precio de Venta es obligatorio y debe ser mayor o igual a cero.";
+                        $skipped++;
+                        continue;
+                    }
+                }
+
+                // Stock y Stock Mínimo
+                if ($productType === 'dish') {
+                    $stock = 0.0;
+                    $minStock = 0.0;
+                } else {
+                    $rawStock = isset($columnMap['stock']) ? ($row[$columnMap['stock']] ?? null) : null;
+                    $rawMinStock = isset($columnMap['min_stock']) ? ($row[$columnMap['min_stock']] ?? null) : null;
+                    $stock = $this->parseStock($rawStock) ?? 0.0;
+                    $minStock = $this->parseStock($rawMinStock) ?? 0.0;
+                    if ($stock < 0) {
+                        $stock = 0.0;
+                    }
+                    if ($minStock < 0) {
+                        $minStock = 0.0;
+                    }
+                }
+
+                // Unidades y Presentación de Costo de Insumos
+                if ($productType === 'raw_material') {
+                    $rawBaseUnit = isset($columnMap['base_unit']) ? ($row[$columnMap['base_unit']] ?? null) : null;
+                    $baseUnit = $this->resolveBaseUnit($rawBaseUnit);
+
+                    $rawPreset = isset($columnMap['cost_reference_preset']) ? ($row[$columnMap['cost_reference_preset']] ?? null) : null;
+                    [$costReferenceQty, $costReferenceLabel] = $this->resolveCostReference($rawPreset, $baseUnit, $stock);
+                    $costPerUnit = round($parsedPurchasePrice / ($costReferenceQty > 0 ? $costReferenceQty : 1.0), 6);
+                } else {
+                    $baseUnit = 'unit';
+                    $costReferenceQty = 1.0;
+                    $costReferenceLabel = 'Unidad (1 und)';
+                    $costPerUnit = $productType === 'standard' ? $parsedPurchasePrice : 0.00;
+                }
+
+                // Categoría
+                $rawCategory = isset($columnMap['category']) ? ($row[$columnMap['category']] ?? null) : null;
+                $categoryName = trim((string) $rawCategory);
+                $categoryId = null;
+
+                if ($categoryName !== '') {
+                    $catKey = mb_strtolower($categoryName);
+                    if (isset($categoriesCache[$catKey])) {
+                        $categoryId = $categoriesCache[$catKey]->id;
                     } else {
-                        // Producto nuevo
-                        $finalSku = $sku ?: Product::generateUniqueSku($business->id, $productType);
-
-                        $newProduct = Product::create([
+                        $newCategory = Category::create([
                             'business_id' => $business->id,
-                            'category_id' => $categoryId,
-                            'name' => $rawName,
-                            'product_type' => $productType,
-                            'sku' => $finalSku,
-                            'sale_price' => $parsedSalePrice,
-                            'cost_price' => $parsedPurchasePrice,
-                            'stock' => $stock,
-                            'min_stock' => $minStock,
-                            'description' => $description,
+                            'name' => $categoryName,
                             'is_active' => true,
                         ]);
+                        $categoriesCache[$catKey] = $newCategory;
+                        $categoryId = $newCategory->id;
+                    }
+                } else {
+                    $fallbackName = ($productType === 'raw_material') ? 'Insumos' : 'General';
+                    $catKey = mb_strtolower($fallbackName);
+                    if (isset($categoriesCache[$catKey])) {
+                        $categoryId = $categoriesCache[$catKey]->id;
+                    } else {
+                        $genCat = Category::firstOrCreate(
+                            ['business_id' => $business->id, 'name' => $fallbackName],
+                            ['is_active' => true]
+                        );
+                        $categoriesCache[$catKey] = $genCat;
+                        $categoryId = $genCat->id;
+                    }
+                }
 
-                        if ($newProduct->isStandard() && $stock > 0) {
-                            InventoryMovement::create([
-                                'business_id' => $business->id,
-                                'product_id' => $newProduct->id,
-                                'user_id' => $userId,
-                                'type' => InventoryMovement::TYPE_ENTRY,
-                                'quantity' => $stock,
-                                'previous_stock' => 0,
-                                'new_stock' => $stock,
-                                'reason' => 'Carga inicial masiva de inventario',
-                                'movement_date' => now(),
-                            ]);
+                // SKU y Descripción
+                $rawSku = isset($columnMap['sku']) ? ($row[$columnMap['sku']] ?? null) : null;
+                $sku = trim((string) $rawSku);
+                $sku = $sku !== '' ? $sku : null;
+
+                $rawDesc = isset($columnMap['description']) ? ($row[$columnMap['description']] ?? null) : null;
+                $description = trim((string) $rawDesc);
+                $description = $description !== '' ? $description : null;
+
+                // Blindaje Anti-Sobrescritura por SKU y Búsqueda de Coincidencia
+                $existingProduct = null;
+
+                if ($sku !== null) {
+                    $skuKey = mb_strtoupper($sku);
+                    if (isset($existingProductsBySku[$skuKey])) {
+                        $productWithSku = $existingProductsBySku[$skuKey];
+                        $normDbName = $this->normalizeString($productWithSku->name);
+
+                        if (mb_strtolower($normName) !== mb_strtolower($normDbName)) {
+                            // Colisión destructiva detectada: QUEDA ESTRICTAMENTE PROHIBIDO sobrescribir
+                            $errors[] = "Fila {$visualRowNumber}: El código SKU '{$sku}' ya pertenece al producto existente '{$productWithSku->name}'. Deje la columna SKU vacía para registrar '{$normName}' como nuevo artículo, o conserve el nombre '{$productWithSku->name}' si desea actualizarlo.";
+                            $skipped++;
+                            continue;
                         }
 
-                        // Actualizar cachés en memoria
-                        $existingProductsBySku[mb_strtolower($finalSku)] = $newProduct;
-                        $existingProductsByName[mb_strtolower($rawName)] = $newProduct;
-
-                        $created++;
+                        // Mismo SKU y mismo nombre: se actualiza
+                        $existingProduct = $productWithSku;
+                    } else {
+                        // SKU nuevo: verificar si coincide por nombre con un producto existente
+                        $nameKey = mb_strtolower($normName);
+                        if (isset($existingProductsByName[$nameKey])) {
+                            $existingProduct = $existingProductsByName[$nameKey];
+                            if ($updateExisting) {
+                                $existingProduct->sku = $sku;
+                            }
+                        }
                     }
-                });
-            } catch (\Throwable $e) {
-                $errors[] = "Fila {$visualRowNumber}: Error al procesar '{$rawName}': " . $e->getMessage();
-            }
-        }
+                } else {
+                    // SKU no provisto en el Excel: buscar coincidencia por nombre
+                    $nameKey = mb_strtolower($normName);
+                    if (isset($existingProductsByName[$nameKey])) {
+                        $existingProduct = $existingProductsByName[$nameKey];
+                    }
+                }
 
-        return [
-            'created_count' => $created,
-            'updated_count' => $updated,
-            'skipped_count' => $skipped,
-            'errors' => $errors,
-            'total_rows_processed' => $created + $updated + $skipped + count($errors),
-        ];
+                if ($existingProduct) {
+                    if ($updateExisting) {
+                        $existingProduct->name = $normName;
+                        $existingProduct->sale_price = $parsedSalePrice;
+                        $existingProduct->cost_price = $parsedPurchasePrice;
+                        $existingProduct->cost_per_unit = $costPerUnit;
+                        $existingProduct->cost_reference_qty = $costReferenceQty;
+                        $existingProduct->cost_reference_label = $costReferenceLabel;
+                        $existingProduct->base_unit = $baseUnit;
+                        if ($categoryId) {
+                            $existingProduct->category_id = $categoryId;
+                        }
+                        if ($description !== null) {
+                            $existingProduct->description = $description;
+                        }
+                        if ($productType) {
+                            $existingProduct->product_type = $productType;
+                        }
+                        if ($existingProduct->isStandard() || $existingProduct->isRawMaterial()) {
+                            $existingProduct->stock = $stock;
+                            $existingProduct->min_stock = $minStock;
+                        }
+                        $existingProduct->save();
+
+                        if ($existingProduct->sku) {
+                            $existingProductsBySku[mb_strtoupper(trim($existingProduct->sku))] = $existingProduct;
+                        }
+                        $existingProductsByName[mb_strtolower($this->normalizeString($existingProduct->name))] = $existingProduct;
+
+                        $updated++;
+                        if ($productType === 'dish') {
+                            $dishesCount++;
+                        } elseif ($productType === 'raw_material') {
+                            $rawMaterialsCount++;
+                        } else {
+                            $merchandiseCount++;
+                        }
+                    } else {
+                        $skipped++;
+                    }
+                } else {
+                    // Producto nuevo
+                    $finalSku = $sku ?: Product::generateUniqueSku($business->id, $productType);
+
+                    $newProduct = Product::create([
+                        'business_id' => $business->id,
+                        'category_id' => $categoryId,
+                        'name' => $normName,
+                        'product_type' => $productType,
+                        'sku' => $finalSku,
+                        'sale_price' => $parsedSalePrice,
+                        'cost_price' => $parsedPurchasePrice,
+                        'cost_per_unit' => $costPerUnit,
+                        'cost_reference_qty' => $costReferenceQty,
+                        'cost_reference_label' => $costReferenceLabel,
+                        'base_unit' => $baseUnit,
+                        'initial_stock' => $stock,
+                        'stock' => $stock,
+                        'min_stock' => $minStock,
+                        'description' => $description,
+                        'is_active' => true,
+                    ]);
+
+                    if (($newProduct->isStandard() || $newProduct->isRawMaterial()) && $stock > 0) {
+                        $reason = $newProduct->isRawMaterial()
+                            ? 'Carga inicial masiva de inventario (Insumo)'
+                            : 'Carga inicial masiva de inventario';
+                        InventoryMovement::create([
+                            'business_id' => $business->id,
+                            'product_id' => $newProduct->id,
+                            'user_id' => $userId,
+                            'type' => InventoryMovement::TYPE_ENTRY,
+                            'quantity' => $stock,
+                            'previous_stock' => 0,
+                            'new_stock' => $stock,
+                            'reason' => $reason,
+                            'movement_date' => now(),
+                        ]);
+                    }
+
+                    $existingProductsBySku[mb_strtoupper(trim($finalSku))] = $newProduct;
+                    $existingProductsByName[mb_strtolower($this->normalizeString($normName))] = $newProduct;
+
+                    $created++;
+                    if ($productType === 'dish') {
+                        $dishesCount++;
+                    } elseif ($productType === 'raw_material') {
+                        $rawMaterialsCount++;
+                    } else {
+                        $merchandiseCount++;
+                    }
+                }
+            }
+
+            // ==========================================
+            // PASO 2: Procesar Hoja de Recetas y Escandallo
+            // ==========================================
+            if (! empty($recipeRows)) {
+                $recipeHeaderInfo = $this->detectRecipeHeaderRow($recipeRows);
+                $recipeHeaderRowIndex = $recipeHeaderInfo ? $recipeHeaderInfo['row_index'] : 3;
+                $recipeColMap = $recipeHeaderInfo ? $recipeHeaderInfo['column_map'] : ['dish' => 0, 'ingredient' => 1, 'quantity' => 2];
+
+                $recipesByDish = []; // [dish_id => ['dish' => Product, 'ingredients' => [ingredient_id => float]]]
+
+                $totalRecipeRows = count($recipeRows);
+                for ($j = $recipeHeaderRowIndex + 1; $j < $totalRecipeRows; $j++) {
+                    $rRow = $recipeRows[$j];
+                    $visualRow = $j + 1;
+
+                    if ($this->isRowEmpty($rRow)) {
+                        continue;
+                    }
+
+                    $dishRef = isset($recipeColMap['dish']) ? $this->normalizeString($rRow[$recipeColMap['dish']] ?? '') : '';
+                    $ingredientRef = isset($recipeColMap['ingredient']) ? $this->normalizeString($rRow[$recipeColMap['ingredient']] ?? '') : '';
+
+                    if ($dishRef === '' && $ingredientRef === '') {
+                        continue;
+                    }
+
+                    if ($dishRef === '' || $ingredientRef === '') {
+                        $errors[] = "Fila {$visualRow} (Recetas): Debe indicar tanto el plato como el insumo/ingrediente.";
+                        continue;
+                    }
+
+                    $rawQty = isset($recipeColMap['quantity']) ? ($rRow[$recipeColMap['quantity']] ?? null) : null;
+                    $quantity = $this->parseStock($rawQty);
+
+                    if ($quantity === null || $quantity <= 0) {
+                        $errors[] = "Fila {$visualRow} (Recetas): La cantidad para '{$ingredientRef}' en el plato '{$dishRef}' debe ser un número mayor a cero.";
+                        continue;
+                    }
+
+                    // Resolver Plato por Nombre o SKU dentro del tenant
+                    $dishKeyName = mb_strtolower($dishRef);
+                    $dishKeySku = mb_strtoupper($dishRef);
+                    $dish = $existingProductsByName[$dishKeyName] ?? $existingProductsBySku[$dishKeySku] ?? null;
+
+                    if (! $dish) {
+                        $dish = Product::withoutGlobalScopes()
+                            ->where('business_id', $business->id)
+                            ->where(function ($q) use ($dishKeySku, $dishKeyName) {
+                                $q->whereRaw('UPPER(TRIM(sku)) = ?', [$dishKeySku])
+                                  ->orWhereRaw('LOWER(TRIM(name)) = ?', [$dishKeyName]);
+                            })
+                            ->first();
+
+                        if ($dish) {
+                            if ($dish->sku) {
+                                $existingProductsBySku[mb_strtoupper(trim($dish->sku))] = $dish;
+                            }
+                            $existingProductsByName[mb_strtolower($this->normalizeString($dish->name))] = $dish;
+                        }
+                    }
+
+                    if (! $dish) {
+                        $errors[] = "Fila {$visualRow} (Recetas): No se encontró el plato '{$dishRef}' en el menú.";
+                        continue;
+                    }
+
+                    if ($dish->product_type === 'raw_material') {
+                        $errors[] = "Fila {$visualRow} (Recetas): El producto '{$dish->name}' es un insumo y no puede tener escandallo.";
+                        continue;
+                    }
+
+                    // Resolver Insumo / Ingrediente por Nombre o SKU dentro del tenant
+                    $ingKeyName = mb_strtolower($ingredientRef);
+                    $ingKeySku = mb_strtoupper($ingredientRef);
+                    $ingredient = $existingProductsByName[$ingKeyName] ?? $existingProductsBySku[$ingKeySku] ?? null;
+
+                    if (! $ingredient) {
+                        $ingredient = Product::withoutGlobalScopes()
+                            ->where('business_id', $business->id)
+                            ->where(function ($q) use ($ingKeySku, $ingKeyName) {
+                                $q->whereRaw('UPPER(TRIM(sku)) = ?', [$ingKeySku])
+                                  ->orWhereRaw('LOWER(TRIM(name)) = ?', [$ingKeyName]);
+                            })
+                            ->first();
+
+                        if ($ingredient) {
+                            if ($ingredient->sku) {
+                                $existingProductsBySku[mb_strtoupper(trim($ingredient->sku))] = $ingredient;
+                            }
+                            $existingProductsByName[mb_strtolower($this->normalizeString($ingredient->name))] = $ingredient;
+                        }
+                    }
+
+                    if (! $ingredient) {
+                        $errors[] = "Fila {$visualRow} (Recetas): No se encontró el ingrediente/insumo '{$ingredientRef}' para el plato '{$dish->name}'.";
+                        continue;
+                    }
+
+                    if ($ingredient->id === $dish->id) {
+                        $errors[] = "Fila {$visualRow} (Recetas): Un producto no puede ser ingrediente de sí mismo ('{$ingredient->name}').";
+                        continue;
+                    }
+
+                    if ($ingredient->product_type === 'dish') {
+                        $errors[] = "Fila {$visualRow} (Recetas): El ingrediente '{$ingredient->name}' es un plato de cocina. Solo se admiten insumos o mercancías como ingredientes de recetas.";
+                        continue;
+                    }
+
+                    if (! isset($recipesByDish[$dish->id])) {
+                        $recipesByDish[$dish->id] = [
+                            'dish' => $dish,
+                            'ingredients' => [],
+                            'units' => [],
+                        ];
+                    }
+
+                    // Acumular cantidades si se repite el insumo para el mismo plato
+                    $recipesByDish[$dish->id]['ingredients'][$ingredient->id] =
+                        ($recipesByDish[$dish->id]['ingredients'][$ingredient->id] ?? 0.0) + $quantity;
+                    $recipesByDish[$dish->id]['units'][$ingredient->id] = $ingredient->base_unit ?? 'und';
+                }
+
+                // Sincronizar las recetas agrupadas por cada plato
+                foreach ($recipesByDish as $dishId => $itemData) {
+                    $dishModel = $itemData['dish'];
+                    $recipeItems = [];
+                    foreach ($itemData['ingredients'] as $ingId => $ingQty) {
+                        $recipeItems[] = [
+                            'ingredient_id' => $ingId,
+                            'quantity' => $ingQty,
+                            'unit' => $itemData['units'][$ingId] ?? 'und',
+                        ];
+                    }
+
+                    $dishModel->syncRecipeItems($recipeItems);
+                    $recipesCount++;
+                }
+            }
+
+            $summaryMessage = $isRestaurant
+                ? "Importación completada: {$dishesCount} platos, {$merchandiseCount} mercancías, {$rawMaterialsCount} insumos y {$recipesCount} recetas vinculadas."
+                : "Importación completada: {$created} creados, {$updated} actualizados.";
+
+            return [
+                'created_count' => $created,
+                'updated_count' => $updated,
+                'skipped_count' => $skipped,
+                'errors' => $errors,
+                'total_rows_processed' => $created + $updated + $skipped + count($errors),
+                'dishes_count' => $dishesCount,
+                'merchandise_count' => $merchandiseCount,
+                'raw_materials_count' => $rawMaterialsCount,
+                'recipes_count' => $recipesCount,
+                'message' => $summaryMessage,
+            ];
+        });
     }
 
     /**
@@ -358,41 +605,32 @@ class ProductImportService
             return null;
         }
 
-        // Si contiene punto y coma al tiempo (ej: 25.000,50 o 25,000.50)
         if (str_contains($str, '.') && str_contains($str, ',')) {
             $lastDot = strrpos($str, '.');
             $lastComma = strrpos($str, ',');
             if ($lastComma > $lastDot) {
-                // Formato latino: 25.000,50 -> 25000.50
                 $str = str_replace('.', '', $str);
                 $str = str_replace(',', '.', $str);
             } else {
-                // Formato anglosajón: 25,000.50 -> 25000.50
                 $str = str_replace(',', '', $str);
             }
         } elseif (str_contains($str, '.')) {
-            // Solo tiene punto
             $parts = explode('.', $str);
             if (count($parts) > 2) {
-                // Múltiples puntos: miles (ej: 1.250.000 -> 1250000)
                 $str = str_replace('.', '', $str);
             } elseif (count($parts) === 2) {
                 if (strlen($parts[1]) === 3) {
-                    // Exactamente 3 dígitos tras el punto en COP son miles (ej: 25.000 -> 25000)
                     $str = str_replace('.', '', $str);
                 }
             }
         } elseif (str_contains($str, ',')) {
-            // Solo tiene coma
             $parts = explode(',', $str);
             if (count($parts) > 2) {
                 $str = str_replace(',', '', $str);
             } elseif (count($parts) === 2) {
                 if (strlen($parts[1]) === 3) {
-                    // Miles con coma (ej: 25,000 -> 25000)
                     $str = str_replace(',', '', $str);
                 } else {
-                    // Decimal con coma (ej: 25,50 -> 25.50)
                     $str = str_replace(',', '.', $str);
                 }
             }
@@ -438,6 +676,9 @@ class ProductImportService
         $modalityStr = mb_strtolower(trim((string) $rawModality));
 
         if ($modalityStr !== '') {
+            if (preg_match('/(insumo|materia|materia prima|ingrediente|raw)/iu', $modalityStr)) {
+                return 'raw_material';
+            }
             if (preg_match('/(carta|menu|menú|cocina|plato)/iu', $modalityStr)) {
                 return 'dish';
             }
@@ -450,31 +691,144 @@ class ProductImportService
         $rawStock = isset($columnMap['stock']) ? ($row[$columnMap['stock']] ?? null) : null;
         $stock = $this->parseStock($rawStock) ?? 0.0;
 
-        // Si tiene stock asignado > 0 asumimos mercancía de mostrador, de lo contrario plato de carta
         return $stock > 0 ? 'standard' : 'dish';
     }
 
     /**
-     * Lee todas las filas de la primera hoja del archivo Excel o CSV.
-     *
-     * @return array<int, array<int, mixed>>
+     * Resuelve la unidad de medida base estandarizada (gram, milliliter, unit).
      */
-    protected function readRowsFromFile(string $filePath, string $extension): array
+    protected function resolveBaseUnit(?string $rawUnit): string
+    {
+        if ($rawUnit === null || trim($rawUnit) === '') {
+            return 'unit';
+        }
+
+        $clean = mb_strtolower(trim($rawUnit));
+        if (str_contains($clean, 'gram') || $clean === 'g') {
+            return 'gram';
+        }
+        if (str_contains($clean, 'mili') || str_contains($clean, 'ml')) {
+            return 'milliliter';
+        }
+
+        return 'unit';
+    }
+
+    /**
+     * Resuelve la cantidad y etiqueta de referencia para el costo del insumo.
+     *
+     * @return array{0: float, 1: string}
+     */
+    public function resolveCostReference(?string $rawPreset, string $baseUnit, float $stock): array
+    {
+        return $this->parseCostPresentation($rawPreset, $baseUnit, $stock);
+    }
+
+    /**
+     * Parsea la presentación de costo a cantidad numérica y etiqueta canónica.
+     *
+     * @return array{0: float, 1: string}
+     */
+    public function parseCostPresentation(?string $rawPreset, string $baseUnit, float $stock = 0.0): array
+    {
+        $preset = mb_strtolower(trim((string) $rawPreset));
+        $preset = preg_replace('/\s+/', ' ', $preset) ?? '';
+
+        if (str_contains($preset, 'medio litro') || (str_contains($preset, '500') && (str_contains($preset, 'ml') || str_contains($preset, 'mili')))) {
+            return [500.0, 'Medio Litro (500ml)'];
+        }
+
+        if (str_contains($preset, 'libra') || str_contains($preset, '500')) {
+            return [500.0, 'Libra (500g)'];
+        }
+
+        if (str_contains($preset, 'kilo') || str_contains($preset, '1.000g') || str_contains($preset, '1000g') || (str_contains($preset, '1000') && (str_contains($preset, 'g') || str_contains($preset, 'gram')))) {
+            return [1000.0, 'Kilo (1.000g)'];
+        }
+
+        if (str_contains($preset, 'litro') || str_contains($preset, '1.000ml') || str_contains($preset, '1000ml') || (str_contains($preset, '1000') && (str_contains($preset, 'ml') || str_contains($preset, 'mili')))) {
+            return [1000.0, 'Litro (1.000ml)'];
+        }
+
+        if (str_contains($preset, 'gramo') || str_contains($preset, '1g') || str_contains($preset, '1 g')) {
+            return [1.0, 'Por Gramo (1g)'];
+        }
+
+        if (str_contains($preset, 'mililitro') || str_contains($preset, '1ml') || str_contains($preset, '1 ml')) {
+            return [1.0, 'Por Mililitro (1ml)'];
+        }
+
+        if (str_contains($preset, 'stock') || str_contains($preset, 'inicial')) {
+            $qty = $stock > 0 ? $stock : 1.0;
+            return [$qty, 'Stock inicial'];
+        }
+
+        if (str_contains($preset, 'unidad') || str_contains($preset, '1 und') || str_contains($preset, '1und') || $baseUnit === 'unit') {
+            return [1.0, 'Por Unidad (1 und)'];
+        }
+
+        // Si no se especificó preset o es unidad base
+        if ($baseUnit === 'gram') {
+            return [1.0, 'Por Gramo (1g)'];
+        }
+        if ($baseUnit === 'milliliter') {
+            return [1.0, 'Por Mililitro (1ml)'];
+        }
+
+        return [1.0, 'Por Unidad (1 und)'];
+    }
+
+    /**
+     * Lee las filas de la hoja de catálogo y opcionalmente de la hoja de recetas.
+     *
+     * @return array{sheet1: array<int, array<int, mixed>>, sheet2: array<int, array<int, mixed>>}
+     */
+    protected function readSpreadsheetRows(string $filePath, string $extension): array
     {
         if ($extension === 'csv' || $extension === 'txt') {
             $reader = new CsvReader();
             $reader->setDelimiter($this->detectCsvDelimiter($filePath));
             $reader->setInputEncoding('UTF-8');
             $spreadsheet = $reader->load($filePath);
-        } else {
-            $spreadsheet = IOFactory::load($filePath);
+            $spreadsheet->setActiveSheetIndex(0);
+
+            return [
+                'sheet1' => $spreadsheet->getActiveSheet()->toArray(null, true, false, false),
+                'sheet2' => [],
+            ];
         }
 
-        // Procesar estrictamente la primera hoja
+        $spreadsheet = IOFactory::load($filePath);
         $spreadsheet->setActiveSheetIndex(0);
-        $sheet = $spreadsheet->getActiveSheet();
+        $sheet1Rows = $spreadsheet->getActiveSheet()->toArray(null, true, false, false);
 
-        return $sheet->toArray(null, true, false, false);
+        $sheet2Rows = [];
+        if ($spreadsheet->sheetNameExists('Recetas_Escandallo')) {
+            $sheet2Rows = $spreadsheet->getSheetByName('Recetas_Escandallo')->toArray(null, true, false, false);
+        } else {
+            foreach ($spreadsheet->getAllSheets() as $sheet) {
+                $title = mb_strtolower(trim($sheet->getTitle()));
+                if (str_contains($title, 'receta') || str_contains($title, 'escandallo')) {
+                    $sheet2Rows = $sheet->toArray(null, true, false, false);
+                    break;
+                }
+            }
+        }
+
+        return [
+            'sheet1' => $sheet1Rows,
+            'sheet2' => $sheet2Rows,
+        ];
+    }
+
+    /**
+     * Compatibilidad retroactiva: lee todas las filas de la primera hoja del archivo.
+     *
+     * @return array<int, array<int, mixed>>
+     */
+    protected function readRowsFromFile(string $filePath, string $extension): array
+    {
+        return $this->readSpreadsheetRows($filePath, $extension)['sheet1'];
     }
 
     /**
@@ -509,7 +863,45 @@ class ProductImportService
     }
 
     /**
-     * Inspecciona las primeras 10 filas para localizar la fila de encabezados.
+     * Resuelve dinámicamente el mapa de columnas a partir de la fila de encabezados.
+     * Identifica los índices canónicos:
+     * - name, modality, category, sale_price, base_unit, cost_presentation (y cost_reference_preset),
+     *   cost_price (y purchase_price), stock, min_stock, sku, description.
+     *
+     * @param array<int, mixed> $headerRow
+     * @return array<string, int>
+     */
+    public function resolveRestaurantColumnMap(array $headerRow): array
+    {
+        $map = [];
+
+        foreach ($headerRow as $colIdx => $cellVal) {
+            if ($cellVal === null || $cellVal === '') {
+                continue;
+            }
+
+            $key = $this->normalizeHeader(strval($cellVal));
+            if ($key && ! isset($map[$key])) {
+                $map[$key] = $colIdx;
+                // Aliases canónicos para retrocompatibilidad total
+                if ($key === 'cost_reference_preset') {
+                    $map['cost_presentation'] = $colIdx;
+                } elseif ($key === 'cost_presentation') {
+                    $map['cost_reference_preset'] = $colIdx;
+                }
+                if ($key === 'purchase_price') {
+                    $map['cost_price'] = $colIdx;
+                } elseif ($key === 'cost_price') {
+                    $map['purchase_price'] = $colIdx;
+                }
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Inspecciona las primeras 10 filas para localizar la fila de encabezados en el catálogo.
      *
      * @return array{row_index: int, column_map: array<string, int>}|null
      */
@@ -519,21 +911,10 @@ class ProductImportService
 
         for ($r = 0; $r < $maxScan; $r++) {
             $row = $rows[$r];
-            $map = [];
+            $map = $this->resolveRestaurantColumnMap($row);
 
-            foreach ($row as $colIdx => $cellVal) {
-                if ($cellVal === null || $cellVal === '') {
-                    continue;
-                }
-
-                $key = $this->normalizeHeader(strval($cellVal));
-                if ($key && ! isset($map[$key])) {
-                    $map[$key] = $colIdx;
-                }
-            }
-
-            // Si contiene al menos el nombre y el precio de venta (o categoría), es la fila de encabezados
-            if (isset($map['name']) && (isset($map['sale_price']) || isset($map['category']))) {
+            // Si contiene nombre y al menos precio de venta, categoría, compra o modalidad
+            if (isset($map['name']) && (isset($map['sale_price']) || isset($map['category']) || isset($map['purchase_price']) || isset($map['modality']))) {
                 return [
                     'row_index' => $r,
                     'column_map' => $map,
@@ -556,12 +937,39 @@ class ProductImportService
         ]);
         $clean = preg_replace('/\s+/', ' ', $clean);
 
-        if (str_contains($clean, 'nombre del producto') || str_contains($clean, 'nombre del plato') || $clean === 'nombre' || $clean === 'producto' || $clean === 'plato') {
+        if (
+            str_contains($clean, 'nombre del producto') ||
+            str_contains($clean, 'nombre del plato') ||
+            str_contains($clean, 'nombre del plato o producto') ||
+            str_contains($clean, 'nombre del plato mercancia o insumo') ||
+            $clean === 'nombre' ||
+            $clean === 'producto' ||
+            $clean === 'plato'
+        ) {
             return 'name';
         }
 
         if (str_contains($clean, 'modalidad')) {
             return 'modality';
+        }
+
+        if (
+            str_contains($clean, 'unidad de medida base') ||
+            str_contains($clean, 'unidad de medida') ||
+            str_contains($clean, 'unidad base') ||
+            $clean === 'unidad' ||
+            str_contains($clean, 'base unit')
+        ) {
+            return 'base_unit';
+        }
+
+        if (
+            str_contains($clean, 'presentacion del costo') ||
+            str_contains($clean, 'presentacion costo') ||
+            str_contains($clean, 'presentacion') ||
+            str_contains($clean, 'cost reference')
+        ) {
+            return 'cost_reference_preset';
         }
 
         if (str_contains($clean, 'categoria')) {
@@ -596,6 +1004,53 @@ class ProductImportService
     }
 
     /**
+     * Inspecciona las primeras 10 filas de la hoja de recetas para localizar los encabezados.
+     *
+     * @return array{row_index: int, column_map: array<string, int>}|null
+     */
+    protected function detectRecipeHeaderRow(array $rows): ?array
+    {
+        $maxScan = min(10, count($rows));
+
+        for ($r = 0; $r < $maxScan; $r++) {
+            $row = $rows[$r];
+            $map = [];
+
+            foreach ($row as $colIdx => $cellVal) {
+                if ($cellVal === null || $cellVal === '') {
+                    continue;
+                }
+
+                $clean = mb_strtolower(trim((string) $cellVal));
+                $clean = strtr($clean, [
+                    'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u',
+                    '*' => '', '/' => ' ', '-' => ' ', '_' => ' ',
+                ]);
+                $clean = preg_replace('/\s+/', ' ', $clean);
+
+                if (str_contains($clean, 'plato') || str_contains($clean, 'producto final') || str_contains($clean, 'receta')) {
+                    $map['dish'] = $colIdx;
+                } elseif (str_contains($clean, 'insumo') || str_contains($clean, 'ingrediente') || str_contains($clean, 'materia prima')) {
+                    $map['ingredient'] = $colIdx;
+                } elseif (str_contains($clean, 'cantidad') || str_contains($clean, 'porcion') || str_contains($clean, 'gramaje')) {
+                    $map['quantity'] = $colIdx;
+                } elseif (str_contains($clean, 'nota') || str_contains($clean, 'merma') || str_contains($clean, 'instruccion')) {
+                    $map['notes'] = $colIdx;
+                }
+            }
+
+            if (isset($map['dish']) && isset($map['ingredient']) && isset($map['quantity'])) {
+                return [
+                    'row_index' => $r,
+                    'column_map' => $map,
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Verifica si una fila está completamente vacía.
      */
     protected function isRowEmpty(array $row): bool
@@ -610,67 +1065,392 @@ class ProductImportService
     }
 
     /**
-     * Genera una plantilla Excel oficial (.xlsx) de 2 hojas para Retail o Restaurante.
+     * Normaliza cadenas de texto eliminando espacios sobrantes e ignorando diferencias sutiles.
      */
-    protected function generateTemplate(string $type, string $destPath): void
+    public function normalizeString(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        $str = trim((string) $value);
+
+        return preg_replace('/\s+/', ' ', $str) ?? '';
+    }
+
+    /**
+     * Genera una plantilla Excel oficial (.xlsx) de nivel corporativo para Retail o Restaurante.
+     */
+    public function generateTemplate(string $type, string $destPath): void
     {
         $spreadsheet = new Spreadsheet();
+        $spreadsheet->getDefaultStyle()->getFont()->setName('Segoe UI');
+
+        $borderStyle = [
+            'borders' => [
+                'allBorders' => [
+                    'borderStyle' => Border::BORDER_THIN,
+                    'color' => ['rgb' => 'CBD5E1'],
+                ],
+            ],
+        ];
+
+        $headerStyleNavy = [
+            'font' => [
+                'name' => 'Segoe UI',
+                'size' => 11,
+                'bold' => true,
+                'color' => ['rgb' => 'FFFFFF'],
+            ],
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => '002060'],
+            ],
+            'alignment' => [
+                'horizontal' => Alignment::HORIZONTAL_CENTER,
+                'vertical' => Alignment::VERTICAL_CENTER,
+                'wrapText' => true,
+            ],
+        ];
+
+        $headerStyleBlue = [
+            'font' => [
+                'name' => 'Segoe UI',
+                'size' => 11,
+                'bold' => true,
+                'color' => ['rgb' => 'FFFFFF'],
+            ],
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => '1E3A8A'],
+            ],
+            'alignment' => [
+                'horizontal' => Alignment::HORIZONTAL_CENTER,
+                'vertical' => Alignment::VERTICAL_CENTER,
+                'wrapText' => true,
+            ],
+        ];
 
         if ($type === 'restaurant') {
-            // Hoja 1: Menu_y_Productos
+            // ==========================================
+            // HOJA 1: Menu_y_Productos
+            // ==========================================
             $sheet1 = $spreadsheet->getActiveSheet();
             $sheet1->setTitle('Menu_y_Productos');
 
-            $sheet1->setCellValue('A1', 'PUNTOSTOCK — PLANTILLA OFICIAL DE MENÚ Y PRODUCTOS (RESTAURANTES Y GASTROBARES)');
-            $sheet1->setCellValue('A2', "Diligencie sus platos y bebidas desde la fila 5. Use Modalidad 'Carta' para platos preparados en cocina y 'Mercancía' para bebidas/empaquetados con stock.");
+            $sheet1->setCellValue('A1', 'PUNTOSTOCK — PLANTILLA OFICIAL DE MENÚ, MERCANCÍA E INSUMOS (RESTAURANTES Y GASTROBARES)');
+            $sheet1->getStyle('A1')->getFont()->setSize(16)->setBold(true)->getColor()->setRGB('0F172A');
 
-            $headers = [
-                'A4' => 'Nombre del Plato o Producto *',
+            $sheet1->setCellValue('A2', 'Diligencie sus platos, bebidas e insumos a partir de la fila 5. No modifique los encabezados de la fila 4. Los campos con (*) son obligatorios.');
+            $sheet1->getStyle('A2')->getFont()->setSize(11)->setItalic(true)->getColor()->setRGB('475569');
+
+            $headers1 = [
+                'A4' => 'Nombre del Plato, Mercancía o Insumo *',
                 'B4' => 'Modalidad *',
                 'C4' => 'Categoría *',
-                'D4' => 'Precio de Venta *',
-                'E4' => 'Precio de Compra / Costo',
-                'F4' => 'Stock Inicial',
-                'G4' => 'Stock Mínimo',
-                'H4' => 'Código / SKU',
-                'I4' => 'Descripción / Acompañamientos',
+                'D4' => 'Precio de Venta (COP) *',
+                'E4' => 'Unidad de Medida Base *',
+                'F4' => 'Presentación del Costo',
+                'G4' => 'Precio de Compra / Costo (COP)',
+                'H4' => 'Stock Inicial',
+                'I4' => 'Stock Mínimo',
+                'J4' => 'Código / SKU',
+                'K4' => 'Descripción / Notas',
             ];
-            foreach ($headers as $cell => $val) {
+            foreach ($headers1 as $cell => $val) {
                 $sheet1->setCellValue($cell, $val);
             }
 
-            // Ejemplos
-            $sheet1->setCellValue('A5', 'Pollo Asado Completo');
+            // Ejemplos representativos (dejar columna J vacía/null para que se autogenere el SKU sin colisionar)
+            $sheet1->setCellValue('A5', 'Hamburguesa Especial');
             $sheet1->setCellValue('B5', 'Carta');
-            $sheet1->setCellValue('C5', 'Platos Fuertes');
-            $sheet1->setCellValue('D5', 25000);
-            $sheet1->setCellValue('H5', 'MNU-001');
-            $sheet1->setCellValue('I5', 'Acompañado de papas a la francesa, patacón y ensalada');
+            $sheet1->setCellValue('C5', 'Hamburguesas');
+            $sheet1->setCellValue('D5', 28000);
+            $sheet1->setCellValue('E5', 'Unidad (und)');
+            $sheet1->setCellValue('F5', 'Por Unidad (1 und)');
+            $sheet1->setCellValue('G5', 0);
+            $sheet1->setCellValue('H5', 0);
+            $sheet1->setCellValue('I5', 0);
+            $sheet1->setCellValue('J5', null);
+            $sheet1->setCellValue('K5', 'Hamburguesa artesanal con carne angus, pan brioche y vegetales');
 
             $sheet1->setCellValue('A6', 'Gaseosa 400ml');
             $sheet1->setCellValue('B6', 'Mercancía');
             $sheet1->setCellValue('C6', 'Bebidas');
             $sheet1->setCellValue('D6', 4500);
-            $sheet1->setCellValue('E6', 2500);
-            $sheet1->setCellValue('F6', 48);
-            $sheet1->setCellValue('G6', 12);
-            $sheet1->setCellValue('H6', 'BEB-001');
-            $sheet1->setCellValue('I6', 'Botella no retornable');
+            $sheet1->setCellValue('E6', 'Unidad (und)');
+            $sheet1->setCellValue('F6', 'Por Unidad (1 und)');
+            $sheet1->setCellValue('G6', 2500);
+            $sheet1->setCellValue('H6', 48);
+            $sheet1->setCellValue('I6', 12);
+            $sheet1->setCellValue('J6', null);
+            $sheet1->setCellValue('K6', 'Botella pet no retornable');
 
-            // Hoja 2: Instrucciones_Restaurante
+            $sheet1->setCellValue('A7', 'Carne de Res Molida');
+            $sheet1->setCellValue('B7', 'Insumo / Materia Prima');
+            $sheet1->setCellValue('C7', 'Carnes');
+            $sheet1->setCellValue('D7', null);
+            $sheet1->setCellValue('E7', 'Gramos (g)');
+            $sheet1->setCellValue('F7', 'Por Libra (500g)');
+            $sheet1->setCellValue('G7', 16000);
+            $sheet1->setCellValue('H7', 5000);
+            $sheet1->setCellValue('I7', 1000);
+            $sheet1->setCellValue('J7', null);
+            $sheet1->setCellValue('K7', 'Carne molida magra 80/20');
+
+            $sheet1->setCellValue('A8', 'Aceite Vegetal');
+            $sheet1->setCellValue('B8', 'Insumo / Materia Prima');
+            $sheet1->setCellValue('C8', 'Abarrotes');
+            $sheet1->setCellValue('D8', null);
+            $sheet1->setCellValue('E8', 'Mililitros (ml)');
+            $sheet1->setCellValue('F8', 'Por Litro (1.000ml)');
+            $sheet1->setCellValue('G8', 12000);
+            $sheet1->setCellValue('H8', 3000);
+            $sheet1->setCellValue('I8', 500);
+            $sheet1->setCellValue('J8', null);
+            $sheet1->setCellValue('K8', 'Aceite vegetal para freidora');
+
+            $sheet1->setCellValue('A9', 'Pan Brioche Artesanal');
+            $sheet1->setCellValue('B9', 'Insumo / Materia Prima');
+            $sheet1->setCellValue('C9', 'Panadería');
+            $sheet1->setCellValue('D9', null);
+            $sheet1->setCellValue('E9', 'Unidad (und)');
+            $sheet1->setCellValue('F9', 'Por Unidad (1 und)');
+            $sheet1->setCellValue('G9', 2000);
+            $sheet1->setCellValue('H9', 60);
+            $sheet1->setCellValue('I9', 10);
+            $sheet1->setCellValue('J9', null);
+            $sheet1->setCellValue('K9', 'Pan brioche individual para hamburguesa');
+
+            // Validaciones de lista desplegable como rangos limpios
+            $modalityVal = new DataValidation();
+            $modalityVal->setType(DataValidation::TYPE_LIST);
+            $modalityVal->setErrorStyle(DataValidation::STYLE_INFORMATION);
+            $modalityVal->setAllowBlank(false);
+            $modalityVal->setShowDropDown(true);
+            $modalityVal->setShowErrorMessage(true);
+            $modalityVal->setShowInputMessage(true);
+            $modalityVal->setErrorTitle('Modalidad no válida');
+            $modalityVal->setError('Seleccione: Carta, Mercancía o Insumo / Materia Prima');
+            $modalityVal->setPromptTitle('Modalidad del producto');
+            $modalityVal->setPrompt('Elija: Carta (cocina), Mercancía (mostrador con stock) o Insumo / Materia Prima.');
+            $modalityVal->setFormula1('"Carta,Mercancía,Insumo / Materia Prima"');
+
+            $unitVal = new DataValidation();
+            $unitVal->setType(DataValidation::TYPE_LIST);
+            $unitVal->setErrorStyle(DataValidation::STYLE_INFORMATION);
+            $unitVal->setAllowBlank(true);
+            $unitVal->setShowDropDown(true);
+            $unitVal->setShowErrorMessage(true);
+            $unitVal->setShowInputMessage(true);
+            $unitVal->setErrorTitle('Unidad no válida');
+            $unitVal->setError('Seleccione: Gramos (g), Mililitros (ml) o Unidad (und)');
+            $unitVal->setPromptTitle('Unidad de Medida Base');
+            $unitVal->setPrompt('Requerido para Insumos: Gramos (g), Mililitros (ml) o Unidad (und).');
+            $unitVal->setFormula1('"Gramos (g),Mililitros (ml),Unidad (und)"');
+
+            $presetVal = new DataValidation();
+            $presetVal->setType(DataValidation::TYPE_LIST);
+            $presetVal->setErrorStyle(DataValidation::STYLE_INFORMATION);
+            $presetVal->setAllowBlank(true);
+            $presetVal->setShowDropDown(true);
+            $presetVal->setShowErrorMessage(true);
+            $presetVal->setShowInputMessage(true);
+            $presetVal->setErrorTitle('Presentación no válida');
+            $presetVal->setError('Seleccione una opción de presentación de costo válida.');
+            $presetVal->setPromptTitle('Presentación del Costo');
+            $presetVal->setPrompt('Indica a qué cantidad corresponde el costo digitado.');
+            $presetVal->setFormula1('"Por Libra (500g),Por Kilo (1.000g),Por Gramo (1g),Por Litro (1.000ml),Por Medio Litro (500ml),Por Mililitro (1ml),Por Unidad (1 und),Por Stock Inicial"');
+
+            $sheet1->setDataValidation('B5:B500', $modalityVal);
+            $sheet1->setDataValidation('E5:E500', $unitVal);
+            $sheet1->setDataValidation('F5:F500', $presetVal);
+
+            $sheet1->getStyle('A4:K4')->applyFromArray($headerStyleNavy);
+            $sheet1->getStyle('A4:K9')->applyFromArray($borderStyle);
+            $sheet1->getStyle('D5:D9')->getNumberFormat()->setFormatCode('#,##0');
+            $sheet1->getStyle('G5:G9')->getNumberFormat()->setFormatCode('#,##0');
+            $sheet1->getStyle('H5:I9')->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet1->getRowDimension(1)->setRowHeight(26.0);
+            $sheet1->getRowDimension(4)->setRowHeight(36.0);
+            $sheet1->freezePane('A5');
+
+            $sheet1Widths = [
+                'A' => 44.0,
+                'B' => 28.0,
+                'C' => 18.0,
+                'D' => 24.0,
+                'E' => 28.0,
+                'F' => 30.0,
+                'G' => 32.0,
+                'H' => 18.0,
+                'I' => 18.0,
+                'J' => 18.0,
+                'K' => 60.0,
+            ];
+            foreach ($sheet1Widths as $col => $w) {
+                $sheet1->getColumnDimension($col)->setWidth($w);
+            }
+
+            // ==========================================
+            // HOJA 2: Recetas_Escandallo
+            // ==========================================
             $sheet2 = $spreadsheet->createSheet();
-            $sheet2->setTitle('Instrucciones_Restaurante');
-            $sheet2->setCellValue('A1', 'INSTRUCCIONES DE LLENADO — RESTAURANTES Y GASTROBARES');
-            $sheet2->setCellValue('A3', '1. Modalidad: "Carta" para preparaciones de cocina sin control de existencias físicas.');
-            $sheet2->setCellValue('A4', '2. Modalidad: "Mercancía" para bebidas, snacks o productos con control de stock.');
-            $sheet2->setCellValue('A5', '3. Los precios deben ingresarse en números sin decimales innecesarios (ej: 25000).');
+            $sheet2->setTitle('Recetas_Escandallo');
+
+            $sheet2->setCellValue('A1', 'PUNTOSTOCK — CONFIGURACIÓN DE RECETAS Y ESCANDALLO (BOM)');
+            $sheet2->getStyle('A1')->getFont()->setSize(16)->setBold(true)->getColor()->setRGB('0F172A');
+
+            $sheet2->setCellValue('A2', 'Relacione los insumos que componen cada plato de su menú. Si un plato tiene varios insumos, ingrese una fila por cada insumo repitiendo el nombre o SKU del plato.');
+            $sheet2->getStyle('A2')->getFont()->setSize(11)->setItalic(true)->getColor()->setRGB('475569');
+
+            $headers2 = [
+                'A4' => 'Nombre o SKU del Plato *',
+                'B4' => 'Nombre o SKU del Insumo / Ingrediente *',
+                'C4' => 'Cantidad Utilizada *',
+                'D4' => 'Unidad de Medida (Informativo)',
+                'E4' => 'Costo Estimado Renglón (COP)',
+                'F4' => 'Notas / Merma / Instrucciones',
+            ];
+            foreach ($headers2 as $cell => $val) {
+                $sheet2->setCellValue($cell, $val);
+            }
+
+            // Filas de ejemplo de receta para Hamburguesa Especial
+            $sheet2->setCellValue('A5', 'Hamburguesa Especial');
+            $sheet2->setCellValue('B5', 'Carne de Res Molida');
+            $sheet2->setCellValue('C5', 150);
+            $sheet2->setCellValue('F5', 'Porción de carne angus 150g');
+
+            $sheet2->setCellValue('A6', 'Hamburguesa Especial');
+            $sheet2->setCellValue('B6', 'Pan Brioche Artesanal');
+            $sheet2->setCellValue('C6', 1);
+            $sheet2->setCellValue('F6', 'Pan base artesanal');
+
+            $sheet2->setCellValue('A7', 'Hamburguesa Especial');
+            $sheet2->setCellValue('B7', 'Aceite Vegetal');
+            $sheet2->setCellValue('C7', 20);
+            $sheet2->setCellValue('F7', 'Para sellado en plancha');
+
+            // Fórmulas 100% dinámicas para D y E desde la fila 5 hasta la 100 leyendo Col F (Presentación) de Menu_y_Productos
+            $costFmt = 'IFERROR(INDEX(Menu_y_Productos!$G$5:$G$500, MATCH(TRIM(B%d), Menu_y_Productos!$A$5:$A$500, 0)), IFERROR(INDEX(Menu_y_Productos!$G$5:$G$500, MATCH(TRIM(B%d), Menu_y_Productos!$J$5:$J$500, 0)), 0))';
+            $presetFmt = 'IFERROR(INDEX(Menu_y_Productos!$F$5:$F$500, MATCH(TRIM(B%d), Menu_y_Productos!$A$5:$A$500, 0)), IFERROR(INDEX(Menu_y_Productos!$F$5:$F$500, MATCH(TRIM(B%d), Menu_y_Productos!$J$5:$J$500, 0)), ""))';
+            $stockFmt = 'IFERROR(INDEX(Menu_y_Productos!$H$5:$H$500, MATCH(TRIM(B%d), Menu_y_Productos!$A$5:$A$500, 0)), IFERROR(INDEX(Menu_y_Productos!$H$5:$H$500, MATCH(TRIM(B%d), Menu_y_Productos!$J$5:$J$500, 0)), 1))';
+
+            for ($r = 5; $r <= 100; $r++) {
+                $sheet2->setCellValue(
+                    "D{$r}",
+                    "=IFERROR(INDEX(Menu_y_Productos!\$E\$5:\$E\$500, MATCH(TRIM(B{$r}), Menu_y_Productos!\$A\$5:\$A\$500, 0)), IFERROR(INDEX(Menu_y_Productos!\$E\$5:\$E\$500, MATCH(TRIM(B{$r}), Menu_y_Productos!\$J\$5:\$J\$500, 0)), \"Verificar Insumo\"))"
+                );
+
+                $c = sprintf($costFmt, $r, $r);
+                $p = sprintf($presetFmt, $r, $r);
+                $st = sprintf($stockFmt, $r, $r);
+                $div = "IF(ISNUMBER(SEARCH(\"500\", {$p})), 500, IF(OR(ISNUMBER(SEARCH(\"kilo\", {$p})), ISNUMBER(SEARCH(\"litro\", {$p})), ISNUMBER(SEARCH(\"1.000\", {$p}))), 1000, IF(ISNUMBER(SEARCH(\"stock\", {$p})), MAX(1, {$st}), 1)))";
+
+                $sheet2->setCellValue("E{$r}", "=IFERROR(ROUND(C{$r} * ({$c} / ({$div})), 2), 0)");
+            }
+
+            // Validación de cantidad > 0 en Columna C como rango limpio
+            $qtyVal = new DataValidation();
+            $qtyVal->setType(DataValidation::TYPE_DECIMAL);
+            $qtyVal->setOperator(DataValidation::OPERATOR_GREATERTHAN);
+            $qtyVal->setFormula1('0');
+            $qtyVal->setAllowBlank(false);
+            $qtyVal->setShowErrorMessage(true);
+            $qtyVal->setErrorTitle('Cantidad no válida');
+            $qtyVal->setError('La cantidad utilizada debe ser un número decimal o entero mayor a cero.');
+
+            $sheet2->setDataValidation('C5:C500', $qtyVal);
+
+            $sheet2->getStyle('A4:F4')->applyFromArray($headerStyleNavy);
+            $sheet2->getStyle('A4:F7')->applyFromArray($borderStyle);
+            $sheet2->getStyle('C5:C100')->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet2->getStyle('E5:E100')->getNumberFormat()->setFormatCode('#,##0');
+            $sheet2->getRowDimension(1)->setRowHeight(26.0);
+            $sheet2->getRowDimension(4)->setRowHeight(36.0);
+            $sheet2->freezePane('A5');
+
+            $sheet2Widths = [
+                'A' => 40.0,
+                'B' => 42.0,
+                'C' => 24.0,
+                'D' => 24.0,
+                'E' => 30.0,
+                'F' => 38.0,
+            ];
+            foreach ($sheet2Widths as $col => $w) {
+                $sheet2->getColumnDimension($col)->setWidth($w);
+            }
+
+            // ==========================================
+            // HOJA 3: Instrucciones_Restaurante
+            // ==========================================
+            $sheet3 = $spreadsheet->createSheet();
+            $sheet3->setTitle('Instrucciones_Restaurante');
+
+            $sheet3->setCellValue('A1', 'GUÍA OFICIAL DE IMPORTACIÓN — MENÚ, PRODUCTOS Y ESCANDALLO (RESTAURANTES)');
+            $sheet3->getStyle('A1')->getFont()->setSize(16)->setBold(true)->getColor()->setRGB('0F172A');
+
+            $sheet3->setCellValue('A2', 'Lea atentamente estas instrucciones antes de diligenciar o importar su archivo a PuntoStock POS SaaS.');
+            $sheet3->getStyle('A2')->getFont()->setSize(11)->setItalic(true)->getColor()->setRGB('475569');
+
+            $headers3 = [
+                'A4' => 'Sección / Concepto',
+                'B4' => 'Descripción y Reglas de Negocio',
+                'C4' => 'Ejemplo / Formato Recomendado',
+            ];
+            foreach ($headers3 as $cell => $val) {
+                $sheet3->setCellValue($cell, $val);
+            }
+
+            $instructionsData = [
+                ['1. Modalidades de Producto', 'Carta: Preparaciones de cocina sin stock directo. Mercancía: Bebidas y snacks con control de existencias en mostrador. Insumo / Materia Prima: Ingredientes base (carnes, quesos, verduras) que componen recetas y descuentan stock al vender.', 'Carta, Mercancía o Insumo / Materia Prima'],
+                ['2. Unidad de Medida Base (Insumos)', 'Columna E: Define cómo se controla el insumo en inventario y recetas. Opciones: Gramos (g), Mililitros (ml) o Unidad (und). Para Mercancía y Carta se fija automáticamente en Unidad.', 'Gramos (g), Mililitros (ml) o Unidad (und)'],
+                ['3. Presentación del Costo y Compra (Insumos)', 'Columnas F y G: Permite indicar a qué cantidad corresponde el Precio de Compra ingresado en Columna G. Por ejemplo, carne a $16.000 la libra calcula automáticamente $32/gramo. Opciones: Por Libra (500g), Por Kilo (1.000g), Por Litro (1.000ml), Por Medio Litro (500ml), Por Gramo (1g), Por Mililitro (1ml), Por Unidad (1 und) o Por Stock Inicial.', 'Por Libra (500g), Por Kilo (1.000g), etc.'],
+                ['4. Existencias y Código SKU', 'Columnas H e I indican existencias iniciales y mínimas. Columna J permite asignar un SKU propio o dejarlo vacío para que PuntoStock autogenere consecutivos limpios (MNU-, ART-, INS-).', 'Dejar Columna J vacía para SKU automático'],
+                ['5. Hoja Recetas_Escandallo', 'Permite vincular automáticamente los ingredientes a cada plato. Indique el nombre o SKU exacto del plato en Columna A y el insumo en Columna B con su porción en Columna C. Si un plato lleva varios ingredientes, use una fila por cada ingrediente repitiendo el nombre del plato.', 'Hamburguesa Especial | Carne Molida | 150'],
+                ['6. Descuento Automático de Stock', 'Al cobrar una comanda con un plato de Carta, el sistema deduce del inventario las cantidades de cada insumo según la receta configurada. Si un insumo no tiene suficiente stock, la comanda se cobra con advertencia sin bloquear la venta.', 'Deducción BOM en tiempo real'],
+                ['7. Integridad y Restricciones', 'Un plato de Carta NO puede ser ingrediente de otro plato en esta versión. Si se repite el mismo insumo para un plato, el importador suma automáticamente sus cantidades. Los nombres o SKUs deben coincidir con la Hoja 1.', 'Solo Insumos o Mercancías como ingredientes'],
+                ['8. Reglas de Formato', 'No altere los títulos ni elimine las filas de encabezado (Fila 4). Los precios y cantidades deben ser números limpios sin símbolos ($) ni comas confusas.', '28000 (Correcto) / $ 28.000 (Aceptado)'],
+            ];
+
+            $instRow = 5;
+            foreach ($instructionsData as $item) {
+                $sheet3->setCellValue("A{$instRow}", $item[0]);
+                $sheet3->setCellValue("B{$instRow}", $item[1]);
+                $sheet3->setCellValue("C{$instRow}", $item[2]);
+                $instRow++;
+            }
+
+            $sheet3->getStyle('A4:C4')->applyFromArray($headerStyleBlue);
+            $sheet3->getStyle("A4:C" . ($instRow - 1))->applyFromArray($borderStyle);
+            $sheet3->getRowDimension(1)->setRowHeight(26.0);
+            $sheet3->getRowDimension(4)->setRowHeight(36.0);
+            $sheet3->freezePane('A4');
+
+            $sheet3Widths = [
+                'A' => 41.2,
+                'B' => 120.0,
+                'C' => 51.8,
+            ];
+            foreach ($sheet3Widths as $col => $w) {
+                $sheet3->getColumnDimension($col)->setWidth($w);
+            }
+
+            $spreadsheet->setActiveSheetIndex(0);
         } else {
-            // Hoja 1: Inventario_Retail
+            // ==========================================
+            // HOJA 1: Inventario_Retail
+            // ==========================================
             $sheet1 = $spreadsheet->getActiveSheet();
             $sheet1->setTitle('Inventario_Retail');
 
             $sheet1->setCellValue('A1', 'PUNTOSTOCK — PLANTILLA OFICIAL DE PRODUCTOS E INVENTARIO (COMERCIO RETAIL)');
+            $sheet1->getStyle('A1')->getFont()->setSize(16)->setBold(true)->getColor()->setRGB('0F172A');
+
             $sheet1->setCellValue('A2', 'Diligencie sus productos a partir de la fila 5. No modifique los encabezados de la fila 4. Los campos con (*) son obligatorios.');
+            $sheet1->getStyle('A2')->getFont()->setSize(11)->setItalic(true)->getColor()->setRGB('475569');
 
             $headers = [
                 'A4' => 'Nombre del Producto *',
@@ -689,28 +1469,56 @@ class ProductImportService
             // Ejemplos
             $sheet1->setCellValue('A5', 'Proteína Whey Gold 2lb');
             $sheet1->setCellValue('B5', 'Suplementos');
-            $sheet1->setCellValue('D5', 85000);
             $sheet1->setCellValue('C5', 130000);
+            $sheet1->setCellValue('D5', 85000);
             $sheet1->setCellValue('E5', 15);
             $sheet1->setCellValue('F5', 3);
             $sheet1->setCellValue('G5', 'SUP-001');
             $sheet1->setCellValue('H5', 'Sabor Vainilla presentación tarro');
 
-            // Hoja 2: Instrucciones_Retail
+            $sheet1->getStyle('A4:H4')->applyFromArray($headerStyleNavy);
+            $sheet1->getStyle('A4:H5')->applyFromArray($borderStyle);
+            $sheet1->getStyle('C5:D5')->getNumberFormat()->setFormatCode('#,##0');
+            $sheet1->getStyle('E5:F5')->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet1->getRowDimension(1)->setRowHeight(26.0);
+            $sheet1->getRowDimension(4)->setRowHeight(36.0);
+            $sheet1->freezePane('A5');
+
+            $retailWidths = [
+                'A' => 41.7,
+                'B' => 14.0,
+                'C' => 21.1,
+                'D' => 29.4,
+                'E' => 18.7,
+                'F' => 15.3,
+                'G' => 15.3,
+                'H' => 40.0,
+            ];
+            foreach ($retailWidths as $col => $w) {
+                $sheet1->getColumnDimension($col)->setWidth($w);
+            }
+
+            // ==========================================
+            // HOJA 2: Instrucciones_Retail
+            // ==========================================
             $sheet2 = $spreadsheet->createSheet();
             $sheet2->setTitle('Instrucciones_Retail');
-            $sheet2->setCellValue('A1', 'INSTRUCCIONES DE LLENADO — COMERCIO RETAIL');
-            $sheet2->setCellValue('A3', '1. Diligencie Nombre, Categoría, Precio de Venta y Stock Inicial como campos obligatorios.');
-            $sheet2->setCellValue('A4', '2. Si deja el Código / SKU vacío, PuntoStock generará automáticamente un código consecutivo ART-XXX.');
-        }
 
-        // Estilos básicos en Fila 4 de la primera hoja
-        $headerRange = $type === 'restaurant' ? 'A4:I4' : 'A4:H4';
-        $sheet1->getStyle($headerRange)->getFont()->setBold(true)->getColor()->setRGB('FFFFFF');
-        $sheet1->getStyle($headerRange)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('1B2A49');
+            $sheet2->setCellValue('A1', 'INSTRUCCIONES DE LLENADO — COMERCIO RETAIL');
+            $sheet2->getStyle('A1')->getFont()->setSize(16)->setBold(true)->getColor()->setRGB('0F172A');
+
+            $sheet2->setCellValue('A3', '1. Diligencie Nombre, Categoría, Precio de Venta y Stock Inicial como campos obligatorios.');
+            $sheet2->setCellValue('A4', '2. Si deja el Código / SKU vacío, PuntoStock generará automáticamente un código consecutivo único.');
+            $sheet2->setCellValue('A5', '3. Los precios y existencias deben ser números enteros o decimales sin formatos especiales.');
+
+            $sheet2->getRowDimension(1)->setRowHeight(24.6);
+            $sheet2->freezePane('A4');
+            $sheet2->getColumnDimension('A')->setWidth(45.0);
+            $sheet2->getColumnDimension('B')->setWidth(80.0);
+            $spreadsheet->setActiveSheetIndex(0);
+        }
 
         $writer = new XlsxWriter($spreadsheet);
         $writer->save($destPath);
     }
 }
-

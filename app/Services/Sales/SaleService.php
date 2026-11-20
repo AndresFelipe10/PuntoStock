@@ -363,19 +363,15 @@ class SaleService
                     'subtotal' => $resolved['subtotal'],
                 ]);
 
-                // En restaurantes los platos preparados no descuentan inventario físico estricto.
-                // En mercancía de mostrador (standard) y en comercios Retail, se descuenta con bloqueo pesimista y verificación de existencias.
-                $shouldDecrementStock = ! $isRestaurantSale || $resolved['product']->isStandard();
-                if ($shouldDecrementStock) {
-                    $this->inventoryService->registerMovement(
-                        product: $resolved['product'],
-                        type: InventoryMovement::TYPE_EXIT,
-                        quantity: $resolved['quantity'],
-                        reason: "Venta #{$invoiceNumber}",
-                        userId: $userId,
-                        saleId: $sale->id,
-                    );
-                }
+                // En comercios Retail se descuenta producto estándar.
+                // En restaurantes se descuenta el producto si es mercancía o sus insumos si tiene receta (escandallo).
+                $this->inventoryService->deductProductOrRecipeStock(
+                    product: $resolved['product'],
+                    quantitySold: $resolved['quantity'],
+                    reason: "Venta #{$invoiceNumber}",
+                    userId: $userId,
+                    saleId: $sale->id,
+                );
             }
 
             // Close linked restaurant order and free table if applicable
@@ -437,15 +433,13 @@ class SaleService
                 || !empty($lockedSale->restaurant_order_id)
                 || ($lockedSale->order_type !== null && $lockedSale->order_type !== 'direct');
 
-            // Restaurar existencias para retail y para productos de mercancía (standard) en restaurantes
+            // Restaurar existencias para retail y para productos/recetas en restaurantes
             foreach ($lockedSale->details as $detail) {
                 $product = $detail->product ?? Product::withoutGlobalScopes()->find($detail->product_id);
-                $shouldRestoreStock = ! $isRestaurantSale || ($product && $product->isStandard());
-                if ($shouldRestoreStock) {
-                    $this->inventoryService->registerMovement(
-                        product: $detail->product_id,
-                        type: InventoryMovement::TYPE_ENTRY,
-                        quantity: $detail->quantity,
+                if ($product) {
+                    $this->inventoryService->restoreProductOrRecipeStock(
+                        product: $product,
+                        quantityToRestore: $detail->quantity,
                         reason: "Anulación venta #{$lockedSale->invoice_number}",
                         userId: $userId,
                         saleId: $lockedSale->id,

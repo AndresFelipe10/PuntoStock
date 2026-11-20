@@ -87,12 +87,15 @@ class SaleController extends Controller
         }
 
         $products = Product::where('is_active', true)
+            ->where('product_type', '!=', 'raw_material')
+            ->with(['recipeItems.ingredient'])
             ->orderBy('name')
             ->get();
 
         Product::attachAvailableStock($products);
 
         $catalogProducts = $products->map(function ($p) {
+            $insufficient = $p->getInsufficientRecipeIngredients(1);
             return [
                 'id' => $p->id,
                 'name' => $p->name,
@@ -103,6 +106,8 @@ class SaleController extends Controller
                 'available_stock' => (float) ($p->available_stock ?? $p->stock),
                 'product_type' => $p->product_type,
                 'is_standard' => $p->isStandard(),
+                'recipe_warning' => !empty($insufficient),
+                'insufficient_ingredients' => $insufficient,
             ];
         })->values();
 

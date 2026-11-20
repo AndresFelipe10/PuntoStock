@@ -66,7 +66,7 @@ class StoreDeliveryOrderRequest extends FormRequest
                 'required_with:items',
                 'integer',
                 Rule::exists('products', 'id')
-                    ->where(fn ($query) => $query->where('business_id', $businessId)->where('is_active', true)),
+                    ->where(fn ($query) => $query->where('business_id', $businessId)->where('is_active', true)->where('product_type', '!=', 'raw_material')),
             ],
             'items.*.quantity' => ['required_with:items', 'numeric', 'min:0.001', 'max:9999', 'regex:/^\d+(\.\d{1,3})?$/'],
             'items.*.notes' => ['nullable', 'string', 'max:255'],

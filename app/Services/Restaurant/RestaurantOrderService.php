@@ -544,13 +544,22 @@ class RestaurantOrderService
                     ? "Cancelación total de ítem en comanda #{$lockedOrder->order_number}: {$reason}"
                     : "Reducción parcial de ítem (-{$qtyToRemove} un.) en comanda #{$lockedOrder->order_number}: {$reason}";
 
-                $this->inventoryService->registerMovement(
-                    product: $product,
-                    type: InventoryMovement::TYPE_ENTRY,
-                    quantity: $qtyToRemove,
-                    reason: $movementReason,
-                    userId: $admin->id,
-                );
+                if ($product->hasRecipe()) {
+                    $this->inventoryService->restoreProductOrRecipeStock(
+                        product: $product,
+                        quantityToRestore: $qtyToRemove,
+                        reason: $movementReason,
+                        userId: $admin->id
+                    );
+                } else {
+                    $this->inventoryService->registerMovement(
+                        product: $product,
+                        type: InventoryMovement::TYPE_ENTRY,
+                        quantity: $qtyToRemove,
+                        reason: $movementReason,
+                        userId: $admin->id,
+                    );
+                }
             }
 
             // 2. Eliminación Total vs Reducción Parcial
@@ -594,18 +603,17 @@ class RestaurantOrderService
                     ->get();
 
                 foreach ($paidItems as $pItem) {
-                    if ($pItem->product && $pItem->product->isStandard()) {
+                    if ($pItem->product) {
                         $movementExists = InventoryMovement::where('product_id', $pItem->product_id)
                             ->where('reason', 'like', "%Comanda {$lockedOrder->order_number}%")
                             ->exists();
 
                         if (! $movementExists) {
-                            $this->inventoryService->registerMovement(
+                            $this->inventoryService->deductProductOrRecipeStock(
                                 product: $pItem->product,
-                                type: InventoryMovement::TYPE_EXIT,
-                                quantity: $pItem->quantity,
+                                quantitySold: $pItem->quantity,
                                 reason: "Venta comanda #{$lockedOrder->order_number} cerrada tras anulación de ítems pendientes",
-                                userId: $admin->id,
+                                userId: $admin->id
                             );
                         }
                     }
@@ -683,13 +691,23 @@ class RestaurantOrderService
             foreach ($activeItems as $activeItem) {
                 $product = Product::lockForUpdate()->find($activeItem->product_id);
                 if ($product) {
-                    $this->inventoryService->registerMovement(
-                        product: $product,
-                        type: InventoryMovement::TYPE_ENTRY,
-                        quantity: $activeItem->quantity,
-                        reason: "Anulación de comanda #{$lockedOrder->order_number}: {$reason}",
-                        userId: $admin->id,
-                    );
+                    $cancelReason = "Anulación de comanda #{$lockedOrder->order_number}: {$reason}";
+                    if ($product->hasRecipe()) {
+                        $this->inventoryService->restoreProductOrRecipeStock(
+                            product: $product,
+                            quantityToRestore: $activeItem->quantity,
+                            reason: $cancelReason,
+                            userId: $admin->id
+                        );
+                    } else {
+                        $this->inventoryService->registerMovement(
+                            product: $product,
+                            type: InventoryMovement::TYPE_ENTRY,
+                            quantity: $activeItem->quantity,
+                            reason: $cancelReason,
+                            userId: $admin->id
+                        );
+                    }
                 }
 
                 $activeItem->update([
@@ -755,18 +773,17 @@ class RestaurantOrderService
                 ->get();
 
             foreach ($paidItems as $item) {
-                if ($item->product && $item->product->isStandard()) {
+                if ($item->product) {
                     $movementExists = InventoryMovement::where('product_id', $item->product_id)
                         ->where('reason', 'like', "%Comanda {$lockedOrder->order_number}%")
                         ->exists();
 
                     if (! $movementExists) {
-                        $this->inventoryService->registerMovement(
+                        $this->inventoryService->deductProductOrRecipeStock(
                             product: $item->product,
-                            type: InventoryMovement::TYPE_EXIT,
-                            quantity: $item->quantity,
+                            quantitySold: $item->quantity,
                             reason: "Cierre comanda #{$lockedOrder->order_number}",
-                            userId: $user?->id ?? $lockedOrder->user_id,
+                            userId: $user?->id ?? $lockedOrder->user_id
                         );
                     }
                 }
@@ -1414,14 +1431,13 @@ class RestaurantOrderService
                             'payment_id' => $sale->id,
                         ]);
 
-                        if ($item->product && $item->product->isStandard()) {
-                            $this->inventoryService->registerMovement(
+                        if ($item->product) {
+                            $this->inventoryService->deductProductOrRecipeStock(
                                 product: $item->product,
-                                type: InventoryMovement::TYPE_EXIT,
-                                quantity: $item->quantity,
+                                quantitySold: $item->quantity,
                                 reason: "Venta división en partes iguales #{$invoiceNumber} (Comanda {$lockedOrder->order_number})",
                                 userId: $user->id,
-                                saleId: $sale->id,
+                                saleId: $sale->id
                             );
                         }
                     }
@@ -1504,14 +1520,13 @@ class RestaurantOrderService
                     'subtotal' => $itemSubtotal,
                 ]);
 
-                if ($item->product && $item->product->isStandard()) {
-                    $this->inventoryService->registerMovement(
+                if ($item->product) {
+                    $this->inventoryService->deductProductOrRecipeStock(
                         product: $item->product,
-                        type: InventoryMovement::TYPE_EXIT,
-                        quantity: $qtyToPay,
+                        quantitySold: $qtyToPay,
                         reason: "Venta división de cuenta #{$invoiceNumber} (Comanda {$lockedOrder->order_number})",
                         userId: $user->id,
-                        saleId: $sale->id,
+                        saleId: $sale->id
                     );
                 }
 
@@ -1945,14 +1960,13 @@ class RestaurantOrderService
                     'subtotal' => $item->subtotal,
                 ]);
 
-                if ($item->product && $item->product->isStandard()) {
-                    $this->inventoryService->registerMovement(
+                if ($item->product) {
+                    $this->inventoryService->deductProductOrRecipeStock(
                         product: $item->product,
-                        type: InventoryMovement::TYPE_EXIT,
-                        quantity: $item->quantity,
+                        quantitySold: $item->quantity,
                         reason: "Venta comanda #{$invoiceNumber} ({$lockedOrder->order_number})",
                         userId: $user->id,
-                        saleId: $sale->id,
+                        saleId: $sale->id
                     );
                 }
             }

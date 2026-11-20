@@ -111,19 +111,25 @@
                                 </span>
                             @endif
                         </td>
+                        @php
+                            $unit = $movement->product?->unitAbbreviation() ?? 'und.';
+                            $formattedQty = \App\Models\Product::formatQuantityValue($movement->quantity);
+                            $formattedPrev = \App\Models\Product::formatQuantityValue($movement->previous_stock);
+                            $formattedNew = \App\Models\Product::formatQuantityValue($movement->new_stock);
+                        @endphp
                         <td class="fw-bold">
                             @if ($movement->type === 'entry')
-                                <span class="text-success">+{{ $movement->quantity }}</span>
+                                <span class="text-success">+{{ $formattedQty }} {{ $unit }}</span>
                             @elseif ($movement->type === 'exit')
-                                <span class="text-danger">-{{ $movement->quantity }}</span>
+                                <span class="text-danger">-{{ $formattedQty }} {{ $unit }}</span>
                             @else
-                                <span class="text-info">{{ $movement->quantity }}</span>
+                                <span class="text-info">{{ $formattedQty }} {{ $unit }}</span>
                             @endif
                         </td>
                         <td>
-                            <span class="text-muted small">{{ $movement->previous_stock }}</span>
-                            <i class="bi bi-arrow-right mx-1 text-secondary"></i>
-                            <span class="fw-bold text-dark">{{ $movement->new_stock }} unid.</span>
+                            <span class="text-muted small">{{ $formattedPrev }}</span>
+                            <span class="text-secondary mx-1">→</span>
+                            <span class="fw-bold text-dark">{{ $formattedNew }} {{ $unit }}</span>
                         </td>
                         <td class="small text-secondary" style="max-width: 250px;">
                             {{ $movement->reason ?? 'Sin motivo especificado' }}

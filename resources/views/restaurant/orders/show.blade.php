@@ -44,6 +44,30 @@
         box-shadow: 0 2px 6px rgba(220, 53, 69, 0.35);
         transform: translateY(-1px);
     }
+    /* Ergonomía táctil y visual para switches de propina e INC (Mobile: extremos / Desktop: agrupados) */
+    .settlement-switch-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+    .settlement-switch-row .form-check-input {
+        float: none !important;
+        margin: 0 !important;
+        cursor: pointer;
+    }
+    .settlement-switch-row .form-check-label {
+        cursor: pointer;
+        user-select: none;
+        margin-bottom: 0;
+    }
+    @media (min-width: 768px) {
+        .settlement-switch-row {
+            justify-content: flex-start !important;
+            gap: 0.75rem !important;
+        }
+    }
 </style>
 <div class="container-fluid py-3" style="max-width: 1200px;">
     {{-- Header de la Comanda --}}
@@ -380,6 +404,8 @@
                                                                 $isStd = $prod->isStandard();
                                                                 $availStock = (float) ($prod->available_stock ?? $prod->stock);
                                                                 $availStockFormatted = (float)$availStock == (int)$availStock ? (int)$availStock : $availStock;
+                                                                $insufficientIngredients = $prod->getInsufficientRecipeIngredients(1);
+                                                                $hasRecipeWarning = !empty($insufficientIngredients);
                                                             @endphp
                                                             <option value="{{ $prod->id }}" 
                                                                     data-category="{{ $categoryName }}" 
@@ -387,6 +413,8 @@
                                                                     data-name="{{ $prod->name }}"
                                                                     data-is-standard="{{ $isStd ? '1' : '0' }}"
                                                                     data-stock="{{ $availStock }}"
+                                                                    data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
+                                                                    data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}"
                                                                     {{ ($isStd && $availStock <= 0) ? 'disabled' : '' }}>
                                                                 @if($isStd)
                                                                     @if($availStock <= 0)
@@ -800,11 +828,11 @@
                         <div class="row g-3">
                             {{-- Servicio Voluntario / Propina --}}
                             <div class="col-12 col-md-6 border-end-md">
-                                <div class="form-check form-switch form-check-reverse d-flex justify-content-between justify-content-md-start align-items-center gap-md-3 mb-2 ps-0">
-                                    <label class="form-check-label fw-semibold small text-dark mb-0" for="switch_service_fee" style="cursor: pointer;">
+                                <div class="form-check form-switch settlement-switch-row mb-2">
+                                    <label class="form-check-label fw-semibold small text-dark mb-0" for="switch_service_fee">
                                         <i class="bi bi-heart text-danger me-1"></i> Incluir Servicio / Propina (10%)
                                     </label>
-                                    <input class="form-check-input ms-0 me-0 flex-shrink-0" type="checkbox" id="switch_service_fee" role="switch" style="cursor: pointer;">
+                                    <input class="form-check-input flex-shrink-0" type="checkbox" id="switch_service_fee" role="switch">
                                 </div>
                                 <div id="service_fee_container" class="d-none">
                                     <div class="input-group input-group-sm mb-1">
@@ -820,11 +848,11 @@
 
                             {{-- Impuesto Nacional al Consumo (INC) --}}
                             <div class="col-12 col-md-6">
-                                <div class="form-check form-switch form-check-reverse d-flex justify-content-between justify-content-md-start align-items-center gap-md-3 mb-2 ps-0">
-                                    <label class="form-check-label fw-semibold small text-dark mb-0" for="switch_tax_inc" style="cursor: pointer;">
+                                <div class="form-check form-switch settlement-switch-row mb-2">
+                                    <label class="form-check-label fw-semibold small text-dark mb-0" for="switch_tax_inc">
                                         <i class="bi bi-receipt text-primary me-1"></i> Aplicar Impuesto al Consumo (INC 8%)
                                     </label>
-                                    <input class="form-check-input ms-0 me-0 flex-shrink-0" type="checkbox" id="switch_tax_inc" role="switch" style="cursor: pointer;">
+                                    <input class="form-check-input flex-shrink-0" type="checkbox" id="switch_tax_inc" role="switch">
                                 </div>
                                 <div id="tax_inc_container" class="d-none">
                                     <div class="input-group input-group-sm mb-1">
@@ -1195,6 +1223,8 @@ document.addEventListener('DOMContentLoaded', function () {
                                     $isStd = $prod->isStandard();
                                     $availStock = (float) ($prod->available_stock ?? $prod->stock);
                                     $availStockFormatted = (float)$availStock == (int)$availStock ? (int)$availStock : $availStock;
+                                    $insufficientIngredients = $prod->getInsufficientRecipeIngredients(1);
+                                    $hasRecipeWarning = !empty($insufficientIngredients);
                                 @endphp
                                 <option value="{{ $prod->id }}" 
                                         data-category="{{ $categoryName }}" 
@@ -1202,6 +1232,8 @@ document.addEventListener('DOMContentLoaded', function () {
                                         data-name="{{ $prod->name }}"
                                         data-is-standard="{{ $isStd ? '1' : '0' }}"
                                         data-stock="{{ $availStock }}"
+                                        data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
+                                        data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}"
                                         {{ ($isStd && $availStock <= 0) ? 'disabled' : '' }}>
                                     @if($isStd)
                                         @if($availStock <= 0)
@@ -1592,8 +1624,27 @@ document.addEventListener('DOMContentLoaded', function () {
                     const adjusted = checkRowStock(row, currentVal);
                     qtyInput.value = adjusted;
                 }
+
+                // Verificación interactiva de receta si los insumos tienen stock insuficiente
+                if (opt.dataset.recipeWarning === '1' && row.dataset.confirmedRecipeWarning !== opt.value) {
+                    let insufficient = [];
+                    try {
+                        insufficient = JSON.parse(opt.dataset.recipeInsufficient || '[]');
+                    } catch(e) {}
+                    if (insufficient.length > 0) {
+                        showRecipeStockWarningModal(opt.dataset.name, insufficient, () => {
+                            row.dataset.confirmedRecipeWarning = opt.value;
+                        }, () => {
+                            row.dataset.confirmedRecipeWarning = '';
+                            select.value = '';
+                            searchInput.value = '';
+                            updateStockHint(row, null);
+                        });
+                    }
+                }
             } else {
                 updateStockHint(row, null);
+                row.dataset.confirmedRecipeWarning = '';
             }
             dropdown.classList.add('d-none');
             highlightedIndex = -1;
@@ -2840,20 +2891,20 @@ document.addEventListener('DOMContentLoaded', function () {
                                 <div class="card border p-3 mb-3 rounded-3 bg-white">
                                     <div class="row g-2">
                                         <div class="col-12 col-sm-6 border-end-sm">
-                                            <div class="form-check form-switch form-check-reverse d-flex justify-content-between align-items-center mb-0 ps-0">
-                                                <label class="form-check-label fw-semibold small text-dark mb-0" for="split_include_tip" style="cursor: pointer;">
+                                            <div class="form-check form-switch settlement-switch-row mb-0">
+                                                <label class="form-check-label fw-semibold small text-dark mb-0" for="split_include_tip">
                                                     <i class="bi bi-heart text-danger me-1"></i> Propina (10%)
                                                 </label>
-                                                <input class="form-check-input ms-0 flex-shrink-0" type="checkbox" id="split_include_tip" name="include_tip" value="1" role="switch" style="cursor: pointer;">
+                                                <input class="form-check-input flex-shrink-0" type="checkbox" id="split_include_tip" name="include_tip" value="1" role="switch">
                                             </div>
                                             <small class="text-muted d-block" style="font-size: 0.7rem;">Sugerido voluntario</small>
                                         </div>
                                         <div class="col-12 col-sm-6">
-                                            <div class="form-check form-switch form-check-reverse d-flex justify-content-between align-items-center mb-0 ps-0">
-                                                <label class="form-check-label fw-semibold small text-dark mb-0" for="split_include_tax" style="cursor: pointer;">
+                                            <div class="form-check form-switch settlement-switch-row mb-0">
+                                                <label class="form-check-label fw-semibold small text-dark mb-0" for="split_include_tax">
                                                     <i class="bi bi-receipt text-primary me-1"></i> Impuesto (INC 8%)
                                                 </label>
-                                                <input class="form-check-input ms-0 flex-shrink-0" type="checkbox" id="split_include_tax" name="include_tax" value="1" role="switch" style="cursor: pointer;">
+                                                <input class="form-check-input flex-shrink-0" type="checkbox" id="split_include_tax" name="include_tax" value="1" role="switch">
                                             </div>
                                             <small class="text-muted d-block" style="font-size: 0.7rem;">Consumo gravable</small>
                                         </div>
@@ -3811,4 +3862,6 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     </script>
 @endif
+
+@include('restaurant.partials.modal-recipe-stock-warning')
 @endsection

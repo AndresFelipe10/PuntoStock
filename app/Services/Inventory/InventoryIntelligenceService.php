@@ -87,6 +87,10 @@ class InventoryIntelligenceService
     {
         $query = Product::where('business_id', $businessId)
             ->where('is_active', true)
+            ->where(function ($q) {
+                $q->whereIn('product_type', ['standard', 'raw_material'])
+                  ->orWhereNull('product_type');
+            })
             ->with('category');
 
         if (!empty($filters['search'])) {

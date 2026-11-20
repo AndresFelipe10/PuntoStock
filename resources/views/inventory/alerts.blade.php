@@ -177,10 +177,15 @@
                             @endif
                         </td>
                         <td class="text-center">
+                            @php
+                                $unit = $prod->unitAbbreviation();
+                                $formattedStock = $prod->formatQuantity($prod->stock);
+                                $formattedMin = $prod->formatQuantity($prod->min_stock);
+                            @endphp
                             <span class="fw-bold {{ $prod->stock <= 0 ? 'text-danger' : ($prod->stock <= $prod->min_stock ? 'text-warning' : 'text-dark') }}">
-                                {{ $prod->stock }}
+                                {{ $formattedStock }}
                             </span>
-                            <span class="text-muted small">/ {{ $prod->min_stock }}</span>
+                            <span class="text-muted small">/ {{ $formattedMin }} {{ $unit }}</span>
                         </td>
                         <td class="text-center">
                             @if ($prod->inventory_status === 'out_of_stock')
@@ -199,15 +204,15 @@
                         </td>
                         <td class="text-center">
                             @if ($prod->deficit > 0)
-                                <span class="fw-semibold text-danger">+{{ $prod->deficit }} unid.</span>
+                                <span class="fw-semibold text-danger">+{{ $prod->formatQuantity($prod->deficit) }} {{ $prod->unitAbbreviation() }}</span>
                             @else
-                                <span class="text-muted small">0 unid.</span>
+                                <span class="text-muted small">0 {{ $prod->unitAbbreviation() }}</span>
                             @endif
                         </td>
                         <td class="text-center">
                             @if ($prod->suggested_qty > 0)
                                 <span class="badge bg-primary-subtle text-primary fw-bold px-3 py-1 rounded-pill">
-                                    {{ $prod->suggested_qty }} unid.
+                                    {{ $prod->formatQuantity($prod->suggested_qty) }} {{ $prod->unitAbbreviation() }}
                                 </span>
                             @else
                                 <span class="text-muted small">—</span>

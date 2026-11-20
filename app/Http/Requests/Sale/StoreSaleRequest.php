@@ -154,6 +154,23 @@ class StoreSaleRequest extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
+            $items = $this->input('items', []);
+            if (is_array($items) && count($items) > 0) {
+                $productIds = collect($items)->pluck('product_id')->filter()->unique();
+                if ($productIds->isNotEmpty()) {
+                    $rawMaterials = Product::whereIn('id', $productIds)
+                        ->where('product_type', 'raw_material')
+                        ->pluck('name', 'id');
+                    if ($rawMaterials->isNotEmpty()) {
+                        foreach ($items as $index => $item) {
+                            if (isset($item['product_id']) && $rawMaterials->has($item['product_id'])) {
+                                $validator->errors()->add("items.{$index}.product_id", "El producto '{$rawMaterials->get($item['product_id'])}' es un insumo o materia prima y no puede venderse directamente.");
+                            }
+                        }
+                    }
+                }
+            }
+
             $payments = $this->input('payments');
 
             if (is_array($payments) && count($payments) > 0) {

@@ -150,6 +150,8 @@
                                     $isStd = $prod->isStandard();
                                     $availStock = (float) ($prod->available_stock ?? $prod->stock);
                                     $availStockFormatted = (float)$availStock == (int)$availStock ? (int)$availStock : $availStock;
+                                    $insufficientIngredients = $prod->getInsufficientRecipeIngredients(1);
+                                    $hasRecipeWarning = !empty($insufficientIngredients);
                                 @endphp
                                 <option value="{{ $prod->id }}" 
                                         data-category="{{ $categoryName }}" 
@@ -157,6 +159,8 @@
                                         data-name="{{ $prod->name }}"
                                         data-is-standard="{{ $isStd ? '1' : '0' }}"
                                         data-stock="{{ $availStock }}"
+                                        data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
+                                        data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}"
                                         {{ ($isStd && $availStock <= 0) ? 'disabled' : '' }}>
                                     @if($isStd)
                                         @if($availStock <= 0)
@@ -591,6 +595,26 @@ document.addEventListener('DOMContentLoaded', function () {
                     const adjusted = checkRowStock(row, currentVal);
                     qtyInput.value = adjusted;
                 }
+
+                // Verificación interactiva de receta si los insumos tienen stock insuficiente
+                if (opt.dataset.recipeWarning === '1' && row.dataset.confirmedRecipeWarning !== opt.value) {
+                    let insufficient = [];
+                    try {
+                        insufficient = JSON.parse(opt.dataset.recipeInsufficient || '[]');
+                    } catch(e) {}
+                    if (insufficient.length > 0) {
+                        showRecipeStockWarningModal(opt.dataset.name, insufficient, () => {
+                            row.dataset.confirmedRecipeWarning = opt.value;
+                        }, () => {
+                            row.dataset.confirmedRecipeWarning = '';
+                            select.value = '';
+                            searchInput.value = '';
+                            updateStockHint(row, null);
+                        });
+                    }
+                }
+            } else {
+                row.dataset.confirmedRecipeWarning = '';
             }
             dropdown.classList.add('d-none');
             highlightedIndex = -1;
@@ -680,4 +704,5 @@ document.addEventListener('DOMContentLoaded', function () {
     transition: box-shadow 0.9s ease, border-color 0.9s ease;
 }
 </style>
+@include('restaurant.partials.modal-recipe-stock-warning')
 @endsection

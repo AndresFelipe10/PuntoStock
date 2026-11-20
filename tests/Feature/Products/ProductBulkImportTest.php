@@ -526,5 +526,653 @@ class ProductBulkImportTest extends TestCase
         $postResponse->assertStatus(302);
         $postResponse->assertSessionHasErrors('file');
     }
+
+    /**
+     * Helper para crear un UploadedFile XLSX multi-hoja en disco temporal.
+     *
+     * @param array<string, array<int, array<int, mixed>>> $sheetsData [SheetName => [rows]]
+     */
+    protected function createMultiSheetExcelFile(string $filename, array $sheetsData): UploadedFile
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheetIndex = 0;
+
+        foreach ($sheetsData as $sheetTitle => $rows) {
+            $sheet = $sheetIndex === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+            $sheet->setTitle($sheetTitle);
+
+            foreach ($rows as $rowIndex => $rowData) {
+                $excelRow = $rowIndex + 1;
+                foreach ($rowData as $colIndex => $value) {
+                    $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIndex + 1);
+                    $sheet->setCellValue("{$colLetter}{$excelRow}", $value);
+                }
+            }
+
+            $sheetIndex++;
+        }
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'test_import_multi_') . '.xlsx';
+        $writer = new Xlsx($spreadsheet);
+        $writer->save($tempPath);
+
+        return new UploadedFile(
+            $tempPath,
+            $filename,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+    }
+
+    /**
+     * Test 10: La descarga de la plantilla oficial de restaurante contiene 3 hojas estructuradas (Menú, Recetas y Guía).
+     */
+    public function test_restaurant_template_download_contains_three_sheets_with_raw_materials_and_recipes_structure(): void
+    {
+        $response = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->get(route('products.template.download'));
+
+        $response->assertOk();
+        $this->assertStringContainsString('Plantilla_Restaurante_PuntoStock.xlsx', $response->headers->get('content-disposition') ?? '');
+
+        $tempFile = tempnam(sys_get_temp_dir(), 'test_dl_') . '.xlsx';
+        file_put_contents($tempFile, $response->streamedContent());
+
+        $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tempFile);
+        $sheetNames = $spreadsheet->getSheetNames();
+
+        $this->assertCount(3, $sheetNames);
+        $this->assertContains('Menu_y_Productos', $sheetNames);
+        $this->assertContains('Recetas_Escandallo', $sheetNames);
+        $this->assertContains('Instrucciones_Restaurante', $sheetNames);
+
+        // Validar columnas de Menu_y_Productos (v3: Unidad y Presentación en E4 y F4)
+        $sheet1 = $spreadsheet->getSheetByName('Menu_y_Productos');
+        $this->assertSame('Nombre del Plato, Mercancía o Insumo *', $sheet1->getCell('A4')->getValue());
+        $this->assertSame('Modalidad *', $sheet1->getCell('B4')->getValue());
+        $this->assertSame('Unidad de Medida Base *', $sheet1->getCell('E4')->getValue());
+        $this->assertSame('Presentación del Costo', $sheet1->getCell('F4')->getValue());
+
+        // Validar columnas de Recetas_Escandallo
+        $sheet2 = $spreadsheet->getSheetByName('Recetas_Escandallo');
+        $this->assertSame('Nombre o SKU del Plato *', $sheet2->getCell('A4')->getValue());
+        $this->assertSame('Nombre o SKU del Insumo / Ingrediente *', $sheet2->getCell('B4')->getValue());
+        $this->assertSame('Cantidad Utilizada *', $sheet2->getCell('C4')->getValue());
+        $this->assertSame('Unidad de Medida (Informativo)', $sheet2->getCell('D4')->getValue());
+
+        @unlink($tempFile);
+    }
+
+    /**
+     * Test 11: Importación masiva integral de restaurante con Platos, Mercancías, Insumos y Recetas vinculadas.
+     */
+    public function test_can_bulk_import_restaurant_dishes_merchandise_raw_materials_and_recipes_from_excel(): void
+    {
+        $sheetsData = [
+            'Menu_y_Productos' => [
+                ['PUNTOSTOCK — MENÚ Y PRODUCTOS'],
+                ['Instrucciones...'],
+                [],
+                ['Nombre del Plato, Mercancía o Insumo *', 'Modalidad *', 'Categoría', 'Precio de Venta (COP)', 'Precio de Compra / Costo (COP) *', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU', 'Descripción / Notas', 'Unidad de Medida Base *', 'Presentación del Costo'],
+                ['Hamburguesa Angus Pro', 'Carta', 'Hamburguesas', '$ 28.000', '', '0', '0', 'HAM-ANGUS', 'Hamburguesa con carne angus', '', ''],
+                ['Carne Molida Angus', 'Insumo / Materia Prima', 'Carnes', '', '$ 20.000', '10000', '2000', 'INS-ANGUS', 'Carne angus seleccionada', 'Gramos (g)', 'Por Libra (500g)'],
+                ['Pan Brioche Gourmet', 'Insumo / Materia Prima', 'Panadería', '', '2500', '60', '10', 'INS-BRIOCHE', 'Pan artesanal', 'Unidad (und)', 'Por Unidad (1 und)'],
+                ['Cerveza Artesanal 330ml', 'Mercancía', 'Bebidas', '$ 12.000', '$ 6.000', '36', '6', 'BEB-ART', 'Botella vidrio', 'Unidad (und)', 'Por Unidad (1 und)'],
+            ],
+            'Recetas_Escandallo' => [
+                ['PUNTOSTOCK — ESCANDALLO'],
+                ['Subtítulo...'],
+                [],
+                ['Nombre o SKU del Plato *', 'Nombre o SKU del Insumo / Ingrediente *', 'Cantidad Utilizada *', 'Unidad', 'Costo Estimado', 'Notas'],
+                ['HAM-ANGUS', 'INS-ANGUS', '200', 'g', '8000', '200g de carne angus'],
+                ['Hamburguesa Angus Pro', 'INS-BRIOCHE', '1', 'und', '2500', '1 unidad de pan brioche'],
+            ],
+            'Instrucciones_Restaurante' => [
+                ['GUÍA'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('import_restaurante_completo.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+
+        $this->assertSame(4, $result['created_count']);
+        $this->assertSame(1, $result['dishes_count']);
+        $this->assertSame(1, $result['merchandise_count']);
+        $this->assertSame(2, $result['raw_materials_count']);
+        $this->assertSame(1, $result['recipes_count']);
+        $this->assertEmpty($result['errors']);
+
+        // 1. Validar Plato
+        $dish = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('sku', 'HAM-ANGUS')
+            ->first();
+        $this->assertNotNull($dish);
+        $this->assertSame('dish', $dish->product_type);
+        $this->assertEquals(28000.00, $dish->sale_price);
+        $this->assertEquals(0.0, $dish->stock);
+        $this->assertTrue($dish->hasRecipe());
+        $this->assertCount(2, $dish->recipeItems);
+
+        // 2. Validar Insumo Carne (costo base: 20000 / 500 = $40/g)
+        $rawCarne = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('sku', 'INS-ANGUS')
+            ->first();
+        $this->assertNotNull($rawCarne);
+        $this->assertSame('raw_material', $rawCarne->product_type);
+        $this->assertSame('gram', $rawCarne->base_unit);
+        $this->assertEquals(40.000000, $rawCarne->cost_per_unit);
+        $this->assertEquals(500.0, $rawCarne->cost_reference_qty);
+        $this->assertEquals(10000.0, $rawCarne->stock);
+
+        // Validar movimiento de inventario de insumo
+        $movCarne = InventoryMovement::where('business_id', $this->restaurantBusiness->id)
+            ->where('product_id', $rawCarne->id)
+            ->first();
+        $this->assertNotNull($movCarne);
+        $this->assertEquals(10000.0, $movCarne->quantity);
+
+        // 3. Validar Insumo Pan (costo base: 2500 / 1 = $2500/und)
+        $rawPan = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('sku', 'INS-BRIOCHE')
+            ->first();
+        $this->assertNotNull($rawPan);
+        $this->assertSame('raw_material', $rawPan->product_type);
+        $this->assertSame('unit', $rawPan->base_unit);
+        $this->assertEquals(2500.000000, $rawPan->cost_per_unit);
+        $this->assertEquals(60.0, $rawPan->stock);
+
+        // 4. Validar Costo Teórico de la Receta: 200g * $40 + 1 * $2500 = $8.000 + $2.500 = $10.500
+        $this->assertEquals(10500.00, $dish->calculateRecipeCost());
+
+        // 5. Validar Mercancía
+        $bev = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('sku', 'BEB-ART')
+            ->first();
+        $this->assertNotNull($bev);
+        $this->assertSame('standard', $bev->product_type);
+        $this->assertEquals(36.0, $bev->stock);
+        $this->assertEquals(12000.00, $bev->sale_price);
+        $this->assertEquals(6000.00, $bev->cost_price);
+    }
+
+    /**
+     * Test 12: Importación de recetas referenciando productos existentes por SKU, rechazando plato como ingrediente y acumulando duplicados.
+     */
+    public function test_can_import_recipes_referencing_existing_products_by_sku_and_rejects_dish_as_ingredient(): void
+    {
+        // 1. Plato existente
+        $dish = Product::create([
+            'business_id' => $this->restaurantBusiness->id,
+            'name' => 'Pizza Napolitana',
+            'sku' => 'PLT-PIZZA',
+            'product_type' => 'dish',
+            'sale_price' => 35000,
+            'stock' => 0,
+            'is_active' => true,
+        ]);
+
+        // 2. Insumo existente
+        $cheese = Product::create([
+            'business_id' => $this->restaurantBusiness->id,
+            'name' => 'Queso Mozzarella',
+            'sku' => 'INS-MOZZ',
+            'product_type' => 'raw_material',
+            'base_unit' => 'gram',
+            'cost_per_unit' => 25.0,
+            'cost_reference_qty' => 1000,
+            'cost_price' => 25000,
+            'stock' => 2000,
+            'is_active' => true,
+        ]);
+
+        // 3. Otro Plato existente (NO puede ser ingrediente)
+        $otherDish = Product::create([
+            'business_id' => $this->restaurantBusiness->id,
+            'name' => 'Salsa Casera Cocida',
+            'sku' => 'PLT-SALSA',
+            'product_type' => 'dish',
+            'sale_price' => 8000,
+            'stock' => 0,
+            'is_active' => true,
+        ]);
+
+        $sheetsData = [
+            'Menu_y_Productos' => [
+                ['Nombre del Plato *', 'Modalidad *', 'Precio de Venta *'],
+                ['Pizza Napolitana', 'Carta', '35000'],
+            ],
+            'Recetas_Escandallo' => [
+                ['Nombre o SKU del Plato *', 'Nombre o SKU del Insumo / Ingrediente *', 'Cantidad Utilizada *'],
+                ['PLT-PIZZA', 'INS-MOZZ', '150'], // Válido
+                ['PLT-PIZZA', 'PLT-SALSA', '50'], // Inválido: plato como ingrediente
+                ['PLT-PIZZA', 'INS-MOZZ', '50'],  // Válido duplicado: debe acumularse a 200g
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('receta_validacion.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+
+        $this->assertSame(1, $result['recipes_count']);
+        $this->assertNotEmpty($result['errors']);
+        $this->assertStringContainsString('Solo se admiten insumos o mercancías como ingredientes', $result['errors'][0]);
+
+        // Validar que la receta de la pizza se creó únicamente con el queso y con cantidad acumulada = 200
+        $dish->refresh();
+        $this->assertTrue($dish->hasRecipe());
+        $this->assertCount(1, $dish->recipeItems);
+
+        $item = $dish->recipeItems->first();
+        $this->assertSame($cheese->id, $item->ingredient_id);
+        $this->assertEquals(200.0, $item->quantity);
+    }
+
+    /**
+     * Test 13: Plantilla antigua de restaurante de 9 columnas sin hoja de recetas sigue importando con éxito (100% retrocompatible).
+     */
+    public function test_legacy_restaurant_excel_without_recipes_sheet_still_imports_cleanly(): void
+    {
+        $rows = [
+            ['PUNTOSTOCK — PLANTILLA LEGACY 9 COLUMNAS'],
+            ['Instrucciones...'],
+            [],
+            ['Nombre del Plato o Producto *', 'Modalidad *', 'Categoría *', 'Precio de Venta *', 'Precio de Compra / Costo', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU', 'Descripción / Acompañamientos'],
+            ['Limonada Natural Fría', 'Carta', 'Bebidas', '$ 6.000', '', '', '', 'BEB-LIM', 'Limonada recién hecha'],
+            ['Agua Cristal 600ml', 'Mercancía', 'Bebidas', '$ 3.000', '$ 1.200', '30', '10', 'AGU-01', 'Sin gas botella pet'],
+        ];
+
+        $file = $this->createExcelFile('legacy_restaurant.xlsx', $rows);
+
+        $response = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+
+        $this->assertSame(2, $result['created_count']);
+        $this->assertSame(0, $result['recipes_count']);
+        $this->assertEmpty($result['errors']);
+
+        // Limonada es dish
+        $dish = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('sku', 'BEB-LIM')
+            ->first();
+        $this->assertNotNull($dish);
+        $this->assertSame('dish', $dish->product_type);
+        $this->assertEquals(6000.00, $dish->sale_price);
+
+        // Agua es standard
+        $bev = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('sku', 'AGU-01')
+            ->first();
+        $this->assertNotNull($bev);
+        $this->assertSame('standard', $bev->product_type);
+        $this->assertEquals(3000.00, $bev->sale_price);
+        $this->assertEquals(1200.00, $bev->cost_price);
+        $this->assertEquals(30.0, $bev->stock);
+    }
+
+    /**
+     * Test 14: Encabezados visibles no truncados, sin colisión de SKUs y resolución de fórmulas de escandallo en plantilla.
+     */
+    public function test_restaurant_template_headers_are_non_empty_wrapped_and_recipe_formulas_resolve_all_sample_rows(): void
+    {
+        $response = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->get(route('products.template.download'));
+
+        $response->assertOk();
+        $tempFile = tempnam(sys_get_temp_dir(), 'test_tpl_') . '.xlsx';
+        file_put_contents($tempFile, $response->streamedContent());
+
+        $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tempFile);
+        $sheet1 = $spreadsheet->getSheetByName('Menu_y_Productos');
+        $sheet2 = $spreadsheet->getSheetByName('Recetas_Escandallo');
+
+        $this->assertNotNull($sheet1);
+        $this->assertNotNull($sheet2);
+
+        // Hoja 1: Encabezados visibles y completos (v3: Unidad y Presentación antes de Costo y Stock)
+        $this->assertSame('Precio de Venta (COP) *', $sheet1->getCell('D4')->getValue());
+        $this->assertSame('Unidad de Medida Base *', $sheet1->getCell('E4')->getValue());
+        $this->assertSame('Presentación del Costo', $sheet1->getCell('F4')->getValue());
+        $this->assertSame('Precio de Compra / Costo (COP)', $sheet1->getCell('G4')->getValue());
+        $this->assertSame('Stock Inicial', $sheet1->getCell('H4')->getValue());
+        $this->assertSame('Stock Mínimo', $sheet1->getCell('I4')->getValue());
+        $this->assertSame('Código / SKU', $sheet1->getCell('J4')->getValue());
+        $this->assertSame('Descripción / Notas', $sheet1->getCell('K4')->getValue());
+        $this->assertTrue($sheet1->getStyle('A4:K4')->getAlignment()->getWrapText());
+        $this->assertEquals(36.0, $sheet1->getRowDimension(4)->getRowHeight());
+
+        // Columna J (SKU) en filas de ejemplo 5 a 9 debe ser vacía/null para evitar colisión
+        for ($r = 5; $r <= 9; $r++) {
+            $skuVal = $sheet1->getCell("J{$r}")->getValue();
+            $this->assertTrue($skuVal === null || $skuVal === '');
+        }
+
+        // Hoja 2: Altura de encabezado y wrapText
+        $this->assertEquals(36.0, $sheet2->getRowDimension(4)->getRowHeight());
+        $this->assertTrue($sheet2->getStyle('A4:F4')->getAlignment()->getWrapText());
+
+        // Fórmulas INDEX + MATCH dinámicas y su cálculo real
+        $this->assertStringContainsString('INDEX', $sheet2->getCell('D5')->getValue());
+        $this->assertStringContainsString('MATCH', $sheet2->getCell('D5')->getValue());
+
+        $this->assertSame('Gramos (g)', $sheet2->getCell('D5')->getCalculatedValue());
+        $this->assertEquals(4800, (float) $sheet2->getCell('E5')->getCalculatedValue());
+
+        $this->assertSame('Unidad (und)', $sheet2->getCell('D6')->getCalculatedValue());
+        $this->assertEquals(2000, (float) $sheet2->getCell('E6')->getCalculatedValue());
+
+        $this->assertSame('Mililitros (ml)', $sheet2->getCell('D7')->getCalculatedValue());
+        $this->assertEquals(240, (float) $sheet2->getCell('E7')->getCalculatedValue());
+
+        @unlink($tempFile);
+    }
+
+    /**
+     * Test 15: Blindaje anti-sobrescritura por SKU cuando el nombre del producto es diferente en el Excel.
+     */
+    public function test_bulk_import_does_not_overwrite_existing_product_when_sku_collides_with_different_name(): void
+    {
+        // 1. Producto existente en BD con SKU INS-003
+        $existingPapa = Product::create([
+            'business_id' => $this->restaurantBusiness->id,
+            'name' => 'Papa amarilla',
+            'sku' => 'INS-003',
+            'product_type' => 'raw_material',
+            'base_unit' => 'gram',
+            'cost_price' => 2000,
+            'cost_reference_qty' => 500,
+            'cost_reference_label' => 'Libra (500 g)',
+            'cost_per_unit' => 4.0,
+            'stock' => 3000,
+            'min_stock' => 500,
+            'is_active' => true,
+        ]);
+
+        // 2. Archivo Excel donde se intenta importar "Pan Brioche Artesanal" usando el mismo SKU "INS-003"
+        $sheetsData = [
+            'Menu_y_Productos' => [
+                ['PUNTOSTOCK — MENÚ Y PRODUCTOS'],
+                ['Instrucciones...'],
+                [],
+                ['Nombre del Plato, Mercancía o Insumo *', 'Modalidad *', 'Categoría', 'Precio de Venta (COP)', 'Precio de Compra / Costo (COP)', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU', 'Descripción / Notas', 'Unidad de Medida Base *', 'Presentación del Costo'],
+                ['Pan Brioche Artesanal', 'Insumo / Materia Prima', 'Panadería', '', '2500', '60', '10', 'INS-003', 'Pan artesanal para hamburguesa', 'Unidad (und)', 'Por Unidad (1 und)'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('colision_sku.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+
+        // La fila debe ser rechazada/saltada y reportada con mensaje accionable
+        $this->assertSame(0, $result['created_count']);
+        $this->assertSame(0, $result['updated_count']);
+        $this->assertSame(1, $result['skipped_count']);
+        $this->assertNotEmpty($result['errors']);
+
+        $errorMsg = $result['errors'][0];
+        $this->assertStringContainsString("El código SKU 'INS-003' ya pertenece al producto existente 'Papa amarilla'", $errorMsg);
+        $this->assertStringContainsString("Deje la columna SKU vacía para registrar 'Pan Brioche Artesanal'", $errorMsg);
+
+        // Papa amarilla debe quedar 100% INTACTA
+        $existingPapa->refresh();
+        $this->assertSame('Papa amarilla', $existingPapa->name);
+        $this->assertSame('INS-003', $existingPapa->sku);
+        $this->assertEquals(4.0, (float) $existingPapa->cost_per_unit);
+        $this->assertEquals(3000.0, (float) $existingPapa->stock);
+        $this->assertEquals(2000.0, (float) $existingPapa->cost_price);
+
+        // Pan Brioche no fue creado
+        $this->assertDatabaseMissing('products', [
+            'business_id' => $this->restaurantBusiness->id,
+            'name' => 'Pan Brioche Artesanal',
+        ]);
+    }
+
+    /**
+     * Test 16: El contador de advertencias en el banner de productos incluye los errores de recetas.
+     */
+    public function test_import_result_warning_counter_includes_recipe_errors(): void
+    {
+        $sheetsData = [
+            'Menu_y_Productos' => [
+                ['PUNTOSTOCK — MENÚ Y PRODUCTOS'],
+                ['Instrucciones...'],
+                [],
+                ['Nombre del Plato, Mercancía o Insumo *', 'Modalidad *', 'Categoría', 'Precio de Venta (COP)', 'Precio de Compra / Costo (COP)', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU'],
+                ['Salchipapa Sencilla', 'Carta', 'Comidas Rápidas', '15000', '', '0', '0', 'PLT-SALCHI'],
+            ],
+            'Recetas_Escandallo' => [
+                ['PUNTOSTOCK — ESCANDALLO'],
+                ['Subtítulo...'],
+                [],
+                ['Nombre o SKU del Plato *', 'Nombre o SKU del Insumo / Ingrediente *', 'Cantidad Utilizada *'],
+                ['Salchipapa Sencilla', 'Insumo Inexistente Fantasma', '100'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('receta_fallida.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+
+        $this->assertCount(1, $result['errors']);
+        $this->assertSame(0, $result['recipes_count']);
+        $this->assertSame(0, $result['skipped_count']);
+
+        // Al consultar la vista index con la sesión flash, debe mostrar "Ver detalles y advertencias (1)" y el badge "0 recetas vinculadas"
+        $indexResponse = $this->actingAs($this->restaurantAdmin)
+            ->withSession([
+                'current_business_id' => $this->restaurantBusiness->id,
+                'import_result' => $result,
+            ])
+            ->get(route('products.index'));
+
+        $indexResponse->assertOk();
+        $indexResponse->assertSee('Ver detalles y advertencias (1)', false);
+        $indexResponse->assertSee('0 recetas vinculadas', false);
+    }
+
+    /**
+     * Test 17: Importación masiva con creación de insumos sin SKU y vinculación de recetas en el mismo archivo.
+     */
+    public function test_bulk_import_creates_new_raw_materials_without_sku_and_links_recipes_in_same_file(): void
+    {
+        $sheetsData = [
+            'Menu_y_Productos' => [
+                ['PUNTOSTOCK — MENÚ Y PRODUCTOS'],
+                ['Instrucciones...'],
+                [],
+                ['Nombre del Plato, Mercancía o Insumo *', 'Modalidad *', 'Categoría', 'Precio de Venta (COP)', 'Precio de Compra / Costo (COP)', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU', 'Descripción / Notas', 'Unidad de Medida Base *', 'Presentación del Costo'],
+                ['Hamburguesa BBQ Doble', 'Carta', 'Hamburguesas', '32000', '', '0', '0', '', 'Hamburguesa bbq artesanal', '', ''],
+                ['Carne Molida Especial', 'Insumo / Materia Prima', 'Carnes', '', '16000', '4000', '1000', '', 'Carne para hamburguesas', 'Gramos (g)', 'Por Libra (500g)'],
+                ['Pan Brioche Especial', 'Insumo / Materia Prima', 'Panadería', '', '2200', '50', '10', '', 'Pan brioche fresco', 'Unidad (und)', 'Por Unidad (1 und)'],
+            ],
+            'Recetas_Escandallo' => [
+                ['PUNTOSTOCK — ESCANDALLO'],
+                ['Subtítulo...'],
+                [],
+                ['Nombre o SKU del Plato *', 'Nombre o SKU del Insumo / Ingrediente *', 'Cantidad Utilizada *', 'Unidad', 'Costo Estimado', 'Notas'],
+                ['Hamburguesa BBQ Doble', 'Carne Molida Especial', '200', 'g', '6400', 'Doble porción de carne'],
+                ['Hamburguesa BBQ Doble', 'Pan Brioche Especial', '1', 'und', '2200', 'Pan artesanal'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('insumos_sin_sku_con_recetas.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+
+        $this->assertEmpty($result['errors']);
+        $this->assertSame(3, $result['created_count']);
+        $this->assertSame(1, $result['dishes_count']);
+        $this->assertSame(2, $result['raw_materials_count']);
+        $this->assertSame(1, $result['recipes_count']);
+
+        // Verificar que los insumos y el plato se crearon con SKU autogenerado
+        $dish = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('name', 'Hamburguesa BBQ Doble')
+            ->first();
+        $this->assertNotNull($dish);
+        $this->assertNotEmpty($dish->sku);
+        $this->assertStringStartsWith('MNU-', $dish->sku);
+
+        $carne = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('name', 'Carne Molida Especial')
+            ->first();
+        $this->assertNotNull($carne);
+        $this->assertNotEmpty($carne->sku);
+        $this->assertStringStartsWith('INS-', $carne->sku);
+        $this->assertEquals(32.0, (float) $carne->cost_per_unit);
+
+        $pan = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('name', 'Pan Brioche Especial')
+            ->first();
+        $this->assertNotNull($pan);
+        $this->assertNotEmpty($pan->sku);
+        $this->assertStringStartsWith('INS-', $pan->sku);
+        $this->assertEquals(2200.0, (float) $pan->cost_per_unit);
+
+        // Verificar la receta
+        $this->assertTrue($dish->hasRecipe());
+        $this->assertCount(2, $dish->recipeItems);
+
+        $carneItem = $dish->recipeItems->where('ingredient_id', $carne->id)->first();
+        $this->assertNotNull($carneItem);
+        $this->assertEquals(200.0, (float) $carneItem->quantity);
+
+        $panItem = $dish->recipeItems->where('ingredient_id', $pan->id)->first();
+        $this->assertNotNull($panItem);
+        $this->assertEquals(1.0, (float) $panItem->quantity);
+    }
+
+    /**
+     * Test 18: Procesamiento correcto del formato v3 y retrocompatibilidad con v2 y v1 (legado 9 columnas).
+     */
+    public function test_bulk_import_processes_v3_template_and_preserves_compatibility_with_v2_and_v1(): void
+    {
+        // 1. Archivo en formato v3 (Unidad en Col E, Presentación en Col F, Costo en Col G, Stock en Col H, Mín en Col I, SKU en Col J)
+        $sheetsDataV3 = [
+            'Menu_y_Productos' => [
+                ['PUNTOSTOCK — MENÚ Y PRODUCTOS'],
+                ['Instrucciones...'],
+                [],
+                ['Nombre del Plato, Mercancía o Insumo *', 'Modalidad *', 'Categoría', 'Precio de Venta (COP) *', 'Unidad de Medida Base *', 'Presentación del Costo', 'Precio de Compra / Costo (COP)', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU', 'Descripción / Notas'],
+                ['Perro Caliente Especial V3', 'Carta', 'Comidas Rápidas', '18000', '', '', '', '0', '0', '', 'Perro caliente v3'],
+                ['Salchicha Americana V3', 'Insumo / Materia Prima', 'Embutidos', '', 'Unidad (und)', 'Por Unidad (1 und)', '1500', '100', '20', '', 'Salchicha v3'],
+            ],
+            'Recetas_Escandallo' => [
+                ['PUNTOSTOCK — ESCANDALLO'],
+                ['Subtítulo...'],
+                [],
+                ['Nombre o SKU del Plato *', 'Nombre o SKU del Insumo / Ingrediente *', 'Cantidad Utilizada *', 'Unidad', 'Costo Estimado', 'Notas'],
+                ['Perro Caliente Especial V3', 'Salchicha Americana V3', '1', 'und', '1500', '1 salchicha'],
+            ],
+        ];
+
+        $fileV3 = $this->createMultiSheetExcelFile('plantilla_v3.xlsx', $sheetsDataV3);
+
+        $responseV3 = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $fileV3,
+                'update_existing' => '1',
+            ]);
+
+        $responseV3->assertRedirect(route('products.index'));
+        $resultV3 = session('import_result');
+        $this->assertEmpty($resultV3['errors']);
+        $this->assertSame(2, $resultV3['created_count']);
+        $this->assertSame(1, $resultV3['recipes_count']);
+
+        $salchicha = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('name', 'Salchicha Americana V3')
+            ->first();
+        $this->assertNotNull($salchicha);
+        $this->assertSame('raw_material', $salchicha->product_type);
+        $this->assertSame('unit', $salchicha->base_unit);
+        $this->assertEquals(1500.0, (float) $salchicha->cost_per_unit);
+        $this->assertEquals(100.0, (float) $salchicha->stock);
+
+        // 2. Archivo en formato v1 (legado 9 columnas retail/estándar)
+        $sheetsDataV1 = [
+            'Productos' => [
+                ['Nombre del Producto *', 'Categoría', 'Precio de Venta (COP) *', 'Precio de Compra / Costo (COP)', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU', 'Descripción', 'Estado'],
+                ['Gaseosa 350ml V1', 'Bebidas', '3500', '1800', '50', '10', 'GAS-V1-01', 'Bebida fría', 'Activo'],
+            ],
+        ];
+
+        $fileV1 = $this->createMultiSheetExcelFile('plantilla_v1.xlsx', $sheetsDataV1);
+
+        $responseV1 = $this->actingAs($this->restaurantAdmin)
+            ->withSession(['current_business_id' => $this->restaurantBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $fileV1,
+                'update_existing' => '1',
+            ]);
+
+        $responseV1->assertRedirect(route('products.index'));
+        $resultV1 = session('import_result');
+        $this->assertEmpty($resultV1['errors']);
+        $this->assertSame(1, $resultV1['created_count']);
+
+        $gaseosa = Product::where('business_id', $this->restaurantBusiness->id)
+            ->where('name', 'Gaseosa 350ml V1')
+            ->first();
+        $this->assertNotNull($gaseosa);
+        $this->assertSame('standard', $gaseosa->product_type);
+        $this->assertSame('unit', $gaseosa->base_unit);
+        $this->assertEquals(3500.0, (float) $gaseosa->sale_price);
+        $this->assertEquals(1800.0, (float) $gaseosa->cost_price);
+        $this->assertEquals(50.0, (float) $gaseosa->stock);
+    }
 }
+
 

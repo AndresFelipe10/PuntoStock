@@ -40,7 +40,10 @@ class InventoryController extends Controller
         }
 
         $movements = $query->latest('movement_date')->paginate(20)->withQueryString();
-        $products = Product::orderBy('name')->get();
+        $products = Product::where(function ($q) {
+            $q->whereIn('product_type', ['standard', 'raw_material'])
+              ->orWhereNull('product_type');
+        })->orderBy('name')->get();
 
         return view('inventory.index', [
             'movements' => $movements,
@@ -59,7 +62,13 @@ class InventoryController extends Controller
     {
         Gate::authorize('create', InventoryMovement::class);
 
-        $products = Product::where('is_active', true)->orderBy('name')->get();
+        $products = Product::where('is_active', true)
+            ->where(function ($q) {
+                $q->whereIn('product_type', ['standard', 'raw_material'])
+                  ->orWhereNull('product_type');
+            })
+            ->orderBy('name')
+            ->get();
         $selectedProductId = $request->input('product_id');
 
         return view('inventory.create', [
@@ -81,6 +90,21 @@ class InventoryController extends Controller
                 reason: $request->reason,
                 userId: $request->user()->id
             );
+
+            // Actualización opcional del costo de compra en entradas de inventario
+            if ($request->filled('new_cost_price') && $request->type === \App\Models\InventoryMovement::TYPE_ENTRY) {
+                $rawNewCost = $request->input('new_cost_price');
+                $cleanCost = (float) preg_replace('/[^0-9]/', '', $rawNewCost);
+                if ($cleanCost > 0) {
+                    $prod = \App\Models\Product::find($request->product_id);
+                    if ($prod) {
+                        $prod->cost_price = $cleanCost;
+                        $refQty = (float) ($prod->cost_reference_qty ?: 1);
+                        $prod->cost_per_unit = round($cleanCost / $refQty, 6);
+                        $prod->save();
+                    }
+                }
+            }
 
             return redirect()->route('inventory.index')
                 ->with('status', "Movimiento registrado exitosamente. Nuevo stock para '{$movement->product->name}': {$movement->new_stock} unidades.");

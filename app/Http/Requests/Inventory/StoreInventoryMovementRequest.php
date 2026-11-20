@@ -30,7 +30,9 @@ class StoreInventoryMovementRequest extends FormRequest
         return [
             'product_id' => [
                 'required',
-                Rule::exists('products', 'id')->where('business_id', $tenantId),
+                Rule::exists('products', 'id')
+                    ->where('business_id', $tenantId)
+                    ->where(fn ($query) => $query->whereIn('product_type', ['standard', 'raw_material'])->orWhereNull('product_type')),
             ],
             'type' => [
                 'required',
@@ -51,6 +53,11 @@ class StoreInventoryMovementRequest extends FormRequest
                 'string',
                 'max:255',
             ],
+            'new_cost_price' => [
+                'nullable',
+                'string',
+                'max:50',
+            ],
         ];
     }
 
@@ -62,7 +69,7 @@ class StoreInventoryMovementRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'product_id.exists' => 'El producto seleccionado no pertenece a este emprendimiento.',
+            'product_id.exists' => 'El producto seleccionado no pertenece a este emprendimiento o es un plato de cocina (los platos no manejan inventario directo).',
             'type.in' => 'El tipo de movimiento debe ser entrada, salida o ajuste.',
             'quantity.min' => 'La cantidad no puede ser negativa.',
             'quantity.gt' => 'La cantidad debe ser mayor a cero para entradas y salidas.',

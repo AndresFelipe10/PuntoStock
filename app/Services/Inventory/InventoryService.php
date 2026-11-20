@@ -76,4 +76,131 @@ class InventoryService
             ]);
         });
     }
+
+    /**
+     * Deduct stock for a product or its recipe ingredients (BOM / Escandallo).
+     */
+    public function deductProductOrRecipeStock(
+        Product $product,
+        float|int $quantitySold,
+        string $reason,
+        int $userId,
+        ?int $saleId = null
+    ): void {
+        $quantity = (float) $quantitySold;
+        if ($quantity <= 0) {
+            return;
+        }
+
+        // Si el producto tiene receta vinculada, se descuentan sus ingredientes
+        if ($product->hasRecipe()) {
+            $recipeItems = $product->recipeItems()->with('ingredient')->get();
+            foreach ($recipeItems as $recipeItem) {
+                $ingredient = $recipeItem->ingredient;
+                if (!$ingredient) {
+                    continue;
+                }
+
+                $deductQty = round((float) $recipeItem->quantity * $quantity, 3);
+                if ($deductQty <= 0) {
+                    continue;
+                }
+
+                $availStock = (float) $ingredient->fresh()->stock;
+
+                if ($availStock >= $deductQty) {
+                    $itemReason = "Consumo por receta ({$product->name} x" . round($quantity, 3) . "): {$reason}";
+                    $this->registerMovement(
+                        $ingredient,
+                        InventoryMovement::TYPE_EXIT,
+                        $deductQty,
+                        $itemReason,
+                        $userId,
+                        $saleId
+                    );
+                } else {
+                    // Liquidación no bloqueante para insumos de cocina: no abortamos el cobro de la mesa
+                    if ($availStock > 0) {
+                        $itemReason = "Consumo por receta ({$product->name} x" . round($quantity, 3) . "): Ajustado a stock disponible (" . round($availStock, 3) . " de " . round($deductQty, 3) . " requeridos por falta de registro de compra) - {$reason}";
+                        $this->registerMovement(
+                            $ingredient,
+                            InventoryMovement::TYPE_EXIT,
+                            $availStock,
+                            $itemReason,
+                            $userId,
+                            $saleId
+                        );
+                    }
+                    // Si el stock ya es <= 0, no se deduce físicamente para evitar stock negativo,
+                    // permitiendo que la comanda se facture, la mesa se libere y el cliente pague.
+                }
+            }
+            return;
+        }
+
+        // Si no tiene receta pero es producto estándar o materia prima, se descuenta directamente
+        if ($product->isStandard() || $product->isRawMaterial()) {
+            $this->registerMovement(
+                $product,
+                InventoryMovement::TYPE_EXIT,
+                $quantity,
+                $reason,
+                $userId,
+                $saleId
+            );
+        }
+        // Si es un plato sin receta (dish), no tiene existencias físicas y se procesa limpiamente sin deducir
+    }
+
+    /**
+     * Restore stock for a product or its recipe ingredients upon cancellation or removal.
+     */
+    public function restoreProductOrRecipeStock(
+        Product $product,
+        float|int $quantityToRestore,
+        string $reason,
+        int $userId,
+        ?int $saleId = null
+    ): void {
+        $quantity = (float) $quantityToRestore;
+        if ($quantity <= 0) {
+            return;
+        }
+
+        if ($product->hasRecipe()) {
+            $recipeItems = $product->recipeItems()->with('ingredient')->get();
+            foreach ($recipeItems as $recipeItem) {
+                $ingredient = $recipeItem->ingredient;
+                if (!$ingredient) {
+                    continue;
+                }
+
+                $restoreQty = round((float) $recipeItem->quantity * $quantity, 3);
+                if ($restoreQty > 0) {
+                    $itemReason = "Reintegro por receta ({$product->name} x" . round($quantity, 3) . "): {$reason}";
+                    $this->registerMovement(
+                        $ingredient,
+                        InventoryMovement::TYPE_ENTRY,
+                        $restoreQty,
+                        $itemReason,
+                        $userId,
+                        $saleId
+                    );
+                }
+            }
+            return;
+        }
+
+        // Si no tiene receta pero es producto estándar o materia prima
+        if ($product->isStandard() || $product->isRawMaterial()) {
+            $this->registerMovement(
+                $product,
+                InventoryMovement::TYPE_ENTRY,
+                $quantity,
+                $reason,
+                $userId,
+                $saleId
+            );
+        }
+    }
 }

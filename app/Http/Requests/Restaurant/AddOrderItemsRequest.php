@@ -32,7 +32,7 @@ class AddOrderItemsRequest extends FormRequest
                 'required',
                 'integer',
                 Rule::exists('products', 'id')
-                    ->where(fn ($query) => $query->where('business_id', $businessId)->where('is_active', true)),
+                    ->where(fn ($query) => $query->where('business_id', $businessId)->where('is_active', true)->where('product_type', '!=', 'raw_material')),
             ],
             'items.*.quantity' => ['required', 'numeric', 'min:0.001', 'regex:/^\d+(\.\d{1,3})?$/'],
             'items.*.notes' => ['nullable', 'string', 'max:255'],

@@ -47,13 +47,57 @@ class StoreProductRequest extends FormRequest
                 Rule::exists('categories', 'id')->where('business_id', $tenantId),
             ],
             'description' => ['nullable', 'string', 'max:1000'],
-            'cost_price' => [$isRestaurant ? 'nullable' : 'required_without:purchase_price', 'numeric', 'min:0'],
+            'cost_price' => [($isRestaurant && $this->input('product_type', 'dish') === 'dish') ? 'nullable' : 'required_without:purchase_price', 'numeric', 'min:0'],
             'purchase_price' => ['nullable', 'numeric', 'min:0'],
-            'sale_price' => ['required', 'numeric', 'min:0'],
-            'stock' => [$isRestaurant ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
-            'min_stock' => [$isRestaurant ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
+            'sale_price' => [$this->input('product_type') === 'raw_material' ? 'nullable' : 'required', 'numeric', 'min:0'],
+            'stock' => [($isRestaurant && $this->input('product_type', 'dish') === 'dish') ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
+            'initial_stock' => ['nullable', 'numeric', 'min:0'],
+            'cost_per_unit' => ['nullable', 'numeric', 'min:0'],
+            'cost_reference_qty' => ['nullable', 'numeric', 'min:0.001'],
+            'cost_reference_label' => ['nullable', 'string', 'max:50'],
+            'cost_reference_preset' => ['nullable', 'string', 'max:50'],
+            'min_stock' => [($isRestaurant && $this->input('product_type', 'dish') === 'dish') ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
             'is_active' => ['nullable', 'boolean'],
+            'recipe_items' => ['nullable', 'array'],
+            'recipe_items.*.ingredient_id' => ['required_with:recipe_items', 'integer'],
+            'recipe_items.*.quantity' => ['required_with:recipe_items', 'numeric', 'min:0.001'],
+            'recipe_items.*.unit' => ['nullable', 'string', 'max:20'],
         ];
+    }
+
+    /**
+     * Configure the validator instance.
+     */
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $recipeItems = $this->input('recipe_items');
+            if (!is_array($recipeItems)) {
+                return;
+            }
+
+            $tenant = app(TenantManager::class)->get();
+            $tenantId = $tenant?->id ?? app(TenantManager::class)->id();
+
+            foreach ($recipeItems as $index => $item) {
+                if (empty($item['ingredient_id'])) {
+                    continue;
+                }
+
+                $ingredient = Product::where('id', $item['ingredient_id'])
+                    ->where('business_id', $tenantId)
+                    ->first();
+
+                if (!$ingredient) {
+                    $validator->errors()->add("recipe_items.{$index}.ingredient_id", "El insumo seleccionado no existe o no pertenece a su negocio.");
+                    continue;
+                }
+
+                if ($ingredient->isDish()) {
+                    $validator->errors()->add("recipe_items.{$index}.ingredient_id", "Un plato de carta no puede ser insumo de otra receta.");
+                }
+            }
+        });
     }
 
     /**
@@ -77,7 +121,9 @@ class StoreProductRequest extends FormRequest
             $productType = $isRestaurant ? 'dish' : 'standard';
         }
 
-        $rawCost = $this->input('cost_price') ?? $this->input('purchase_price');
+        $rawCost = $this->input('cost_price') 
+            ?? ($productType === 'raw_material' ? $this->input('cost_price_raw') : $this->input('cost_price_standard'))
+            ?? $this->input('purchase_price');
         $normalizedCost = $this->normalizeCopMoney($rawCost);
         $normalizedSale = $this->normalizeCopMoney($this->input('sale_price'));
 
@@ -85,16 +131,93 @@ class StoreProductRequest extends FormRequest
             ? 0.00
             : ($normalizedCost !== null && $normalizedCost !== '' ? $normalizedCost : 0.00);
 
+        if ($productType === 'raw_material' && ($normalizedSale === null || $normalizedSale === '')) {
+            $normalizedSale = 0.00;
+        }
+
+        $inputStock = $this->input('stock') 
+            ?? ($productType === 'raw_material' ? $this->input('stock_raw') : $this->input('stock_standard'));
+        $stock = ($isRestaurant && $productType === 'dish' && ($inputStock === null || $inputStock === '')) ? '0' : ($inputStock ?? '0');
+        $initialStock = $this->input('initial_stock') !== null && $this->input('initial_stock') !== ''
+            ? (float) $this->input('initial_stock')
+            : (float) $stock;
+
+        // Determinación de unidad base y referencia de costo
+        $baseUnit = $this->input('base_unit') ?? ($productType === 'raw_material' ? $this->input('raw_base_unit') : 'unit');
+        $costRefPreset = $this->input('cost_reference_preset') ?? $this->input('raw_cost_preset');
+        $costRefQty = 1.0;
+        $costRefLabel = null;
+
+        if ($productType === 'standard') {
+            $baseUnit = 'unit';
+            $costRefQty = 1.0;
+            $costRefLabel = '1 und';
+            $costPerUnit = (float) $finalCost;
+        } elseif ($productType === 'raw_material') {
+            $baseUnit = in_array($baseUnit, ['gram', 'milliliter', 'unit']) ? $baseUnit : 'gram';
+            if ($baseUnit === 'unit') {
+                $costRefQty = 1.0;
+                $costRefLabel = 'Por Unidad (1 und)';
+            } elseif ($baseUnit === 'gram') {
+                if ($costRefPreset === '500') {
+                    $costRefQty = 500.0;
+                    $costRefLabel = 'Por Libra (500 g)';
+                } elseif ($costRefPreset === '1000') {
+                    $costRefQty = 1000.0;
+                    $costRefLabel = 'Por Kilo (1.000 g)';
+                } elseif ($costRefPreset === '1') {
+                    $costRefQty = 1.0;
+                    $costRefLabel = 'Por Gramo (1 g)';
+                } elseif ($costRefPreset === 'initial' || empty($costRefPreset)) {
+                    $refInput = (float) $this->input('cost_reference_qty');
+                    $costRefQty = $refInput > 0 ? $refInput : ($initialStock > 0 ? $initialStock : 1000.0);
+                    $costRefLabel = "Por Stock Inicial (" . number_format($costRefQty, 0, ',', '.') . " g)";
+                } else {
+                    $costRefQty = (float) $costRefPreset > 0 ? (float) $costRefPreset : 1000.0;
+                    $costRefLabel = "Presentación (" . number_format($costRefQty, 0, ',', '.') . " g)";
+                }
+            } elseif ($baseUnit === 'milliliter') {
+                if ($costRefPreset === '1000') {
+                    $costRefQty = 1000.0;
+                    $costRefLabel = 'Por Litro (1.000 ml)';
+                } elseif ($costRefPreset === '500') {
+                    $costRefQty = 500.0;
+                    $costRefLabel = 'Por Medio Litro (500 ml)';
+                } elseif ($costRefPreset === '1') {
+                    $costRefQty = 1.0;
+                    $costRefLabel = 'Por Mililitro (1 ml)';
+                } elseif ($costRefPreset === 'initial' || empty($costRefPreset)) {
+                    $refInput = (float) $this->input('cost_reference_qty');
+                    $costRefQty = $refInput > 0 ? $refInput : ($initialStock > 0 ? $initialStock : 1000.0);
+                    $costRefLabel = "Por Stock Inicial (" . number_format($costRefQty, 0, ',', '.') . " ml)";
+                } else {
+                    $costRefQty = (float) $costRefPreset > 0 ? (float) $costRefPreset : 1000.0;
+                    $costRefLabel = "Presentación (" . number_format($costRefQty, 0, ',', '.') . " ml)";
+                }
+            }
+            $costPerUnit = $costRefQty > 0 ? round((float) $finalCost / $costRefQty, 6) : (float) $finalCost;
+        } else {
+            // dish
+            $baseUnit = 'unit';
+            $costRefQty = 1.0;
+            $costRefLabel = null;
+            $costPerUnit = 0.0;
+        }
+
         $this->merge([
             'sku' => $sku,
             'is_active' => $this->boolean('is_active', true),
             'cost_price' => $finalCost,
             'purchase_price' => $finalCost,
             'sale_price' => $normalizedSale,
-            'stock' => ($isRestaurant && $productType === 'dish' && ($this->input('stock') === null || $this->input('stock') === '')) ? '0' : ($this->input('stock') ?? '0'),
+            'stock' => $stock,
+            'initial_stock' => $initialStock,
+            'cost_per_unit' => $costPerUnit,
+            'cost_reference_qty' => $costRefQty,
+            'cost_reference_label' => $costRefLabel,
             'min_stock' => ($isRestaurant && $productType === 'dish' && ($this->input('min_stock') === null || $this->input('min_stock') === '')) ? '0' : ($this->input('min_stock') ?? '0'),
             'product_type' => $productType,
-            'base_unit' => $this->input('base_unit') ?: 'unit',
+            'base_unit' => $baseUnit,
         ]);
     }
 

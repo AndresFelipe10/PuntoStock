@@ -66,7 +66,7 @@
                                 @php
                                     $allProds = collect($products ?? []);
                                     $menuProducts = $allProds->filter(fn($p) => ($p->product_type ?? '') === 'dish' || ($p->product_type ?? '') === 'menu');
-                                    $merchandiseProducts = $allProds->reject(fn($p) => ($p->product_type ?? '') === 'dish' || ($p->product_type ?? '') === 'menu');
+                                    $merchandiseProducts = $allProds->filter(fn($p) => ($p->product_type ?? 'standard') === 'standard');
                                 @endphp
 
                                 @if($menuProducts->isNotEmpty() && $merchandiseProducts->isNotEmpty())
@@ -95,13 +95,19 @@
                                     </optgroup>
                                     <optgroup label="🍽️ Carta / Menú de Cocina">
                                         @foreach($menuProducts as $product)
+                                            @php
+                                                $insufficientIngredients = $product->getInsufficientRecipeIngredients(1);
+                                                $hasRecipeWarning = !empty($insufficientIngredients);
+                                            @endphp
                                             <option value="{{ $product->id }}" 
                                                     data-id="{{ $product->id }}"
                                                     data-name="{{ $product->name }}"
                                                     data-sku="{{ $product->sku }}"
                                                     data-price="{{ $product->sale_price }}"
                                                     data-is-standard="0"
-                                                    data-stock="{{ (float) ($product->available_stock ?? $product->stock) }}">
+                                                    data-stock="{{ (float) ($product->available_stock ?? $product->stock) }}"
+                                                    data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
+                                                    data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}">
                                                 {{ $product->name }} — ${{ number_format($product->sale_price, 0, ',', '.') }}
                                             </option>
                                         @endforeach
@@ -113,6 +119,8 @@
                                                 $isStd = $product->isStandard();
                                                 $stockVal = (float) ($product->available_stock ?? $product->stock);
                                                 $stockFormatted = (float)$stockVal == (int)$stockVal ? (int)$stockVal : $stockVal;
+                                                $insufficientIngredients = $product->getInsufficientRecipeIngredients(1);
+                                                $hasRecipeWarning = !$isStd && !empty($insufficientIngredients);
                                             @endphp
                                             <option value="{{ $product->id }}" 
                                                     data-id="{{ $product->id }}"
@@ -121,6 +129,8 @@
                                                     data-price="{{ $product->sale_price }}"
                                                     data-is-standard="{{ $isStd ? '1' : '0' }}"
                                                     data-stock="{{ $stockVal }}"
+                                                    data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
+                                                    data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}"
                                                     title="Stock: {{ $stockFormatted }}"
                                                     {{ ($isStd && $stockVal <= 0) ? 'disabled' : '' }}>
                                                 @if($isStd)
@@ -650,6 +660,17 @@ document.addEventListener('DOMContentLoaded', function () {
         const prodName = product.name || 'Producto';
         const unitPrice = parseFloat(product.sale_price !== undefined ? product.sale_price : (product.price !== undefined ? product.price : product.unit_price)) || 0;
 
+        // Verificación interactiva de receta si los insumos tienen stock insuficiente
+        if (product.recipe_warning && Array.isArray(product.insufficient_ingredients) && product.insufficient_ingredients.length > 0 && !product._recipeConfirmed) {
+            showRecipeStockWarningModal(prodName, product.insufficient_ingredients, () => {
+                product._recipeConfirmed = true;
+                addToCart(product);
+            }, () => {
+                // Cancelado
+            });
+            return;
+        }
+
         const existing = cart.find(c => c.product_id === prodId);
         if (existing) {
             if (existing.is_standard && (existing.quantity + 1 > existing.stock)) {
@@ -696,6 +717,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 stock: parseFloat(selectedOpt.dataset.stock),
                 available_stock: parseFloat(selectedOpt.dataset.stock),
                 is_standard: selectedOpt.dataset.isStandard === '1',
+                recipe_warning: selectedOpt.dataset.recipeWarning === '1',
+                insufficient_ingredients: selectedOpt.dataset.recipeInsufficient ? JSON.parse(selectedOpt.dataset.recipeInsufficient) : [],
             };
 
             addToCart(productData);
@@ -1738,4 +1761,5 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 </script>
+@include('restaurant.partials.modal-recipe-stock-warning')
 @endsection
