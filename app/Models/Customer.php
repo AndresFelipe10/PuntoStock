@@ -45,14 +45,18 @@ class Customer extends Model
 
     public function setDocumentAttribute($value): void
     {
-        $this->attributes['document'] = $value;
-        $this->attributes['identification_number'] = $value;
+        $val = is_string($value) ? trim($value) : $value;
+        $val = ($val === '' || $val === null) ? null : $val;
+        $this->attributes['document'] = $val;
+        $this->attributes['identification_number'] = $val;
     }
 
     public function setIdentificationNumberAttribute($value): void
     {
-        $this->attributes['document'] = $value;
-        $this->attributes['identification_number'] = $value;
+        $val = is_string($value) ? trim($value) : $value;
+        $val = ($val === '' || $val === null) ? null : $val;
+        $this->attributes['document'] = $val;
+        $this->attributes['identification_number'] = $val;
     }
 
     public function getDocumentAttribute($value): ?string

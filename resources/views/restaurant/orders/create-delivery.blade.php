@@ -113,7 +113,7 @@
                         <div class="card bg-light border-0 mb-3 item-row p-3 rounded-3">
                             <div class="row g-2 align-items-center">
                                 <div class="col-12 col-md-5">
-                                    <label class="form-label small fw-semibold">Plato / Producto <span class="text-danger">*</span></label>
+                                    <label class="form-label small fw-semibold text-nowrap">Plato / Producto <span class="text-danger">*</span></label>
                                     <div class="position-relative mb-1">
                                         <div class="input-group input-group-sm">
                                             <span class="input-group-text bg-light text-muted border-end-0"><i class="bi bi-search text-muted"></i></span>
@@ -158,10 +158,7 @@
                                     </select>
                                 </div>
                                 <div class="col-6 col-md-2">
-                                    <div class="d-flex justify-content-between align-items-center mb-1">
-                                        <label class="form-label small fw-semibold mb-0">Cantidad <span class="text-danger">*</span></label>
-                                        <span class="stock-hint badge rounded-pill bg-light text-secondary border d-none" style="font-size: 0.7rem; font-weight: 500;"></span>
-                                    </div>
+                                    <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
                                     <div class="input-group input-group-sm" style="max-width: 130px;">
                                         <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
                                         <input type="number" name="items[0][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="9999" required>
@@ -169,7 +166,7 @@
                                     </div>
                                 </div>
                                 <div class="col-6 col-md-4">
-                                    <label class="form-label small fw-semibold">Observación</label>
+                                    <label class="form-label small fw-semibold text-nowrap">Observación</label>
                                     <input type="text" class="form-control form-select-sm" name="items[0][notes]" placeholder="Ej: Sin cebolla, extra salsa" maxlength="255">
                                 </div>
                                 <div class="col-12 col-md-1 text-end pt-md-4">
@@ -209,7 +206,7 @@
     <div class="card bg-light border-0 mb-3 item-row p-3 rounded-3">
         <div class="row g-2 align-items-center">
             <div class="col-12 col-md-5">
-                <label class="form-label small fw-semibold">Plato / Producto <span class="text-danger">*</span></label>
+                <label class="form-label small fw-semibold text-nowrap">Plato / Producto <span class="text-danger">*</span></label>
                 <div class="position-relative mb-1">
                     <div class="input-group input-group-sm">
                         <span class="input-group-text bg-light text-muted border-end-0"><i class="bi bi-search text-muted"></i></span>
@@ -254,10 +251,7 @@
                 </select>
             </div>
             <div class="col-6 col-md-2">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <label class="form-label small fw-semibold mb-0">Cantidad <span class="text-danger">*</span></label>
-                    <span class="stock-hint badge rounded-pill bg-light text-secondary border d-none" style="font-size: 0.7rem; font-weight: 500;"></span>
-                </div>
+                <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
                 <div class="input-group input-group-sm" style="max-width: 130px;">
                     <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
                     <input type="number" name="items[INDEX][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="9999" required>
@@ -265,7 +259,7 @@
                 </div>
             </div>
             <div class="col-6 col-md-4">
-                <label class="form-label small fw-semibold">Observación</label>
+                <label class="form-label small fw-semibold text-nowrap">Observación</label>
                 <input type="text" class="form-control form-select-sm" name="items[INDEX][notes]" placeholder="Ej: Sin cebolla, extra salsa" maxlength="255">
             </div>
             <div class="col-12 col-md-1 text-end pt-md-4">
@@ -291,15 +285,15 @@
                 <div id="quickCustomerErrors" class="alert alert-danger d-none small mb-3"></div>
 
                 <div class="mb-3">
-                    <label for="quick_customer_document" class="form-label small fw-semibold text-muted">Cédula o NIT <span class="text-danger">*</span></label>
-                    <input type="text" id="quick_customer_document" class="form-control font-monospace" placeholder="Ej: 1144001234 o 900123456-1" minlength="5" maxlength="15" inputmode="numeric" autocomplete="off" required>
-                    <div class="form-text small">Solo dígitos (5–15) y guión opcional con dígito de verificación.</div>
-                </div>
-
-                <div class="mb-3">
                     <label for="quick_customer_name" class="form-label small fw-semibold text-muted">Nombre o Razón Social <span class="text-danger">*</span></label>
                     <input type="text" id="quick_customer_name" class="form-control" placeholder="Nombre completo o razón social" minlength="2" maxlength="100" autocomplete="off" required>
                     <div class="form-text small">Debe contener letras (no se permiten únicamente números).</div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="quick_customer_document" class="form-label small fw-semibold text-muted">Cédula o NIT <span class="text-muted">(opcional)</span></label>
+                    <input type="text" id="quick_customer_document" class="form-control font-monospace" placeholder="Ej: 1144001234 o 900123456-1" minlength="5" maxlength="15" inputmode="numeric" autocomplete="off">
+                    <div class="form-text small">Solo dígitos (5–15) y guión opcional con dígito de verificación.</div>
                 </div>
 
                 <div class="mb-3">
@@ -415,31 +409,20 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function updateStockHint(row, opt) {
-        const stockHint = row.querySelector('.stock-hint');
         const qtyInput = row.querySelector('.input-qty');
-        if (!stockHint) return;
-
         if (!opt || !opt.value) {
-            stockHint.classList.add('d-none');
             if (qtyInput) qtyInput.removeAttribute('max');
             return;
         }
 
         const isStd = opt.getAttribute('data-is-standard') === '1';
         const stock = parseFloat(opt.getAttribute('data-stock') || '0');
-        const formattedStock = (stock == parseInt(stock)) ? parseInt(stock) : stock;
 
         if (isStd) {
-            stockHint.textContent = stock <= 0 ? 'Agotado' : `${formattedStock} disp.`;
-            stockHint.className = stock <= 0 
-                ? 'stock-hint badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle ms-1'
-                : 'stock-hint badge rounded-pill bg-light text-secondary border ms-1';
-            stockHint.classList.remove('d-none');
             if (qtyInput) {
                 qtyInput.setAttribute('max', stock > 0 ? stock : 1);
             }
         } else {
-            stockHint.classList.add('d-none');
             if (qtyInput) {
                 qtyInput.removeAttribute('max');
             }
@@ -1163,7 +1146,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     'X-Requested-With': 'XMLHttpRequest'
                 },
                 body: JSON.stringify({
-                    document: docVal,
+                    document: docVal || null,
                     name: nameVal,
                     phone: phoneVal || null,
                     address: addressVal || null,

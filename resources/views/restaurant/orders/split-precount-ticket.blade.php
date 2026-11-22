@@ -248,7 +248,7 @@
             @if(!empty($customer))
                 <div class="meta-row">
                     <span>Cliente:</span>
-                    <strong>{{ $customer->name }} (Doc: {{ $customer->document ?? 'N/A' }})</strong>
+                    <strong>{{ $customer->name }}{{ $customer->document ? ' (Doc: ' . $customer->document . ')' : '' }}</strong>
                 </div>
             @endif
             <div class="meta-row">

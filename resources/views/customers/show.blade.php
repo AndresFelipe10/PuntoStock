@@ -32,7 +32,7 @@
             <ul class="list-unstyled mb-0">
                 <li class="mb-3">
                     <span class="text-muted small d-block">Identificación Tributaria / Cédula</span>
-                    <span class="fw-semibold">{{ $customer->document ?? $customer->identification_number ?? 'No especificada' }}</span>
+                    <span class="fw-semibold">{{ $customer->document ?? $customer->identification_number ?? 'Sin documento' }}</span>
                 </li>
                 <li class="mb-3">
                     <span class="text-muted small d-block">Teléfono / WhatsApp</span>

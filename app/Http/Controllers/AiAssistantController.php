@@ -23,6 +23,8 @@ class AiAssistantController extends Controller
             $suggestions = [
                 '¿Cuánto vendimos en el turno de la tarde comparado con el martes pasado?',
                 '¿Cuáles son los 3 platos con menor margen de ganancia?',
+                '¿Cuál es el insumo más costoso?',
+                '¿Cuál es el plato más costoso de producir?',
                 '¿Cuál es el estado de las mesas en el salón?',
                 '¿Cuáles son las comandas abiertas en este momento?',
                 '¿Cuántos pedidos a domicilio tenemos hoy?',

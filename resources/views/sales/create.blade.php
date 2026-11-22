@@ -334,15 +334,15 @@
                 <div id="quickCustomerErrors" class="alert alert-danger d-none small mb-3"></div>
 
                 <div class="mb-3">
-                    <label for="quick_customer_document" class="form-label small fw-semibold text-muted">Cédula o NIT <span class="text-danger">*</span></label>
-                    <input type="text" id="quick_customer_document" class="form-control font-monospace" placeholder="Ej: 1144001234 o 900123456-1" inputmode="numeric" required>
-                    <div class="form-text small">Solo dígitos (5-15) y guión opcional con dígito de verificación.</div>
-                </div>
-
-                <div class="mb-3">
                     <label for="quick_customer_name" class="form-label small fw-semibold text-muted">Nombre o Razón Social <span class="text-danger">*</span></label>
                     <input type="text" id="quick_customer_name" class="form-control" placeholder="Nombre completo o razón social" required>
                     <div class="form-text small">Debe contener letras (no se permiten únicamente números).</div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="quick_customer_document" class="form-label small fw-semibold text-muted">Cédula o NIT <span class="text-muted">(opcional)</span></label>
+                    <input type="text" id="quick_customer_document" class="form-control font-monospace" placeholder="Ej: 1144001234 o 900123456-1" inputmode="numeric">
+                    <div class="form-text small">Solo dígitos (5-15) y guión opcional con dígito de verificación.</div>
                 </div>
 
                 <div class="mb-3">
@@ -1670,10 +1670,10 @@ document.addEventListener('DOMContentLoaded', function () {
                 'X-Requested-With': 'XMLHttpRequest'
             },
             body: JSON.stringify({
-                document: docVal,
+                document: docVal || null,
                 name: nameVal,
-                phone: phoneVal,
-                email: emailVal,
+                phone: phoneVal || null,
+                email: emailVal || null,
                 is_active: true
             })
         })

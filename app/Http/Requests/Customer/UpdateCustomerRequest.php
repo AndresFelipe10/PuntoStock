@@ -36,7 +36,7 @@ class UpdateCustomerRequest extends FormRequest
                 'regex:/[a-zA-ZáéíóúÁÉÍÓÚñÑ]/',
             ],
             'document' => [
-                'required',
+                'nullable',
                 'string',
                 'min:5',
                 'max:15',
@@ -95,11 +95,15 @@ class UpdateCustomerRequest extends FormRequest
 
         if ($doc !== null) {
             $doc = trim((string) $doc);
-            $this->merge([
-                'document' => $doc,
-                'identification_number' => $doc,
-            ]);
+            if ($doc === '') {
+                $doc = null;
+            }
         }
+
+        $this->merge([
+            'document' => $doc,
+            'identification_number' => $doc,
+        ]);
 
         $phone = $this->input('phone');
         if ($phone !== null) {

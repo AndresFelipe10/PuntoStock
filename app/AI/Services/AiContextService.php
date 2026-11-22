@@ -306,8 +306,9 @@ class AiContextService
     {
         return match ($intent) {
             AiIntent::LIST_CUSTOMERS, AiIntent::COUNT_CUSTOMERS => 'customers',
-            AiIntent::LIST_PRODUCTS => 'products',
-            AiIntent::LOW_STOCK_PRODUCTS, AiIntent::OUT_OF_STOCK_PRODUCTS, AiIntent::INVENTORY_SUMMARY => 'inventory',
+            AiIntent::LIST_PRODUCTS, AiIntent::PRODUCT_MARGINS => 'products',
+            AiIntent::LOW_STOCK_PRODUCTS, AiIntent::OUT_OF_STOCK_PRODUCTS, AiIntent::INVENTORY_SUMMARY, AiIntent::RAW_MATERIAL_COSTS => 'inventory',
+            AiIntent::RECIPE_COSTS => 'recipes',
             AiIntent::SALES_SUMMARY, AiIntent::SALES_BY_PERIOD, AiIntent::TOP_SELLING_PRODUCTS => 'sales',
             AiIntent::LIST_SUPPLIERS => 'suppliers',
             AiIntent::EXPENSES_SUMMARY => 'expenses',

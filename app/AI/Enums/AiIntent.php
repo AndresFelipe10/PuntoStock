@@ -21,6 +21,8 @@ class AiIntent
     public const RESTAURANT_TIPS_COLLECTED = 'restaurant_tips_collected';
     public const SALES_COMPARISON = 'sales_comparison';
     public const PRODUCT_MARGINS = 'product_margins';
+    public const RAW_MATERIAL_COSTS = 'raw_material_costs';
+    public const RECIPE_COSTS = 'recipe_costs';
 
     /**
      * Complete immutable whitelist of authorized intents.
@@ -43,6 +45,8 @@ class AiIntent
         self::RESTAURANT_TIPS_COLLECTED,
         self::SALES_COMPARISON,
         self::PRODUCT_MARGINS,
+        self::RAW_MATERIAL_COSTS,
+        self::RECIPE_COSTS,
     ];
 
     /**
@@ -105,11 +109,12 @@ class AiIntent
             ],
             [
                 'name' => self::TOP_SELLING_PRODUCTS,
-                'description' => 'Obtener el ranking de los productos más vendidos y su volumen.',
+                'description' => 'Obtener el ranking de los productos, platos o mercancías más vendidas y su volumen.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
                         'limit' => ['type' => 'INTEGER', 'description' => 'Cantidad de productos en el top (por defecto 5)'],
+                        'product_type' => ['type' => 'STRING', 'description' => 'Filtrar por tipo: "dish" para platos del menú o "standard" para mercancías de mostrador (opcional)'],
                     ],
                 ],
             ],
@@ -233,6 +238,40 @@ class AiIntent
                         'product_type' => [
                             'type' => 'STRING',
                             'description' => 'Filtrar por tipo: "dish" para platos de restaurante, o dejar vacío para todos',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'name' => self::RAW_MATERIAL_COSTS,
+                'description' => 'Consultar los costos de compra y costos unitarios base de los insumos o materias primas, ordenados por mayor o menor costo.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'order' => [
+                            'type' => 'STRING',
+                            'description' => 'Orden de costo: "desc" para el más costoso o ranking descendente, "asc" para el más económico',
+                        ],
+                        'limit' => [
+                            'type' => 'INTEGER',
+                            'description' => 'Cantidad de insumos a listar (por defecto 10)',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'name' => self::RECIPE_COSTS,
+                'description' => 'Consultar el costo de producción o escandallo de recetas de platos del restaurante, ordenados por mayor o menor costo de elaboración.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'order' => [
+                            'type' => 'STRING',
+                            'description' => 'Orden: "desc" para el plato más costoso de elaborar, "asc" para el más económico',
+                        ],
+                        'limit' => [
+                            'type' => 'INTEGER',
+                            'description' => 'Cantidad de platos a listar (por defecto 10)',
                         ],
                     ],
                 ],

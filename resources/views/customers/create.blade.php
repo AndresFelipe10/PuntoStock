@@ -47,7 +47,7 @@
                     </div>
 
                     <div class="col-md-5">
-                        <label for="document" class="form-label small fw-semibold text-secondary">Cédula / NIT / Identificación <span class="text-danger">*</span></label>
+                        <label for="document" class="form-label small fw-semibold text-secondary">Cédula / NIT / Identificación (Opcional)</label>
                         <input type="text" 
                                class="form-control font-monospace @error('document') is-invalid @enderror" 
                                id="document" 
@@ -57,8 +57,7 @@
                                minlength="5"
                                maxlength="15"
                                inputmode="numeric"
-                               autocomplete="off"
-                               required>
+                               autocomplete="off">
                         @error('document')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror

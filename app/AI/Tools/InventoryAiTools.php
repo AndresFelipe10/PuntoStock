@@ -38,12 +38,24 @@ class InventoryAiTools
                 $deficit = (int) $deficit;
             }
 
+            $unit = $p->unitAbbreviation();
+            $stockVal = $p->isRawMaterial()
+                ? Product::formatQuantityValue($p->stock) . ' ' . $unit
+                : $p->stock;
+            $minStockVal = $p->isRawMaterial()
+                ? Product::formatQuantityValue($p->min_stock) . ' ' . $unit
+                : $p->min_stock;
+            $deficitVal = $p->isRawMaterial()
+                ? Product::formatQuantityValue($deficit) . ' ' . $unit
+                : $deficit;
+
             return [
                 'name' => $p->name,
                 'sku' => $p->sku,
-                'stock' => $p->stock,
-                'min_stock' => $p->min_stock,
-                'deficit' => $deficit,
+                'stock' => $stockVal,
+                'min_stock' => $minStockVal,
+                'deficit' => $deficitVal,
+                'unit' => $unit,
             ];
         })->toArray();
 
@@ -80,12 +92,23 @@ class InventoryAiTools
             ->limit(10)
             ->get();
 
-        $data = $products->map(fn($p) => [
-            'name' => $p->name,
-            'sku' => $p->sku,
-            'stock' => $p->stock,
-            'min_stock' => $p->min_stock,
-        ])->toArray();
+        $data = $products->map(function ($p) {
+            $unit = $p->unitAbbreviation();
+            $stockVal = $p->isRawMaterial()
+                ? '0 ' . $unit
+                : $p->stock;
+            $minStockVal = $p->isRawMaterial()
+                ? Product::formatQuantityValue($p->min_stock) . ' ' . $unit
+                : $p->min_stock;
+
+            return [
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'stock' => $stockVal,
+                'min_stock' => $minStockVal,
+                'unit' => $unit,
+            ];
+        })->toArray();
 
         return new AiQueryResult(
             intent: 'out_of_stock_products',

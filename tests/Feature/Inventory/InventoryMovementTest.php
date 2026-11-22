@@ -422,4 +422,31 @@ class InventoryMovementTest extends TestCase
         $this->assertSame('1300', Product::formatQuantityValue(1300));
         $this->assertSame('12.5', Product::formatQuantityValue(12.50));
     }
+
+    public function test_inventory_create_view_renders_semantic_optgroups_and_reason_shortcuts(): void
+    {
+        Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Queso Mozzarella',
+            'sku' => 'INS-MOZZ',
+            'product_type' => 'raw_material',
+            'base_unit' => 'gram',
+            'stock' => 1500,
+            'is_active' => true,
+        ]);
+
+        $response = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('inventory.create'));
+
+        $response->assertOk();
+        $response->assertSee('Mercancía de Mostrador');
+        $response->assertSee('Insumos / Materias Primas');
+        $response->assertSee('optgroup_standard', false);
+        $response->assertSee('optgroup_raw_material', false);
+        $response->assertSee('Compra a proveedor');
+        $response->assertSee('Producto dañado');
+        $response->assertSee('Conteo mensual');
+        $response->assertSee('Escribe el motivo del movimiento o elige un atajo abajo...');
+    }
 }

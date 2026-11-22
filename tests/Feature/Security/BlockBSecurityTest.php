@@ -414,16 +414,16 @@ class BlockBSecurityTest extends TestCase
             'phone' => '3182223344',
         ]);
 
-        // Solicitud AJAX/JSON con error de validación
+        // Solicitud AJAX/JSON con error de validación (nombre obligatorio faltante o formato inválido)
         $responseErr = $this->actingAs($this->employeeA)
             ->withSession(['current_business_id' => $this->businessA->id])
             ->postJson(route('customers.store'), [
-                'name' => 'Cliente Faltante Documento',
-                'document' => '',
+                'name' => '',
+                'document' => 'documento-invalido',
             ]);
 
         $responseErr->assertStatus(422);
-        $responseErr->assertJsonValidationErrors(['document']);
+        $responseErr->assertJsonValidationErrors(['name', 'document']);
     }
 
     public function test_customer_name_and_phone_validation_rejects_invalid_inputs_and_normalizes_empty_strings(): void

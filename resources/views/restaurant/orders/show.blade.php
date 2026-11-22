@@ -387,7 +387,7 @@
                                 <div class="card bg-light border-0 mb-3 new-item-row p-3 rounded-3">
                                     <div class="row g-2 align-items-center">
                                         <div class="col-12 col-md-5">
-                                            <label class="form-label small fw-semibold">Plato / Producto <span class="text-danger">*</span></label>
+                                            <label class="form-label small fw-semibold text-nowrap">Plato / Producto <span class="text-danger">*</span></label>
                                             <div class="position-relative mb-1">
                                                 <div class="input-group input-group-sm">
                                                     <span class="input-group-text bg-light text-muted border-end-0"><i class="bi bi-search text-muted"></i></span>
@@ -432,16 +432,15 @@
                                             </select>
                                         </div>
                                         <div class="col-6 col-md-2">
-                                            <label class="form-label small fw-semibold">Cantidad <span class="text-danger">*</span></label>
+                                            <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
                                             <div class="input-group input-group-sm" style="max-width: 130px;">
                                                 <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
                                                 <input type="number" name="items[0][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="999" required>
                                                 <button type="button" class="btn btn-outline-secondary btn-qty-plus fw-bold px-2">+</button>
                                             </div>
-                                            <span class="stock-hint badge rounded-pill bg-light text-secondary border mt-1 d-none" style="font-size: 0.7rem; font-weight: 500;"></span>
                                         </div>
                                         <div class="col-6 col-md-4">
-                                            <label class="form-label small fw-semibold">Observación</label>
+                                            <label class="form-label small fw-semibold text-nowrap">Observación</label>
                                             <input type="text" class="form-control form-select-sm" name="items[0][notes]" placeholder="Ej: Sin cebolla, término 3/4">
                                         </div>
                                         <div class="col-12 col-md-1 text-end pt-md-4">
@@ -786,7 +785,7 @@
                                     <option value="">Consumidor Final DIAN (222222222222)</option>
                                     @foreach($customers as $c)
                                         <option value="{{ $c->id }}" {{ (old('customer_id', $order->customer_id) == $c->id) ? 'selected' : '' }}>
-                                            {{ $c->name }} (Doc: {{ $c->document ?? 'N/A' }})
+                                            {{ $c->name }}{{ $c->document ? ' (Doc: ' . $c->document . ')' : '' }}
                                         </option>
                                     @endforeach
                                 </select>
@@ -1002,15 +1001,15 @@
                 <div id="quickCustomerErrors" class="alert alert-danger d-none small mb-3"></div>
 
                 <div class="mb-3">
-                    <label for="quick_customer_document" class="form-label small fw-semibold text-muted">Cédula o NIT <span class="text-danger">*</span></label>
-                    <input type="text" id="quick_customer_document" class="form-control font-monospace" placeholder="Ej: 1144001234 o 900123456-1" minlength="5" maxlength="15" inputmode="numeric" autocomplete="off" required>
-                    <div class="form-text small">Solo dígitos (5–15) y guión opcional con dígito de verificación.</div>
-                </div>
-
-                <div class="mb-3">
                     <label for="quick_customer_name" class="form-label small fw-semibold text-muted">Nombre o Razón Social <span class="text-danger">*</span></label>
                     <input type="text" id="quick_customer_name" class="form-control" placeholder="Nombre completo o razón social" minlength="2" maxlength="100" autocomplete="off" required>
                     <div class="form-text small">Debe contener letras (no se permiten únicamente números).</div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="quick_customer_document" class="form-label small fw-semibold text-muted">Cédula o NIT <span class="text-muted">(opcional)</span></label>
+                    <input type="text" id="quick_customer_document" class="form-control font-monospace" placeholder="Ej: 1144001234 o 900123456-1" minlength="5" maxlength="15" inputmode="numeric" autocomplete="off">
+                    <div class="form-text small">Solo dígitos (5–15) y guión opcional con dígito de verificación.</div>
                 </div>
 
                 <div class="mb-3">
@@ -1108,7 +1107,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     'X-Requested-With': 'XMLHttpRequest'
                 },
                 body: JSON.stringify({
-                    document: docVal,
+                    document: docVal || null,
                     name: nameVal,
                     phone: phoneVal || null,
                     email: emailVal || null,
@@ -1144,7 +1143,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
 
                 // Éxito: agregar la opción a ambos selectores de cliente
-                const labelText = data.name + ' (Doc: ' + (data.document || 'N/A') + ')';
+                const labelText = data.document ? (data.name + ' (Doc: ' + data.document + ')') : data.name;
                 const selects = [
                     document.getElementById('settlement_customer_id'),
                     document.getElementById('split_customer_id')
@@ -1206,7 +1205,7 @@ document.addEventListener('DOMContentLoaded', function () {
     <div class="card bg-light border-0 mb-3 new-item-row p-3 rounded-3">
         <div class="row g-2 align-items-center">
             <div class="col-12 col-md-5">
-                <label class="form-label small fw-semibold">Plato / Producto <span class="text-danger">*</span></label>
+                <label class="form-label small fw-semibold text-nowrap">Plato / Producto <span class="text-danger">*</span></label>
                 <div class="position-relative mb-1">
                     <div class="input-group input-group-sm">
                         <span class="input-group-text bg-light text-muted border-end-0"><i class="bi bi-search text-muted"></i></span>
@@ -1251,16 +1250,15 @@ document.addEventListener('DOMContentLoaded', function () {
                 </select>
             </div>
             <div class="col-6 col-md-2">
-                <label class="form-label small fw-semibold">Cantidad <span class="text-danger">*</span></label>
+                <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
                 <div class="input-group input-group-sm" style="max-width: 130px;">
                     <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
                     <input type="number" name="items[INDEX][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="999" required>
                     <button type="button" class="btn btn-outline-secondary btn-qty-plus fw-bold px-2">+</button>
                 </div>
-                <span class="stock-hint badge rounded-pill bg-light text-secondary border mt-1 d-none" style="font-size: 0.7rem; font-weight: 500;"></span>
             </div>
             <div class="col-6 col-md-4">
-                <label class="form-label small fw-semibold">Observación</label>
+                <label class="form-label small fw-semibold text-nowrap">Observación</label>
                 <input type="text" class="form-control form-select-sm" name="items[INDEX][notes]" placeholder="Ej: Sin cebolla, término 3/4">
             </div>
             <div class="col-12 col-md-1 text-end pt-md-4">
@@ -1311,22 +1309,8 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function updateStockHint(row, opt) {
-        const hint = row.querySelector('.stock-hint');
-        if (!hint) return;
-        if (!opt || !opt.value) {
-            hint.classList.add('d-none');
-            return;
-        }
-        const isStd = opt.getAttribute('data-is-standard') === '1';
-        if (isStd) {
-            const stock = parseFloat(opt.getAttribute('data-stock') || '0');
-            const stockFormatted = Number.isInteger(stock) ? stock : stock.toFixed(2);
-            hint.textContent = `${stockFormatted} disp.`;
-            hint.className = 'stock-hint badge rounded-pill mt-1 ' + (stock > 0 ? 'bg-light text-secondary border' : 'bg-danger-subtle text-danger border border-danger-subtle');
-            hint.classList.remove('d-none');
-        } else {
-            hint.classList.add('d-none');
-        }
+        // Redundant stock badge next to quantity has been removed.
+        // Stock validation is handled in checkRowStock and checkAllRowsStock.
     }
 
     function checkRowStock(row, requestedQty) {
@@ -2850,7 +2834,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                                 <option value="">Consumidor Final DIAN (222222222222)</option>
                                                 @foreach($customers as $c)
                                                     <option value="{{ $c->id }}" {{ (old('customer_id', $order->customer_id) == $c->id) ? 'selected' : '' }}>
-                                                        {{ $c->name }} (Doc: {{ $c->document ?? 'N/A' }})
+                                                        {{ $c->name }}{{ $c->document ? ' (Doc: ' . $c->document . ')' : '' }}
                                                     </option>
                                                 @endforeach
                                             </select>

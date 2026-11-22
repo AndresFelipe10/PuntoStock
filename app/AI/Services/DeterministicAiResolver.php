@@ -16,8 +16,7 @@ class DeterministicAiResolver
      */
     public function resolve(string $query, ?string $businessType = null): ?AiQueryIntent
     {
-        $normalized = mb_strtolower(trim($query));
-        $clean = trim($normalized, "¡!¿?.,;:()[]{}\"'\r\n");
+        $clean = $this->normalizeQuery($query);
 
         // 1. Detección de Comparativas Temporales y Turnos (SALES_COMPARISON)
         if ($this->isSalesComparison($clean)) {
@@ -30,7 +29,30 @@ class DeterministicAiResolver
             );
         }
 
-        // 2. Detección de Márgenes y Rentabilidad (PRODUCT_MARGINS)
+        // 2. Detección de Costos de Insumos / Materias Primas (RAW_MATERIAL_COSTS)
+        // Se evalúa ANTES de PRODUCT_MARGINS para evitar que "¿cuál es el insumo más costoso?" se interprete erróneamente como margen
+        if ($this->isRawMaterialCosts($clean)) {
+            $filters = $this->extractRawMaterialFilters($clean);
+            return new AiQueryIntent(
+                intent: AiIntent::RAW_MATERIAL_COSTS,
+                filters: $filters,
+                confidence: 1.0,
+                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'raw_material_costs', 'filters' => $filters])
+            );
+        }
+
+        // 3. Detección de Costo de Recetas / Escandallo de Platos (RECIPE_COSTS)
+        if ($this->isRecipeCosts($clean)) {
+            $filters = $this->extractRecipeCostFilters($clean);
+            return new AiQueryIntent(
+                intent: AiIntent::RECIPE_COSTS,
+                filters: $filters,
+                confidence: 1.0,
+                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'recipe_costs', 'filters' => $filters])
+            );
+        }
+
+        // 4. Detección de Márgenes y Rentabilidad (PRODUCT_MARGINS)
         if ($this->isProductMargins($clean)) {
             $filters = $this->extractMarginFilters($clean, $businessType);
             return new AiQueryIntent(
@@ -41,18 +63,18 @@ class DeterministicAiResolver
             );
         }
 
-        // 3. Ranking de Productos Más Vendidos (TOP_SELLING_PRODUCTS)
+        // 5. Ranking de Productos Más Vendidos (TOP_SELLING_PRODUCTS)
         if ($this->isTopSelling($clean)) {
-            $limit = $this->extractLimit($clean, 5);
+            $filters = $this->extractTopSellingFilters($clean);
             return new AiQueryIntent(
                 intent: AiIntent::TOP_SELLING_PRODUCTS,
-                filters: ['limit' => $limit],
+                filters: $filters,
                 confidence: 1.0,
-                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'top_selling', 'limit' => $limit])
+                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'top_selling', 'filters' => $filters])
             );
         }
 
-        // 4. Inventario Crítico / Bajo Stock / Reposición Proveedor (LOW_STOCK_PRODUCTS)
+        // 6. Inventario Crítico / Bajo Stock / Reposición Proveedor (LOW_STOCK_PRODUCTS)
         if ($this->isLowStock($clean)) {
             return new AiQueryIntent(
                 intent: AiIntent::LOW_STOCK_PRODUCTS,
@@ -62,7 +84,7 @@ class DeterministicAiResolver
             );
         }
 
-        // 5. Productos Completamente Agotados (OUT_OF_STOCK_PRODUCTS)
+        // 7. Productos Completamente Agotados (OUT_OF_STOCK_PRODUCTS)
         if ($this->isOutOfStock($clean)) {
             return new AiQueryIntent(
                 intent: AiIntent::OUT_OF_STOCK_PRODUCTS,
@@ -72,7 +94,7 @@ class DeterministicAiResolver
             );
         }
 
-        // 6. Valoración y Resumen de Inventario (INVENTORY_SUMMARY)
+        // 8. Valoración y Resumen de Inventario (INVENTORY_SUMMARY)
         if ($this->isInventorySummary($clean)) {
             return new AiQueryIntent(
                 intent: AiIntent::INVENTORY_SUMMARY,
@@ -82,7 +104,7 @@ class DeterministicAiResolver
             );
         }
 
-        // 7. Resumen de Ventas (SALES_SUMMARY)
+        // 9. Resumen de Ventas (SALES_SUMMARY)
         if ($this->isSalesSummary($clean)) {
             $period = 'today';
             if (str_contains($clean, 'mes')) {
@@ -98,7 +120,7 @@ class DeterministicAiResolver
             );
         }
 
-        // 8. Consultas Específicas de Restaurante
+        // 10. Consultas Específicas de Restaurante
         if ($businessType === 'restaurant' || $this->containsRestaurantKeywords($clean)) {
             if (preg_match('/\b(mesas?|sal[oó]n)\b/u', $clean)) {
                 return new AiQueryIntent(intent: AiIntent::RESTAURANT_TABLES_STATUS, filters: [], confidence: 1.0);
@@ -217,9 +239,109 @@ class DeterministicAiResolver
         ];
     }
 
+    /**
+     * Normalizar consulta eliminando acentos, puntuación y corrigiendo errores tipográficos comunes.
+     */
+    public function normalizeQuery(string $text): string
+    {
+        $normalized = mb_strtolower(trim($text), 'UTF-8');
+        // Quitar tildes / diacríticos
+        $unaccented = strtr($normalized, [
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u',
+            'ü' => 'u', 'ñ' => 'n',
+        ]);
+        $clean = trim($unaccented, "¡!¿?.,;:()[]{}\"'\r\n");
+
+        // Tolerancia a errores tipográficos (typos)
+        // Insumos: inusmo, inusmos, insumso, insumsos, insumo, insumos
+        $clean = preg_replace('/\b(inusm[oa]s?|insums[oa]s?|insum[oa]s?)\b/u', 'insumo', $clean);
+        // Mercancía: mercacia, mercacias, mercanica, mercanicas, mercancia, mercancias
+        $clean = preg_replace('/\b(merca[nc]i[ac]s?|mercanicas?)\b/u', 'mercancia', $clean);
+        // Platos: platos -> plato
+        $clean = preg_replace('/\b(platos)\b/u', 'plato', $clean);
+
+        return $clean;
+    }
+
+    protected function isRawMaterialCosts(string $text): bool
+    {
+        // Debe mencionar explícitamente "insumo"
+        $hasInsumo = (bool) preg_match('/\b(insumo|materia\s+prima)\b/u', $text);
+        if (!$hasInsumo) {
+            return false;
+        }
+
+        // Si se trata de bajo stock o agotado, delegar a LOW_STOCK_PRODUCTS o OUT_OF_STOCK_PRODUCTS
+        if (preg_match('/\b(bajo\s+stock|stock\s+bajo|stock\s+cr[ií]tico|agotad[oa]s?|sin\s+stock)\b/u', $text)) {
+            return false;
+        }
+
+        // Preguntas sobre costos, precios, insumo más caro/barato/ranking
+        return (bool) preg_match('/\b(costos?|costos[oa]s?|car[oa]s?|barat[oa]s?|econ[oó]mic[oa]s?|precios?|cu[aá]nto\s+cuesta|cu[aá]nto\s+valen?|valor|ranking)\b/u', $text);
+    }
+
+    protected function extractRawMaterialFilters(string $text): array
+    {
+        $order = 'desc'; // Por defecto el más costoso o ranking descendente
+        if (preg_match('/\b(barat[oa]s?|econ[oó]mic[oa]s?|menor\s+costo|m[aá]s\s+barat[oa]s?)\b/u', $text)) {
+            $order = 'asc';
+        }
+
+        $limit = $this->extractLimit($text, 10);
+
+        return [
+            'order' => $order,
+            'limit' => $limit,
+        ];
+    }
+
+    protected function isRecipeCosts(string $text): bool
+    {
+        $hasRecipeSubject = (bool) preg_match('/\b(plato|carta|men[uú]|receta|escandallo|comida)\b/u', $text);
+        if (!$hasRecipeSubject) {
+            return false;
+        }
+
+        // Frases de costo de receta o elaboración
+        return (bool) preg_match('/\b(costos[oa]\s+de\s+(producir|elaborar|preparar)|costo\s+de\s+(receta|producci[oó]n|elaboraci[oó]n|preparaci[oó]n)|escandallo|m[aá]s\s+car[oa]\s+de\s+(hacer|preparar|elaborar|producir)|cu[aá]nto\s+cuesta\s+(hacer|producir|elaborar|preparar))\b/u', $text);
+    }
+
+    protected function extractRecipeCostFilters(string $text): array
+    {
+        $order = 'desc';
+        if (preg_match('/\b(barat[oa]s?|econ[oó]mic[oa]s?|menor|m[aá]s\s+barat[oa]s?)\b/u', $text)) {
+            $order = 'asc';
+        }
+
+        $limit = $this->extractLimit($text, 10);
+
+        return [
+            'order' => $order,
+            'limit' => $limit,
+        ];
+    }
+
     protected function isTopSelling(string $text): bool
     {
-        return (bool) preg_match('/\b(m[aá]s\s+vendidos?|top\s+ventas|producto\s+estrella|top\s+\d+)\b/u', $text);
+        return (bool) preg_match('/\b(m[aá]s\s+vendid[oa]s?|top\s+ventas|producto\s+estrella|plato\s+estrella|mercanc[ií]a\s+estrella|top\s+\d+)\b/u', $text);
+    }
+
+    protected function extractTopSellingFilters(string $clean): array
+    {
+        $limit = $this->extractLimit($clean, 5);
+        $productType = null;
+        if (preg_match('/\b(mercanc[ií]as?|art[ií]culos?|mostrador)\b/u', $clean)) {
+            $productType = 'standard';
+        } elseif (preg_match('/\b(platos?|carta|men[uú]|comida)\b/u', $clean)) {
+            $productType = 'dish';
+        }
+
+        $filters = ['limit' => $limit];
+        if ($productType !== null) {
+            $filters['product_type'] = $productType;
+        }
+
+        return $filters;
     }
 
     protected function isLowStock(string $text): bool

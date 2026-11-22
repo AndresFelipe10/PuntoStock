@@ -53,31 +53,57 @@
                              style="max-height: 240px; z-index: 1060; top: 100%; left: 0; background: #fff;"></div>
                     </div>
 
-                    {{-- Dropdown estándar sincronizado --}}
+                    {{-- Dropdown estándar sincronizado con Optgroups --}}
                     <div class="input-group">
                         <span class="input-group-text bg-light text-muted"><i class="bi bi-box-seam"></i></span>
                         <select class="form-select @error('product_id') is-invalid @enderror" id="product_id" name="product_id" required>
                             <option value="" disabled {{ old('product_id', $selectedProductId) ? '' : 'selected' }}>O selecciona directamente de la lista desplegable...</option>
-                            @foreach ($products as $product)
-                                @php
-                                    $unitLabel = match($product->base_unit) {
-                                        'gram' => 'g',
-                                        'milliliter' => 'ml',
-                                        default => 'und',
-                                    };
-                                    $typeLabel = $product->isRawMaterial() ? 'Insumo' : 'Mercancía';
-                                    $decimals = ($product->base_unit === 'unit' || empty($product->base_unit)) ? 0 : 2;
-                                @endphp
-                                <option value="{{ $product->id }}" 
-                                        data-name="{{ $product->name }}" 
-                                        data-sku="{{ $product->sku }}" 
-                                        data-stock="{{ number_format($product->stock, $decimals) }}"
-                                        data-unit="{{ $unitLabel }}"
-                                        data-type="{{ $typeLabel }}"
-                                        {{ old('product_id', $selectedProductId) == $product->id ? 'selected' : '' }}>
-                                    {{ $product->name }} ({{ $typeLabel }} - SKU: {{ $product->sku }}) — Stock: {{ number_format($product->stock, $decimals) }} {{ $unitLabel }}
-                                </option>
-                            @endforeach
+                            @php
+                                $standardProducts = $products->filter(fn($p) => $p->isStandard());
+                                $rawMaterialProducts = $products->filter(fn($p) => $p->isRawMaterial());
+                            @endphp
+
+                            @if ($standardProducts->isNotEmpty())
+                                <optgroup label="Mercancía de Mostrador" id="optgroup_standard">
+                                    @foreach ($standardProducts as $product)
+                                        @php
+                                            $unitLabel = $product->unitAbbreviation();
+                                            $formattedStock = \App\Models\Product::formatQuantityValue($product->stock);
+                                        @endphp
+                                        <option value="{{ $product->id }}" 
+                                                data-name="{{ $product->name }}" 
+                                                data-sku="{{ $product->sku }}" 
+                                                data-stock="{{ $formattedStock }}"
+                                                data-unit="{{ $unitLabel }}"
+                                                data-type="Mercancía"
+                                                data-group="standard"
+                                                {{ old('product_id', $selectedProductId) == $product->id ? 'selected' : '' }}>
+                                            {{ $product->name }} (SKU: {{ $product->sku }}) — Stock: {{ $formattedStock }} {{ $unitLabel }}
+                                        </option>
+                                    @endforeach
+                                </optgroup>
+                            @endif
+
+                            @if ($rawMaterialProducts->isNotEmpty())
+                                <optgroup label="Insumos / Materias Primas" id="optgroup_raw_material">
+                                    @foreach ($rawMaterialProducts as $product)
+                                        @php
+                                            $unitLabel = $product->unitAbbreviation();
+                                            $formattedStock = \App\Models\Product::formatQuantityValue($product->stock);
+                                        @endphp
+                                        <option value="{{ $product->id }}" 
+                                                data-name="{{ $product->name }}" 
+                                                data-sku="{{ $product->sku }}" 
+                                                data-stock="{{ $formattedStock }}"
+                                                data-unit="{{ $unitLabel }}"
+                                                data-type="Insumo"
+                                                data-group="raw_material"
+                                                {{ old('product_id', $selectedProductId) == $product->id ? 'selected' : '' }}>
+                                            {{ $product->name }} (SKU: {{ $product->sku }}) — Stock: {{ $formattedStock }} {{ $unitLabel }}
+                                        </option>
+                                    @endforeach
+                                </optgroup>
+                            @endif
                         </select>
                         @error('product_id')
                             <div class="invalid-feedback">{{ $message }}</div>
@@ -162,11 +188,17 @@
                            id="reason" 
                            name="reason" 
                            value="{{ old('reason') }}" 
-                           placeholder="Ej. Compra a proveedor, Producto dañado, Conteo mensual..." 
+                           placeholder="Escribe el motivo del movimiento o elige un atajo abajo..." 
                            required>
                     @error('reason')
                         <div class="invalid-feedback">{{ $message }}</div>
                     @enderror
+                    <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                        <span class="small text-muted me-1 fw-semibold">Atajos:</span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 reason-shortcut-btn" data-reason="Compra a proveedor">Compra a proveedor</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 reason-shortcut-btn" data-reason="Producto dañado">Producto dañado</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 reason-shortcut-btn" data-reason="Conteo mensual">Conteo mensual</button>
+                    </div>
                 </div>
 
                 {{-- Pie de acciones --}}
@@ -212,6 +244,40 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     let highlightedIndex = -1;
+
+    function filterSelectOptgroups(query) {
+        if (!productSelect) return;
+        const q = (query || '').toLowerCase().trim();
+        const optgroups = productSelect.querySelectorAll('optgroup');
+
+        optgroups.forEach(group => {
+            let visibleCount = 0;
+            const options = group.querySelectorAll('option');
+            options.forEach(opt => {
+                const name = (opt.dataset.name || '').toLowerCase();
+                const sku = (opt.dataset.sku || '').toLowerCase();
+                const text = opt.textContent.toLowerCase();
+                const matches = !q || name.includes(q) || sku.includes(q) || text.includes(q);
+
+                if (matches) {
+                    opt.hidden = false;
+                    opt.style.display = '';
+                    visibleCount++;
+                } else {
+                    opt.hidden = true;
+                    opt.style.display = 'none';
+                }
+            });
+
+            if (visibleCount > 0 || !q) {
+                group.hidden = false;
+                group.style.display = '';
+            } else {
+                group.hidden = true;
+                group.style.display = 'none';
+            }
+        });
+    }
 
     function renderMatches(query) {
         if (!searchResults) return;
@@ -309,9 +375,11 @@ document.addEventListener('DOMContentLoaded', function () {
 
     if (searchInput) {
         searchInput.addEventListener('input', function () {
-            renderMatches(this.value.trim());
+            const query = this.value.trim();
+            renderMatches(query);
+            filterSelectOptgroups(query);
             if (btnClearSearch) {
-                if (this.value.trim()) {
+                if (query) {
                     btnClearSearch.classList.remove('d-none');
                 } else {
                     btnClearSearch.classList.add('d-none');
@@ -359,6 +427,7 @@ document.addEventListener('DOMContentLoaded', function () {
             searchInput.value = '';
             btnClearSearch.classList.add('d-none');
             if (searchResults) searchResults.classList.add('d-none');
+            filterSelectOptgroups('');
             if (productSelect) {
                 productSelect.value = '';
                 productSelect.dispatchEvent(new Event('change'));
@@ -463,6 +532,53 @@ document.addEventListener('DOMContentLoaded', function () {
             btnQtyPlus.addEventListener('click', function () {
                 let currentVal = parseFloat(quantityInput.value) || 0;
                 quantityInput.value = currentVal + 1;
+            });
+        }
+    }
+
+    // Atajos de motivo o justificación
+    const reasonInput = document.getElementById('reason');
+    const reasonBtns = document.querySelectorAll('.reason-shortcut-btn');
+
+    reasonBtns.forEach(btn => {
+        btn.addEventListener('click', function () {
+            const reasonVal = this.dataset.reason;
+            if (reasonInput) {
+                reasonInput.value = reasonVal;
+                reasonInput.classList.remove('is-invalid');
+                reasonInput.dispatchEvent(new Event('input', { bubbles: true }));
+                reasonInput.focus();
+            }
+            reasonBtns.forEach(b => {
+                b.classList.remove('btn-primary', 'text-white');
+                b.classList.add('btn-outline-secondary');
+            });
+            this.classList.remove('btn-outline-secondary');
+            this.classList.add('btn-primary', 'text-white');
+        });
+    });
+
+    if (reasonInput) {
+        reasonInput.addEventListener('input', function () {
+            const val = this.value.trim();
+            reasonBtns.forEach(b => {
+                if (b.dataset.reason === val) {
+                    b.classList.remove('btn-outline-secondary');
+                    b.classList.add('btn-primary', 'text-white');
+                } else {
+                    b.classList.remove('btn-primary', 'text-white');
+                    b.classList.add('btn-outline-secondary');
+                }
+            });
+        });
+
+        if (reasonInput.value) {
+            const val = reasonInput.value.trim();
+            reasonBtns.forEach(b => {
+                if (b.dataset.reason === val) {
+                    b.classList.remove('btn-outline-secondary');
+                    b.classList.add('btn-primary', 'text-white');
+                }
             });
         }
     }

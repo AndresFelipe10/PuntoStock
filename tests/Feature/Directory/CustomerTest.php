@@ -302,4 +302,62 @@ class CustomerTest extends TestCase
         $response->assertDontSee('<span class="badge bg-light text-dark border">cash</span>', false);
         $response->assertDontSee('>cash<', false);
     }
+
+    public function test_can_create_multiple_customers_without_document_in_same_business_without_collision(): void
+    {
+        $response1 = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('customers.store'), [
+                'name' => 'Cliente Sin Documento Uno',
+                'document' => '',
+                'phone' => '3001112233',
+            ]);
+
+        $response1->assertRedirect(route('customers.index'));
+        $this->assertDatabaseHas('customers', [
+            'business_id' => $this->businessA->id,
+            'name' => 'Cliente Sin Documento Uno',
+            'document' => null,
+        ]);
+
+        $response2 = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('customers.store'), [
+                'name' => 'Cliente Sin Documento Dos',
+                'document' => null,
+                'phone' => '3004445566',
+            ]);
+
+        $response2->assertRedirect(route('customers.index'));
+        $this->assertDatabaseHas('customers', [
+            'business_id' => $this->businessA->id,
+            'name' => 'Cliente Sin Documento Dos',
+            'document' => null,
+        ]);
+    }
+
+    public function test_customer_views_render_sin_documento_when_document_is_null(): void
+    {
+        $customer = Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Pedro Sin Doc',
+            'document' => null,
+            'identification_number' => null,
+            'is_active' => true,
+        ]);
+
+        $indexResponse = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('customers.index'));
+
+        $indexResponse->assertStatus(200);
+        $indexResponse->assertSee('Sin documento');
+
+        $showResponse = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('customers.show', $customer));
+
+        $showResponse->assertStatus(200);
+        $showResponse->assertSee('Sin documento');
+    }
 }

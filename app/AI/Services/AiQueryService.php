@@ -163,6 +163,8 @@ class AiQueryService
                 AiIntent::COUNT_CUSTOMERS => $this->customerTools->count($businessId),
                 AiIntent::LIST_PRODUCTS => $this->productTools->list($businessId, $filters),
                 AiIntent::PRODUCT_MARGINS => $this->productTools->margins($businessId, $filters),
+                AiIntent::RAW_MATERIAL_COSTS => $this->productTools->rawMaterialCosts($businessId, $filters),
+                AiIntent::RECIPE_COSTS => $this->productTools->recipeCosts($businessId, $filters),
                 AiIntent::LOW_STOCK_PRODUCTS => $this->inventoryTools->lowStock($businessId),
                 AiIntent::OUT_OF_STOCK_PRODUCTS => $this->inventoryTools->outOfStock($businessId),
                 AiIntent::INVENTORY_SUMMARY => $this->inventoryTools->summary($businessId),

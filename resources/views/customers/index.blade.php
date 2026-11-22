@@ -73,7 +73,7 @@
                             @if ($customer->document ?? $customer->identification_number)
                                 <span class="badge bg-light text-dark border font-monospace">{{ $customer->document ?? $customer->identification_number }}</span>
                             @else
-                                <span class="text-muted small">—</span>
+                                <span class="text-muted small">Sin documento</span>
                             @endif
                         </td>
                         <td>

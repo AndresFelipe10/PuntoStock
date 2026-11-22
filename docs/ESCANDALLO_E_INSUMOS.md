@@ -230,3 +230,18 @@ Todo el proceso se ejecuta dentro de una única transacción atómica `DB::trans
 - **Banner Informativo y Retrocompatibilidad al 100%:**
   - El banner en `products/index.blade.php` cuenta fielmente la totalidad de advertencias acumuladas (`count($result['errors'])`), incluyendo fallos de escandallo. Si no se logran vincular recetas y hay errores, muestra la insignia preventiva `0 recetas vinculadas`.
   - Si el archivo cargado es CSV o un archivo Excel legacy de 9 columnas sin la hoja de recetas, el Paso 1 se ejecuta de forma transparente y el Paso 2 se omite sin error.
+
+---
+
+### 10.3 Consultas Analíticas de Insumos / Recetas en Asistente IA e Inventario
+
+1. **Consultas Analíticas en el Asistente IA (`AiQueryService`):**
+   - **Costos de Insumos (`raw_material_costs`):** Responde preguntas como "¿cuál es el insumo más costoso?" o "insumos más baratos" desglosando `NOMBRE`, `CÓDIGO/SKU`, `COSTO COMPRA` (con presentación de referencia si aplica), `COSTO UNITARIO BASE` (`$/g`, `$/ml`, `$/und.`) y `STOCK ACTUAL`. Se evalúa con prioridad antes de márgenes de ganancia para evitar desvíos analíticos erróneos.
+   - **Costos de Recetas de Platos (`recipe_costs`):** Calcula dinámicamente mediante `calculateRecipeCost()` el costo teórico de producción de cada plato a partir de sus componentes en `product_recipes`, exponiendo el plato más costoso o más económico de producir, su precio de venta y su margen.
+   - **Formateo Entero y Tipos de Producto en Ventas (`top_selling_products`):** Garantiza que las cantidades vendidas de platos y mercancías se redondeen a números enteros limpios (`(int) round($qty)`), previniendo decimales fraccionarios como `34.82` generados por divisiones de cuentas. Admite filtrado estricto por `product_type` (`standard` para mercancía, `dish` para platos) y excluye automáticamente materias primas del ranking de ventas.
+   - **Tolerancia a Errores Tipográficos:** Capa de normalización previa (`normalizeQuery`) que corrige typos comunes como `inusmo`/`insumso` a `insumo`, `mercacia`/`mercanica` a `mercancia` y `platos` a `plato`.
+
+2. **Agrupación Semántica y Atajos en Movimientos de Inventario (`inventory.create`):**
+   - El selector de productos organiza las opciones en dos grupos semánticos: `<optgroup label="Mercancía de Mostrador">` (`standard`) e `<optgroup label="Insumos / Materias Primas">` (`raw_material`), mostrando el stock formateado con abreviatura de unidad canónica (`g`, `ml`, `und.`).
+   - El buscador en vivo filtra reactivamente las opciones y oculta los `<optgroup>` que quedan sin coincidencias, restaurando ambos grupos al limpiar.
+   - Se incorporan tres botones de atajo rápido para el campo `Motivo o Justificación` (`Compra a proveedor`, `Producto dañado`, `Conteo mensual`) con resaltado visual y actualización instantánea.

@@ -354,4 +354,168 @@ class AiAssistantAndSummaryTest extends TestCase
                 && isset($mail->summary['revenue_today']);
         });
     }
+
+    public function test_top_selling_formats_integers_cleanly_and_filters_by_product_type(): void
+    {
+        $standard = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Gaseosa 400ml',
+            'sku' => 'ART-099',
+            'product_type' => 'standard',
+            'cost_price' => 2000,
+            'sale_price' => 3500,
+            'stock' => 50,
+            'is_active' => true,
+        ]);
+
+        $dish = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Hamburguesa Clásica',
+            'sku' => 'MNU-099',
+            'product_type' => 'dish',
+            'cost_price' => 8000,
+            'sale_price' => 18000,
+            'stock' => 0,
+            'is_active' => true,
+        ]);
+
+        $rawMaterial = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Carne Molida',
+            'sku' => 'INS-099',
+            'product_type' => 'raw_material',
+            'base_unit' => 'gram',
+            'cost_price' => 15000,
+            'cost_reference_qty' => 500,
+            'stock' => 5000,
+            'is_active' => true,
+        ]);
+
+        $sale = Sale::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'user_id' => $this->adminUserA->id,
+            'invoice_number' => 'VTA-TOP-01',
+            'status' => 'completed',
+            'total' => 100000,
+            'subtotal' => 100000,
+            'payment_method' => 'cash',
+            'sale_date' => now('America/Bogota'),
+        ]);
+
+        // Simular cantidad fraccionaria producto de división de cuentas (ej. 34.82)
+        SaleDetail::withoutGlobalScopes()->create([
+            'sale_id' => $sale->id,
+            'product_id' => $dish->id,
+            'quantity' => 34.82,
+            'unit_price' => 18000,
+            'subtotal' => 626760,
+        ]);
+
+        SaleDetail::withoutGlobalScopes()->create([
+            'sale_id' => $sale->id,
+            'product_id' => $standard->id,
+            'quantity' => 12.0,
+            'unit_price' => 3500,
+            'subtotal' => 42000,
+        ]);
+
+        $saleTools = app(\App\AI\Tools\SaleAiTools::class);
+
+        // 1. General: redondea a entero (35 unidades vendidas, nunca 34.82)
+        $resAll = $saleTools->topSelling($this->businessA->id);
+        $this->assertEquals(35, $resAll->data[0]['quantity_sold']);
+        $this->assertStringContainsString('35 unidades vendidas', $resAll->summary);
+
+        // 2. Filtro mercancía: solo estándar
+        $resStd = $saleTools->topSelling($this->businessA->id, ['product_type' => 'standard']);
+        $this->assertCount(1, $resStd->data);
+        $this->assertEquals('Gaseosa 400ml', $resStd->data[0]['name']);
+        $this->assertEquals(12, $resStd->data[0]['quantity_sold']);
+        $this->assertStringContainsString('mercancía más vendida', $resStd->summary);
+
+        // 3. Filtro platos: solo dish
+        $resDish = $saleTools->topSelling($this->businessA->id, ['product_type' => 'dish']);
+        $this->assertCount(1, $resDish->data);
+        $this->assertEquals('Hamburguesa Clásica', $resDish->data[0]['name']);
+        $this->assertStringContainsString('plato estrella', $resDish->summary);
+    }
+
+    public function test_deterministic_resolver_typo_tolerance_and_raw_material_costs_resolution(): void
+    {
+        $resolver = new DeterministicAiResolver();
+
+        // Typos en insumo
+        $intent1 = $resolver->resolve('¿cuál es el inusmo más costoso?');
+        $this->assertNotNull($intent1);
+        $this->assertEquals(AiIntent::RAW_MATERIAL_COSTS, $intent1->intent);
+        $this->assertEquals('desc', $intent1->filters['order']);
+
+        $intent2 = $resolver->resolve('insumos mas baratos');
+        $this->assertNotNull($intent2);
+        $this->assertEquals(AiIntent::RAW_MATERIAL_COSTS, $intent2->intent);
+        $this->assertEquals('asc', $intent2->filters['order']);
+
+        // Typos en mercancía
+        $intent3 = $resolver->resolve('cual es la mercacia mas vendida');
+        $this->assertNotNull($intent3);
+        $this->assertEquals(AiIntent::TOP_SELLING_PRODUCTS, $intent3->intent);
+        $this->assertEquals('standard', $intent3->filters['product_type']);
+
+        // Costo de receta
+        $intent4 = $resolver->resolve('plato más costoso de producir');
+        $this->assertNotNull($intent4);
+        $this->assertEquals(AiIntent::RECIPE_COSTS, $intent4->intent);
+        $this->assertEquals('desc', $intent4->filters['order']);
+    }
+
+    public function test_raw_material_costs_and_recipe_costs_tools_return_expected_structure(): void
+    {
+        $insumo = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Queso Costeño',
+            'sku' => 'INS-200',
+            'product_type' => 'raw_material',
+            'base_unit' => 'gram',
+            'cost_price' => 18000,
+            'cost_reference_qty' => 500,
+            'stock' => 2500,
+            'is_active' => true,
+        ]);
+
+        $dish = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Empanada de Queso',
+            'sku' => 'MNU-200',
+            'product_type' => 'dish',
+            'sale_price' => 4500,
+            'is_active' => true,
+        ]);
+
+        \App\Models\ProductRecipe::create([
+            'business_id' => $this->businessA->id,
+            'product_id' => $dish->id,
+            'ingredient_id' => $insumo->id,
+            'quantity' => 50,
+            'unit' => 'gram',
+        ]);
+
+        $productTools = app(\App\AI\Tools\ProductAiTools::class);
+
+        // Raw material costs
+        $rawRes = $productTools->rawMaterialCosts($this->businessA->id);
+        $this->assertNotEmpty($rawRes->data);
+        $this->assertEquals('Queso Costeño', $rawRes->data[0]['name']);
+        $this->assertArrayHasKey('purchase_cost', $rawRes->data[0]);
+        $this->assertArrayHasKey('base_unit_cost', $rawRes->data[0]);
+        $this->assertArrayHasKey('current_stock', $rawRes->data[0]);
+        $this->assertStringContainsString('36,00 / g', $rawRes->data[0]['base_unit_cost']);
+
+        // Recipe costs
+        $recipeRes = $productTools->recipeCosts($this->businessA->id);
+        $this->assertNotEmpty($recipeRes->data);
+        $this->assertEquals('Empanada de Queso', $recipeRes->data[0]['name']);
+        $this->assertArrayHasKey('recipe_cost', $recipeRes->data[0]);
+        $this->assertArrayHasKey('sale_price', $recipeRes->data[0]);
+        $this->assertArrayHasKey('margin', $recipeRes->data[0]);
+    }
 }

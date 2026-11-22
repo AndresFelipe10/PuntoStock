@@ -122,4 +122,137 @@ class ProductAiTools
             ]
         );
     }
+
+    /**
+     * Raw materials cost ranking and unit base cost breakdown (read-only).
+     */
+    public function rawMaterialCosts(int $businessId, array $filters = []): AiQueryResult
+    {
+        $order = strtolower(trim((string) ($filters['order'] ?? 'desc')));
+        $direction = ($order === 'asc') ? 'asc' : 'desc';
+        $limit = isset($filters['limit']) ? min(20, max(1, (int) $filters['limit'])) : 10;
+
+        $rawMaterials = Product::where('business_id', $businessId)
+            ->where('product_type', 'raw_material')
+            ->where('is_active', true)
+            ->get();
+
+        if ($rawMaterials->isEmpty()) {
+            return new AiQueryResult(
+                intent: 'raw_material_costs',
+                summary: "No se encontraron insumos o materias primas activos registrados en el catálogo.",
+                data: []
+            );
+        }
+
+        // Ordenar por costo unitario base (desacoplado del stock)
+        $sorted = $direction === 'asc'
+            ? $rawMaterials->sortBy(fn($p) => $p->getBaseUnitCost())
+            : $rawMaterials->sortByDesc(fn($p) => $p->getBaseUnitCost());
+
+        $limited = $sorted->take($limit);
+
+        $data = $limited->map(function (Product $p) {
+            $unitAbbr = $p->unitAbbreviation();
+            $baseCost = $p->getBaseUnitCost();
+            $purchaseCost = (float) ($p->cost_price ?? 0);
+
+            $purchaseCostStr = '$' . number_format($purchaseCost, 0, ',', '.');
+            if ($p->cost_reference_qty !== null && (float) $p->cost_reference_qty > 1) {
+                $purchaseCostStr .= ' / ' . Product::formatQuantityValue($p->cost_reference_qty) . ' ' . $unitAbbr;
+            } elseif ($p->cost_reference_qty !== null && (float) $p->cost_reference_qty == 1) {
+                $purchaseCostStr .= ' / ' . $unitAbbr;
+            }
+
+            return [
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'purchase_cost' => $purchaseCostStr,
+                'base_unit_cost' => '$' . number_format($baseCost, 2, ',', '.') . ' / ' . $unitAbbr,
+                'current_stock' => Product::formatQuantityValue($p->stock) . ' ' . $unitAbbr,
+            ];
+        })->values()->toArray();
+
+        $top = $limited->first();
+        $topBaseCost = number_format($top->getBaseUnitCost(), 2, ',', '.');
+        $qualifier = ($direction === 'asc') ? 'más económico' : 'más costoso';
+
+        return new AiQueryResult(
+            intent: 'raw_material_costs',
+            summary: "El insumo {$qualifier} es '{$top->name}' con un costo unitario base de \${$topBaseCost} por {$top->unitAbbreviation()} (stock actual: " . Product::formatQuantityValue($top->stock) . " {$top->unitAbbreviation()}).",
+            data: $data,
+            meta: ['domain' => 'inventory', 'type' => 'raw_materials', 'count' => $rawMaterials->count()]
+        );
+    }
+
+    /**
+     * Dishes recipe production cost ranking (read-only).
+     */
+    public function recipeCosts(int $businessId, array $filters = []): AiQueryResult
+    {
+        $order = strtolower(trim((string) ($filters['order'] ?? 'desc')));
+        $direction = ($order === 'asc') ? 'asc' : 'desc';
+        $limit = isset($filters['limit']) ? min(20, max(1, (int) $filters['limit'])) : 10;
+
+        $dishes = Product::where('business_id', $businessId)
+            ->where('product_type', 'dish')
+            ->where('is_active', true)
+            ->with(['recipeItems.ingredient'])
+            ->get();
+
+        if ($dishes->isEmpty()) {
+            return new AiQueryResult(
+                intent: 'recipe_costs',
+                summary: "No se encontraron platos activos registrados en el menú o carta.",
+                data: []
+            );
+        }
+
+        $dishesWithCost = $dishes->map(function (Product $p) {
+            $recipeCost = $p->calculateRecipeCost();
+            $salePrice = (float) ($p->sale_price ?? 0);
+            $margin = $salePrice - $recipeCost;
+            $marginPct = $salePrice > 0 ? round(($margin / $salePrice) * 100, 1) : 0.0;
+
+            return [
+                'product' => $p,
+                'recipe_cost_val' => $recipeCost,
+                'recipe_cost' => '$' . number_format($recipeCost, 0, ',', '.'),
+                'sale_price' => '$' . number_format($salePrice, 0, ',', '.'),
+                'margin' => '$' . number_format($margin, 0, ',', '.'),
+                'margin_percent' => $marginPct . '%',
+            ];
+        });
+
+        $sorted = $direction === 'asc'
+            ? $dishesWithCost->sortBy('recipe_cost_val')
+            : $dishesWithCost->sortByDesc('recipe_cost_val');
+
+        $limited = $sorted->take($limit);
+
+        $data = $limited->map(function ($item) {
+            /** @var Product $p */
+            $p = $item['product'];
+            return [
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'recipe_cost' => $item['recipe_cost'],
+                'sale_price' => $item['sale_price'],
+                'margin' => $item['margin'],
+                'margin_percent' => $item['margin_percent'],
+            ];
+        })->values()->toArray();
+
+        $top = $limited->first();
+        /** @var Product $topDish */
+        $topDish = $top['product'];
+        $qualifier = ($direction === 'asc') ? 'más económico de producir' : 'más costoso de producir';
+
+        return new AiQueryResult(
+            intent: 'recipe_costs',
+            summary: "El plato {$qualifier} es '{$topDish->name}' con un costo de receta de {$top['recipe_cost']} (precio de venta: {$top['sale_price']}, margen: {$top['margin_percent']}).",
+            data: $data,
+            meta: ['domain' => 'recipes', 'count' => $dishes->count()]
+        );
+    }
 }

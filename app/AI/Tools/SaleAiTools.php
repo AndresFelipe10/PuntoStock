@@ -126,18 +126,31 @@ class SaleAiTools
     {
         $limit = isset($filters['limit']) ? min(15, max(1, (int)$filters['limit'])) : 5;
 
-        $results = SaleDetail::join('sales', 'sale_details.sale_id', '=', 'sales.id')
+        $query = SaleDetail::join('sales', 'sale_details.sale_id', '=', 'sales.id')
             ->join('products', 'sale_details.product_id', '=', 'products.id')
             ->where('sales.business_id', $businessId)
-            ->where('sales.status', 'completed')
-            ->select(
+            ->where('sales.status', 'completed');
+
+        // Filtrado explícito por tipo de producto (standard para mercancía, dish para platos)
+        $productType = isset($filters['product_type']) ? trim((string)$filters['product_type']) : null;
+        if ($productType === 'standard') {
+            $query->where('products.product_type', 'standard');
+        } elseif ($productType === 'dish') {
+            $query->where('products.product_type', 'dish');
+        } else {
+            // Por defecto excluir materias primas / insumos de rankings de venta
+            $query->whereIn('products.product_type', ['standard', 'dish']);
+        }
+
+        $results = $query->select(
                 'products.id',
                 'products.name',
                 'products.sku',
+                'products.product_type',
                 DB::raw('SUM(sale_details.quantity) as total_quantity'),
                 DB::raw('SUM(sale_details.subtotal) as total_revenue')
             )
-            ->groupBy('products.id', 'products.name', 'products.sku')
+            ->groupBy('products.id', 'products.name', 'products.sku', 'products.product_type')
             ->orderByDesc('total_quantity')
             ->limit($limit)
             ->get();
@@ -151,7 +164,8 @@ class SaleAiTools
         }
 
         $data = $results->map(function ($r) {
-            $qty = (float) $r->total_quantity == (int) $r->total_quantity ? (int) $r->total_quantity : round((float) $r->total_quantity, 3);
+            $isRawMaterial = ($r->product_type ?? '') === 'raw_material';
+            $qty = $isRawMaterial ? round((float) $r->total_quantity, 3) : (int) round((float) $r->total_quantity);
             return [
                 'name' => $r->name,
                 'sku' => $r->sku,
@@ -161,12 +175,18 @@ class SaleAiTools
         })->toArray();
 
         $topName = $results->first()->name;
-        $rawTopQty = (float) $results->first()->total_quantity;
-        $topQty = $rawTopQty == (int) $rawTopQty ? (int) $rawTopQty : round($rawTopQty, 3);
+        $isTopRaw = ($results->first()->product_type ?? '') === 'raw_material';
+        $topQty = $isTopRaw ? round((float) $results->first()->total_quantity, 3) : (int) round((float) $results->first()->total_quantity);
+
+        $label = match($productType) {
+            'standard' => 'mercancía más vendida',
+            'dish' => 'plato estrella',
+            default => 'producto estrella',
+        };
 
         return new AiQueryResult(
             intent: 'top_selling_products',
-            summary: "Tu producto estrella es '{$topName}' con {$topQty} unidades vendidas. Aquí tienes el top {$results->count()}:",
+            summary: "Tu {$label} es '{$topName}' con {$topQty} unidades vendidas. Aquí tienes el top {$results->count()}:",
             data: $data
         );
     }
