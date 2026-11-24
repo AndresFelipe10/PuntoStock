@@ -245,3 +245,34 @@ Todo el proceso se ejecuta dentro de una única transacción atómica `DB::trans
    - El selector de productos organiza las opciones en dos grupos semánticos: `<optgroup label="Mercancía de Mostrador">` (`standard`) e `<optgroup label="Insumos / Materias Primas">` (`raw_material`), mostrando el stock formateado con abreviatura de unidad canónica (`g`, `ml`, `und.`).
    - El buscador en vivo filtra reactivamente las opciones y oculta los `<optgroup>` que quedan sin coincidencias, restaurando ambos grupos al limpiar.
    - Se incorporan tres botones de atajo rápido para el campo `Motivo o Justificación` (`Compra a proveedor`, `Producto dañado`, `Conteo mensual`) con resaltado visual y actualización instantánea.
+
+---
+
+### 10.4 Descuento Inmediato de Stock al Comandar y Reintegro Exacto (Cero Inventario Fantasma)
+
+1. **Deducción Inmediata al Comandar (`RestaurantOrderService::addItemsToOrder`):**
+   - Al agregar productos a una comanda abierta (salón o domicilio), se ejecuta de inmediato el descuento físico vía `InventoryService::deductProductOrRecipeStock`.
+   - **Mercancía de mostrador (`standard`):** Descuenta unidades directas de `products.stock` y registra `InventoryMovement::TYPE_EXIT` con descripción `"Consumo en comanda #..."`.
+   - **Platos con receta (`dish`):** Descuenta las materias primas (`raw_material`) asociadas de manera atómica con `lockForUpdate`. La deducción es no-bloqueante: si no hay suficiente insumo, descuenta hasta la existencia disponible (`min($stock, $required)`) sin detener el pedido.
+   - **Persistencia en el ítem de comanda:** Se marca `stock_deducted = true` y se persiste en `deducted_stock_payload` (JSON) el arreglo exacto de deducciones efectivas:
+     ```json
+     [
+       {"product_id": 14, "quantity": 250.0},
+       {"product_id": 18, "quantity": 50.0}
+     ]
+     ```
+   - Si el plato no posee escandallo formulado, se marca igualmente `stock_deducted = true` con `deducted_stock_payload = []`.
+
+2. **Blindaje de Stock Disponible (`Product::attachAvailableStock` y `Product::getAvailableStockAttribute`):**
+   - Para evitar doble deducción en el inventario disponible consultado por el frontend y por el validador de stock, la consulta sobre `RestaurantOrderItem` filtra exclusivamente con `->where('stock_deducted', false)`. De este modo, los platos ya deducidos físicamente no se restan por segunda vez de forma virtual.
+
+3. **Cero Doble Descuento en Facturación (`billOrder`, `finalizeOrderWithZeroBalance`, `paySplitItems`):**
+   - Al liquidar o pre-pagar una comanda, el servicio verifica `$item->stock_deducted`. Si ya fue descontado al comandar, se omite cualquier nueva deducción. Solo los ítems legacy (`stock_deducted === false`) son procesados en el momento del pago.
+
+4. **Reintegro Exacto sin Inventario Fantasma (`removeItemFromOrder`, `cancelOrder`):**
+   - Cuando se elimina un plato de una comanda o se cancela el pedido por completo, el reingreso al Kardex (`InventoryMovement::TYPE_ENTRY`) lee directamente el contenido de `deducted_stock_payload`.
+   - **Cero Inventario Fantasma:** Si al momento de comandar un insumo tenía stock `0.000` y por ende se le descontó `0.000`, al cancelar la orden se le reintegra exactamente `0.000`, impidiendo que cancelaciones de comandas inflen artificialmente el stock de insumos que nunca existieron físicamente.
+   - **Fallback Retrocompatible:** Si una comanda antigua o registro de test tiene `deducted_stock_payload === null`, el sistema activa un fallback seguro que restaura la receta teórica íntegra, preservando 100% de compatibilidad con datos históricos.
+
+5. **Prorrateo Proporcional en División de Cuentas (`paySplitItems`):**
+   - Al pagar parcialmente una fracción de un ítem con cantidad múltiple (ej. 1 de 2 porciones), el arreglo `deducted_stock_payload` se prorratea matemáticamente entre el ítem pagado y el ítem pendiente remanente, manteniendo `stock_deducted = true` en ambos y conservando la trazabilidad exacta de las materias primas.

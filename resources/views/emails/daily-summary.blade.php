@@ -261,7 +261,7 @@
                             <td><strong>{{ $p['name'] }}</strong></td>
                             <td style="text-align: center; color: #dc2626; font-weight: 600;">{{ $p['stock'] }}</td>
                             <td style="text-align: center; color: #64748b;">{{ $p['min_stock'] }}</td>
-                            <td style="text-align: right; color: #2563eb; font-weight: 600;">+{{ $p['deficit'] }} unid.</td>
+                            <td style="text-align: right; color: #2563eb; font-weight: 600;">+{{ $p['deficit'] }}</td>
                         </tr>
                     @endforeach
                 </tbody>

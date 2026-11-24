@@ -3,6 +3,11 @@
 @section('title', 'Abrir Comanda')
 
 @section('content')
+@php
+    $groupedProducts = isset($products) ? $products->groupBy(fn($p) => $p->category?->name ?? 'General / Sin Categoría') : collect();
+    $oldItems = old('items', []);
+    $rowsToRender = ! empty($oldItems) ? $oldItems : [['product_id' => '', 'quantity' => 1, 'notes' => '']];
+@endphp
 <div class="container py-4" style="max-width: 800px;">
     <div class="d-flex align-items-center mb-4">
         <a href="{{ route('restaurant.tables.index') }}" class="btn btn-outline-secondary btn-sm me-3">
@@ -102,7 +107,87 @@
                         <div id="stock-error-container" class="w-100"></div>
 
                         <div id="items-container">
-                            {{-- Fila inicial vacía --}}
+                            @foreach($rowsToRender as $index => $rowItem)
+                                @php
+                                    $selectedProdId = $rowItem['product_id'] ?? '';
+                                    $selectedQty = $rowItem['quantity'] ?? 1;
+                                    $selectedNotes = $rowItem['notes'] ?? '';
+                                    $matchedProd = $selectedProdId ? $products->firstWhere('id', (int)$selectedProdId) : null;
+                                @endphp
+                                <div class="card bg-light border-0 mb-3 item-row p-3 rounded-3" data-row-index="{{ $index }}">
+                                    <div class="row g-2 align-items-center">
+                                        <div class="col-12 col-md-5">
+                                            <label class="form-label small fw-semibold text-nowrap">Plato / Producto <span class="text-danger">*</span></label>
+                                            <div class="position-relative mb-1">
+                                                <div class="input-group input-group-sm">
+                                                    <span class="input-group-text bg-light text-muted border-end-0"><i class="bi bi-search text-muted"></i></span>
+                                                    <input type="text" class="form-control form-control-sm border-start-0 product-search-input" placeholder="Escribe para buscar plato o bebida..." autocomplete="off" value="{{ $matchedProd ? $matchedProd->name . ' — $' . number_format($matchedProd->sale_price, 0, ',', '.') : '' }}">
+                                                </div>
+                                                <div class="product-dropdown-list list-group position-absolute w-100 shadow-lg border rounded-3 overflow-auto d-none" style="max-height: 220px; z-index: 1050; top: 100%; left: 0; background: #fff;"></div>
+                                            </div>
+                                            <select class="form-select form-select-sm product-select @error("items.{$index}.product_id") is-invalid @enderror" name="items[{{ $index }}][product_id]">
+                                                <option value="" {{ empty($selectedProdId) ? 'selected' : '' }}>-- O selecciona del menú agrupado --</option>
+                                                @foreach($groupedProducts as $categoryName => $catProducts)
+                                                    <optgroup label="{{ $categoryName }}">
+                                                        @foreach($catProducts as $prod)
+                                                            @php
+                                                                $isStd = $prod->isStandard();
+                                                                $availStock = (float) ($prod->available_stock ?? $prod->stock);
+                                                                $availStockFormatted = (float)$availStock == (int)$availStock ? (int)$availStock : $availStock;
+                                                                $insufficientIngredients = $prod->getInsufficientRecipeIngredients(1);
+                                                                $hasRecipeWarning = !empty($insufficientIngredients);
+                                                            @endphp
+                                                            <option value="{{ $prod->id }}" 
+                                                                    data-category="{{ $categoryName }}" 
+                                                                    data-price="{{ $prod->sale_price }}"
+                                                                    data-name="{{ $prod->name }}"
+                                                                    data-is-standard="{{ $isStd ? '1' : '0' }}"
+                                                                    data-stock="{{ $availStock }}"
+                                                                    data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
+                                                                    data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}"
+                                                                    {{ (string)$selectedProdId === (string)$prod->id ? 'selected' : '' }}
+                                                                    {{ ($isStd && $availStock <= 0) ? 'disabled' : '' }}>
+                                                                @if($isStd)
+                                                                    @if($availStock <= 0)
+                                                                        {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}  ·  Agotado
+                                                                    @else
+                                                                        {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}  ·  {{ $availStockFormatted }} disp.
+                                                                    @endif
+                                                                @else
+                                                                    {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}
+                                                                @endif
+                                                            </option>
+                                                        @endforeach
+                                                    </optgroup>
+                                                @endforeach
+                                            </select>
+                                            @error("items.{$index}.product_id")
+                                                <div class="invalid-feedback d-block">{{ $message }}</div>
+                                            @enderror
+                                        </div>
+                                        <div class="col-6 col-md-2">
+                                            <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
+                                            <div class="input-group input-group-sm" style="max-width: 130px;">
+                                                <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
+                                                <input type="number" name="items[{{ $index }}][quantity]" class="form-control text-center input-qty input-stepper @error("items.{$index}.quantity") is-invalid @enderror" value="{{ $selectedQty }}" min="1" max="999">
+                                                <button type="button" class="btn btn-outline-secondary btn-qty-plus fw-bold px-2">+</button>
+                                            </div>
+                                            @error("items.{$index}.quantity")
+                                                <div class="invalid-feedback d-block">{{ $message }}</div>
+                                            @enderror
+                                        </div>
+                                        <div class="col-6 col-md-4">
+                                            <label class="form-label small fw-semibold text-nowrap">Observación / Modificación</label>
+                                            <input type="text" class="form-control form-select-sm" name="items[{{ $index }}][notes]" placeholder="Ej: Sin cebolla, término 3/4" value="{{ $selectedNotes }}">
+                                        </div>
+                                        <div class="col-12 col-md-1 text-end pt-md-4">
+                                            <button type="button" class="btn btn-sm btn-outline-danger remove-item-btn" title="Eliminar plato">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            @endforeach
                         </div>
 
                         {{-- Botón ergonómico inferior para agregar platos sin scroll repetitivo --}}
@@ -125,10 +210,6 @@
     @endif
 </div>
 
-@php
-    $groupedProducts = $products->groupBy(fn($p) => $p->category?->name ?? 'General / Sin Categoría');
-@endphp
-
 <template id="item-row-template">
     <div class="card bg-light border-0 mb-3 item-row p-3 rounded-3">
         <div class="row g-2 align-items-center">
@@ -141,7 +222,7 @@
                     </div>
                     <div class="product-dropdown-list list-group position-absolute w-100 shadow-lg border rounded-3 overflow-auto d-none" style="max-height: 220px; z-index: 1050; top: 100%; left: 0; background: #fff;"></div>
                 </div>
-                <select class="form-select form-select-sm product-select" name="items[INDEX][product_id]" required>
+                <select class="form-select form-select-sm product-select" name="items[INDEX][product_id]">
                     <option value="" disabled selected>-- O selecciona del menú agrupado --</option>
                     @foreach($groupedProducts as $categoryName => $catProducts)
                         <optgroup label="{{ $categoryName }}">
@@ -181,7 +262,7 @@
                 <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
                 <div class="input-group input-group-sm" style="max-width: 130px;">
                     <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
-                    <input type="number" name="items[INDEX][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="999" required>
+                    <input type="number" name="items[INDEX][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="999">
                     <button type="button" class="btn btn-outline-secondary btn-qty-plus fw-bold px-2">+</button>
                 </div>
             </div>
@@ -190,7 +271,7 @@
                 <input type="text" class="form-control form-select-sm" name="items[INDEX][notes]" placeholder="Ej: Sin cebolla, término 3/4">
             </div>
             <div class="col-12 col-md-1 text-end pt-md-4">
-                <button type="button" class="btn btn-sm btn-outline-danger remove-item-btn">
+                <button type="button" class="btn btn-sm btn-outline-danger remove-item-btn" title="Eliminar plato">
                     <i class="bi bi-trash"></i>
                 </button>
             </div>
@@ -203,7 +284,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const container = document.getElementById('items-container');
     const template = document.getElementById('item-row-template');
     const addBtn = document.getElementById('btn-add-item');
-    let itemIndex = 0;
+    let itemIndex = {{ count($rowsToRender) }};
 
     function showStockErrorBanner(productName, availableStock, requestedQuantity, targetContainer) {
         let container = targetContainer || document.getElementById('stock-error-container');
@@ -611,6 +692,13 @@ document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.item-row').forEach(row => {
         attachQuantityControls(row);
         attachProductSearch(row);
+        const removeBtn = row.querySelector('.remove-item-btn');
+        if (removeBtn) {
+            removeBtn.addEventListener('click', function () {
+                row.remove();
+                updateBottomBtnVisibility();
+            });
+        }
     });
 
     const addBtnBottom = document.getElementById('btn-add-item-bottom');

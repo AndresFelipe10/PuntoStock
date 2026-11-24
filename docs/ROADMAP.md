@@ -54,4 +54,4 @@ Según [`docs/PLAN_PROYECTO.md`](PLAN_PROYECTO.md), el éxito del proyecto se ev
 | **Independencia del núcleo frente a IA** | ✅ Cumplido | El núcleo funciona al 100% con `AI_MODULE_ENABLED=false` o sin API key de Gemini. |
 | **Base de datos persistente** | ✅ Cumplido | Volumen Docker `mysql_data` (dev) y `mysql_prod_data` (prod) con scripts automatizados de respaldo y restauración. |
 | **Despliegue sin herramientas técnicas en cliente** | ✅ Cumplido | El usuario final únicamente interactúa mediante navegador web bajo HTTP/HTTPS; toda la infraestructura corre contenerizada. |
-| **Suite global de pruebas pasando** | ✅ Cumplido | **311 tests pasando (1607 assertions)** con 0 errores y 0 fallos. |
+| **Suite global de pruebas pasando** | ✅ Cumplido | **598 tests pasando (3,963 assertions)** con 0 errores y 0 fallos. |

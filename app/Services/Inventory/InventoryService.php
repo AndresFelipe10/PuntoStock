@@ -79,6 +79,8 @@ class InventoryService
 
     /**
      * Deduct stock for a product or its recipe ingredients (BOM / Escandallo).
+     *
+     * @return array<int, array{product_id: int, quantity: float}> Effectively deducted items and quantities.
      */
     public function deductProductOrRecipeStock(
         Product $product,
@@ -86,18 +88,19 @@ class InventoryService
         string $reason,
         int $userId,
         ?int $saleId = null
-    ): void {
+    ): array {
         $quantity = (float) $quantitySold;
         if ($quantity <= 0) {
-            return;
+            return [];
         }
 
         // Si el producto tiene receta vinculada, se descuentan sus ingredientes
         if ($product->hasRecipe()) {
+            $deductedItems = [];
             $recipeItems = $product->recipeItems()->with('ingredient')->get();
             foreach ($recipeItems as $recipeItem) {
                 $ingredient = $recipeItem->ingredient;
-                if (!$ingredient) {
+                if (! $ingredient) {
                     continue;
                 }
 
@@ -118,6 +121,10 @@ class InventoryService
                         $userId,
                         $saleId
                     );
+                    $deductedItems[] = [
+                        'product_id' => $ingredient->id,
+                        'quantity' => $deductQty,
+                    ];
                 } else {
                     // Liquidación no bloqueante para insumos de cocina: no abortamos el cobro de la mesa
                     if ($availStock > 0) {
@@ -130,12 +137,17 @@ class InventoryService
                             $userId,
                             $saleId
                         );
+                        $deductedItems[] = [
+                            'product_id' => $ingredient->id,
+                            'quantity' => $availStock,
+                        ];
                     }
                     // Si el stock ya es <= 0, no se deduce físicamente para evitar stock negativo,
                     // permitiendo que la comanda se facture, la mesa se libere y el cliente pague.
                 }
             }
-            return;
+
+            return $deductedItems;
         }
 
         // Si no tiene receta pero es producto estándar o materia prima, se descuenta directamente
@@ -148,8 +160,17 @@ class InventoryService
                 $userId,
                 $saleId
             );
+
+            return [
+                [
+                    'product_id' => $product->id,
+                    'quantity' => $quantity,
+                ],
+            ];
         }
+
         // Si es un plato sin receta (dish), no tiene existencias físicas y se procesa limpiamente sin deducir
+        return [];
     }
 
     /**

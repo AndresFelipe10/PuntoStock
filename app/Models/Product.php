@@ -176,6 +176,7 @@ class Product extends Model
         $committed = (float) RestaurantOrderItem::where('product_id', $this->id)
             ->where('status', '!=', 'cancelled')
             ->where('payment_status', 'pending')
+            ->where('stock_deducted', false)
             ->whereHas('order', function ($q) use ($businessId) {
                 $q->where('business_id', $businessId)
                     ->whereNotIn('status', ['billed', 'closed', 'cancelled'])
@@ -241,6 +242,7 @@ class Product extends Model
             $committedMap = RestaurantOrderItem::whereIn('product_id', $standardIds)
                 ->where('status', '!=', 'cancelled')
                 ->where('payment_status', 'pending')
+                ->where('stock_deducted', false)
                 ->whereHas('order', function ($q) use ($businessId) {
                     $q->where('business_id', $businessId)
                         ->whereNotIn('status', ['billed', 'closed', 'cancelled'])

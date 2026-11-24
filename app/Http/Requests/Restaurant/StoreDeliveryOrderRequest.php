@@ -116,5 +116,12 @@ class StoreDeliveryOrderRequest extends FormRequest
                 $this->merge(['delivery_phone' => null]);
             }
         }
+
+        if ($this->has('items') && is_array($this->input('items'))) {
+            $filtered = array_values(array_filter($this->input('items'), function ($item) {
+                return ! empty($item['product_id']);
+            }));
+            $this->merge(['items' => empty($filtered) ? null : $filtered]);
+        }
     }
 }

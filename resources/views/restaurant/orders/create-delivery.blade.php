@@ -3,6 +3,11 @@
 @section('title', 'Nuevo Pedido Domicilio / Para Llevar')
 
 @section('content')
+@php
+    $groupedProducts = isset($products) ? $products->groupBy(fn($p) => $p->category?->name ?? 'General / Sin Categoría') : collect();
+    $oldItems = old('items', []);
+    $rowsToRender = ! empty($oldItems) ? $oldItems : [['product_id' => '', 'quantity' => 1, 'notes' => '']];
+@endphp
 <div class="container py-4 pt-2 pt-md-3" style="max-width: 900px;">
     <div class="d-flex align-items-center mb-4 mt-1">
         <a href="{{ route('restaurant.orders.deliveries') }}" class="btn btn-outline-secondary btn-sm me-3">
@@ -104,78 +109,88 @@
                     {{-- Slot contextual para alerta de stock (Mobile-First, no altera la barra superior) --}}
                     <div id="stock-error-container" class="w-100"></div>
 
-                    @php
-                        $groupedProducts = $products->groupBy(fn($p) => $p->category?->name ?? 'General / Sin Categoría');
-                    @endphp
-
                     <div id="items-container">
-                        {{-- Primera línea predeterminada --}}
-                        <div class="card bg-light border-0 mb-3 item-row p-3 rounded-3">
-                            <div class="row g-2 align-items-center">
-                                <div class="col-12 col-md-5">
-                                    <label class="form-label small fw-semibold text-nowrap">Plato / Producto <span class="text-danger">*</span></label>
-                                    <div class="position-relative mb-1">
-                                        <div class="input-group input-group-sm">
-                                            <span class="input-group-text bg-light text-muted border-end-0"><i class="bi bi-search text-muted"></i></span>
-                                            <input type="text" class="form-control form-control-sm border-start-0 product-search-input" placeholder="Escribe para buscar plato o bebida..." autocomplete="off">
+                        @foreach($rowsToRender as $index => $rowItem)
+                            @php
+                                $selectedProdId = $rowItem['product_id'] ?? '';
+                                $selectedQty = $rowItem['quantity'] ?? 1;
+                                $selectedNotes = $rowItem['notes'] ?? '';
+                                $matchedProd = $selectedProdId ? $products->firstWhere('id', (int)$selectedProdId) : null;
+                            @endphp
+                            <div class="card bg-light border-0 mb-3 item-row p-3 rounded-3" data-row-index="{{ $index }}">
+                                <div class="row g-2 align-items-center">
+                                    <div class="col-12 col-md-5">
+                                        <label class="form-label small fw-semibold text-nowrap">Plato / Producto <span class="text-danger">*</span></label>
+                                        <div class="position-relative mb-1">
+                                            <div class="input-group input-group-sm">
+                                                <span class="input-group-text bg-light text-muted border-end-0"><i class="bi bi-search text-muted"></i></span>
+                                                <input type="text" class="form-control form-control-sm border-start-0 product-search-input" placeholder="Escribe para buscar plato o bebida..." autocomplete="off" value="{{ $matchedProd ? $matchedProd->name . ' — $' . number_format($matchedProd->sale_price, 0, ',', '.') : '' }}">
+                                            </div>
+                                            <div class="product-dropdown-list list-group position-absolute w-100 shadow-lg border rounded-3 overflow-auto d-none" style="max-height: 220px; z-index: 1050; top: 100%; left: 0; background: #fff;"></div>
                                         </div>
-                                        <div class="product-dropdown-list list-group position-absolute w-100 shadow-lg border rounded-3 overflow-auto d-none" style="max-height: 220px; z-index: 1050; top: 100%; left: 0; background: #fff;"></div>
-                                    </div>
-                                    <select class="form-select form-select-sm product-select" name="items[0][product_id]" required>
-                                        <option value="" disabled selected>-- O selecciona del menú agrupado --</option>
-                                        @foreach($groupedProducts as $categoryName => $catProducts)
-                                            <optgroup label="{{ $categoryName }}">
-                                                @foreach($catProducts as $prod)
-                                                    @php
-                                                        $isStd = $prod->isStandard();
-                                                        $availStock = (float) ($prod->available_stock ?? $prod->stock);
-                                                        $availStockFormatted = (float)$availStock == (int)$availStock ? (int)$availStock : $availStock;
-                                                        $insufficientIngredients = $prod->getInsufficientRecipeIngredients(1);
-                                                        $hasRecipeWarning = !empty($insufficientIngredients);
-                                                    @endphp
-                                                    <option value="{{ $prod->id }}" 
-                                                            data-category="{{ $categoryName }}" 
-                                                            data-price="{{ $prod->sale_price }}"
-                                                            data-name="{{ $prod->name }}"
-                                                            data-is-standard="{{ $isStd ? '1' : '0' }}"
-                                                            data-stock="{{ $availStock }}"
-                                                            data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
-                                                            data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}"
-                                                            {{ ($isStd && $availStock <= 0) ? 'disabled' : '' }}>
-                                                        @if($isStd)
-                                                            @if($availStock <= 0)
-                                                                {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}  ·  Agotado
+                                        <select class="form-select form-select-sm product-select @error("items.{$index}.product_id") is-invalid @enderror" name="items[{{ $index }}][product_id]">
+                                            <option value="" {{ empty($selectedProdId) ? 'selected' : '' }}>-- O selecciona del menú agrupado --</option>
+                                            @foreach($groupedProducts as $categoryName => $catProducts)
+                                                <optgroup label="{{ $categoryName }}">
+                                                    @foreach($catProducts as $prod)
+                                                        @php
+                                                            $isStd = $prod->isStandard();
+                                                            $availStock = (float) ($prod->available_stock ?? $prod->stock);
+                                                            $availStockFormatted = (float)$availStock == (int)$availStock ? (int)$availStock : $availStock;
+                                                            $insufficientIngredients = $prod->getInsufficientRecipeIngredients(1);
+                                                            $hasRecipeWarning = !empty($insufficientIngredients);
+                                                        @endphp
+                                                        <option value="{{ $prod->id }}" 
+                                                                data-category="{{ $categoryName }}" 
+                                                                data-price="{{ $prod->sale_price }}"
+                                                                data-name="{{ $prod->name }}"
+                                                                data-is-standard="{{ $isStd ? '1' : '0' }}"
+                                                                data-stock="{{ $availStock }}"
+                                                                data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
+                                                                data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}"
+                                                                {{ (string)$selectedProdId === (string)$prod->id ? 'selected' : '' }}
+                                                                {{ ($isStd && $availStock <= 0) ? 'disabled' : '' }}>
+                                                            @if($isStd)
+                                                                @if($availStock <= 0)
+                                                                    {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}  ·  Agotado
+                                                                @else
+                                                                    {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}  ·  {{ $availStockFormatted }} disp.
+                                                                @endif
                                                             @else
-                                                                {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}  ·  {{ $availStockFormatted }} disp.
+                                                                {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}
                                                             @endif
-                                                        @else
-                                                            {{ $prod->name }} — ${{ number_format($prod->sale_price, 0, ',', '.') }}
-                                                        @endif
-                                                    </option>
-                                                @endforeach
-                                            </optgroup>
-                                        @endforeach
-                                    </select>
-                                </div>
-                                <div class="col-6 col-md-2">
-                                    <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
-                                    <div class="input-group input-group-sm" style="max-width: 130px;">
-                                        <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
-                                        <input type="number" name="items[0][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="9999" required>
-                                        <button type="button" class="btn btn-outline-secondary btn-qty-plus fw-bold px-2">+</button>
+                                                        </option>
+                                                    @endforeach
+                                                </optgroup>
+                                            @endforeach
+                                        </select>
+                                        @error("items.{$index}.product_id")
+                                            <div class="invalid-feedback d-block">{{ $message }}</div>
+                                        @enderror
                                     </div>
-                                </div>
-                                <div class="col-6 col-md-4">
-                                    <label class="form-label small fw-semibold text-nowrap">Observación</label>
-                                    <input type="text" class="form-control form-select-sm" name="items[0][notes]" placeholder="Ej: Sin cebolla, extra salsa" maxlength="255">
-                                </div>
-                                <div class="col-12 col-md-1 text-end pt-md-4">
-                                    <button type="button" class="btn btn-sm btn-outline-danger remove-item-btn" disabled>
-                                        <i class="bi bi-trash"></i>
-                                    </button>
+                                    <div class="col-6 col-md-2">
+                                        <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
+                                        <div class="input-group input-group-sm" style="max-width: 130px;">
+                                            <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
+                                            <input type="number" name="items[{{ $index }}][quantity]" class="form-control text-center input-qty input-stepper @error("items.{$index}.quantity") is-invalid @enderror" value="{{ $selectedQty }}" min="1" max="9999">
+                                            <button type="button" class="btn btn-outline-secondary btn-qty-plus fw-bold px-2">+</button>
+                                        </div>
+                                        @error("items.{$index}.quantity")
+                                            <div class="invalid-feedback d-block">{{ $message }}</div>
+                                        @enderror
+                                    </div>
+                                    <div class="col-6 col-md-4">
+                                        <label class="form-label small fw-semibold text-nowrap">Observación</label>
+                                        <input type="text" class="form-control form-select-sm" name="items[{{ $index }}][notes]" placeholder="Ej: Sin cebolla, extra salsa" maxlength="255" value="{{ $selectedNotes }}">
+                                    </div>
+                                    <div class="col-12 col-md-1 text-end pt-md-4">
+                                        <button type="button" class="btn btn-sm btn-outline-danger remove-item-btn" title="Eliminar plato">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
+                        @endforeach
                     </div>
 
                     {{-- Botón ergonómico inferior para agregar platos sin scroll repetitivo --}}
@@ -214,7 +229,7 @@
                     </div>
                     <div class="product-dropdown-list list-group position-absolute w-100 shadow-lg border rounded-3 overflow-auto d-none" style="max-height: 220px; z-index: 1050; top: 100%; left: 0; background: #fff;"></div>
                 </div>
-                <select class="form-select form-select-sm product-select" name="items[INDEX][product_id]" required>
+                <select class="form-select form-select-sm product-select" name="items[INDEX][product_id]">
                     <option value="" disabled selected>-- O selecciona del menú agrupado --</option>
                     @foreach($groupedProducts as $categoryName => $catProducts)
                         <optgroup label="{{ $categoryName }}">
@@ -254,7 +269,7 @@
                 <label class="form-label small fw-semibold text-nowrap">Cantidad <span class="text-danger">*</span></label>
                 <div class="input-group input-group-sm" style="max-width: 130px;">
                     <button type="button" class="btn btn-outline-secondary btn-qty-minus fw-bold px-2">−</button>
-                    <input type="number" name="items[INDEX][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="9999" required>
+                    <input type="number" name="items[INDEX][quantity]" class="form-control text-center input-qty input-stepper" value="1" min="1" max="9999">
                     <button type="button" class="btn btn-outline-secondary btn-qty-plus fw-bold px-2">+</button>
                 </div>
             </div>
@@ -755,9 +770,16 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     // Inicializar controles en filas existentes
-    document.querySelectorAll('.item-row').forEach(row => {
+    document.querySelectorAll('#items-container .item-row').forEach(row => {
         attachQuantityControls(row);
         attachProductSearch(row);
+        const removeBtn = row.querySelector('.remove-item-btn');
+        if (removeBtn) {
+            removeBtn.addEventListener('click', function () {
+                row.remove();
+                updateDeliveryBottomBtnVisibility();
+            });
+        }
     });
 
     // Dynamic items
@@ -765,7 +787,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const template = document.getElementById('item-row-template');
     const addBtn = document.getElementById('btn-add-item');
     const addBtnBottom = document.getElementById('btn-add-item-delivery-bottom');
-    let itemIndex = 1;
+    let itemIndex = {{ count($rowsToRender) }};
 
     let isTopBtnIntersecting = true;
     function updateDeliveryBottomBtnVisibility() {
@@ -1246,6 +1268,89 @@ document.addEventListener('DOMContentLoaded', function () {
                     quickCustomerErrors.classList.remove('d-none');
                 }
             });
+        });
+    }
+
+    // Validación preventiva en cliente para pedidos a domicilio / para llevar (Cero pérdida de ítems u observaciones)
+    const deliveryForm = document.getElementById('deliveryForm');
+    if (deliveryForm) {
+        deliveryForm.addEventListener('submit', function (e) {
+            let hasError = false;
+            let firstInvalidEl = null;
+
+            // Limpiar estados de error previos
+            deliveryForm.querySelectorAll('.is-invalid').forEach(el => el.classList.remove('is-invalid'));
+            const existingAlert = document.getElementById('delivery-validation-alert');
+            if (existingAlert) existingAlert.remove();
+
+            const isDelivery = typeDelivery && typeDelivery.checked;
+            const customerNameInput = document.getElementById('customer_name');
+            const deliveryPhoneInput = document.getElementById('delivery_phone');
+            const deliveryAddressInput = document.getElementById('delivery_address');
+
+            if (!customerNameInput || customerNameInput.value.trim().length < 2) {
+                hasError = true;
+                if (customerNameInput) {
+                    customerNameInput.classList.add('is-invalid');
+                    if (!firstInvalidEl) firstInvalidEl = customerNameInput;
+                }
+            }
+
+            if (isDelivery) {
+                if (!deliveryPhoneInput || deliveryPhoneInput.value.trim().length < 7) {
+                    hasError = true;
+                    if (deliveryPhoneInput) {
+                        deliveryPhoneInput.classList.add('is-invalid');
+                        if (!firstInvalidEl) firstInvalidEl = deliveryPhoneInput;
+                    }
+                }
+                if (!deliveryAddressInput || deliveryAddressInput.value.trim().length < 5) {
+                    hasError = true;
+                    if (deliveryAddressInput) {
+                        deliveryAddressInput.classList.add('is-invalid');
+                        if (!firstInvalidEl) firstInvalidEl = deliveryAddressInput;
+                    }
+                }
+            }
+
+            // Validar que exista al menos un plato seleccionado con product_id
+            const rows = container ? container.querySelectorAll('.item-row') : [];
+            let hasAtLeastOneSelectedProduct = false;
+            rows.forEach(row => {
+                const sel = row.querySelector('.product-select');
+                if (sel && sel.value) {
+                    hasAtLeastOneSelectedProduct = true;
+                }
+            });
+
+            if (!hasAtLeastOneSelectedProduct) {
+                hasError = true;
+                const firstRowSelect = container ? container.querySelector('.product-select') : null;
+                if (firstRowSelect) {
+                    firstRowSelect.classList.add('is-invalid');
+                    if (!firstInvalidEl) firstInvalidEl = firstRowSelect;
+                }
+            }
+
+            if (hasError) {
+                e.preventDefault();
+                e.stopPropagation();
+
+                const alertDiv = document.createElement('div');
+                alertDiv.id = 'delivery-validation-alert';
+                alertDiv.className = 'alert alert-danger shadow-sm rounded-3 py-2 px-3 mb-3 d-flex align-items-center gap-2';
+                alertDiv.innerHTML = '<i class="bi bi-exclamation-triangle-fill fs-5"></i><span>Por favor completa los campos obligatorios del cliente y selecciona al menos un plato o producto.</span>';
+
+                if (container && container.parentNode) {
+                    container.parentNode.insertBefore(alertDiv, container);
+                }
+
+                if (firstInvalidEl) {
+                    firstInvalidEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    firstInvalidEl.focus();
+                }
+                return false;
+            }
         });
     }
 });

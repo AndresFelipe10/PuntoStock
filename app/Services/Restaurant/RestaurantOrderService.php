@@ -115,6 +115,7 @@ class RestaurantOrderService
             }
 
             $createdItems = new Collection();
+            $userId = $order->user_id ?? auth()->id() ?? 1;
 
             foreach ($itemsData as $itemData) {
                 $product = Product::where('business_id', $order->business_id)
@@ -123,6 +124,19 @@ class RestaurantOrderService
                 $quantity = round((float) $itemData['quantity'], 3);
                 $unitPrice = round((float) $product->sale_price, 2);
                 $subtotal = round($quantity * $unitPrice, 2);
+
+                // Descuento inmediato de stock / recetas al comandar
+                $deductionReason = "Comanda #{$lockedOrder->order_number}";
+                if ($product->isStandard() || $product->isRawMaterial()) {
+                    $deductionReason = "Consumo en comanda #{$lockedOrder->order_number}";
+                }
+
+                $deductedPayload = $this->inventoryService->deductProductOrRecipeStock(
+                    product: $product,
+                    quantitySold: $quantity,
+                    reason: $deductionReason,
+                    userId: $userId
+                );
 
                 $orderItem = RestaurantOrderItem::create([
                     'business_id' => $order->business_id,
@@ -134,6 +148,8 @@ class RestaurantOrderService
                     'notes' => ! empty($itemData['notes']) ? trim($itemData['notes']) : null,
                     'status' => 'kitchen',
                     'printed_to_kitchen' => true,
+                    'stock_deducted' => true,
+                    'deducted_stock_payload' => $deductedPayload,
                     'batch_number' => $batchNumber,
                 ]);
 
@@ -537,28 +553,84 @@ class RestaurantOrderService
                 ]);
             }
 
-            // 1. Revertir inventario ÚNICAMENTE de la cantidad retirada con trazabilidad
+            // 1. Revertir inventario ÚNICAMENTE de lo que fue efectivamente deducido (evita inventario fantasma)
             $product = Product::lockForUpdate()->find($lockedItem->product_id);
-            if ($product) {
-                $movementReason = $qtyToRemove >= $currentQty
-                    ? "Cancelación total de ítem en comanda #{$lockedOrder->order_number}: {$reason}"
-                    : "Reducción parcial de ítem (-{$qtyToRemove} un.) en comanda #{$lockedOrder->order_number}: {$reason}";
+            $ratio = $currentQty > 0 ? ($qtyToRemove / $currentQty) : 0;
+            $movementReason = $qtyToRemove >= $currentQty
+                ? "Devolución por retiro en comanda #{$lockedOrder->order_number}: {$reason}"
+                : "Devolución por reducción parcial (-{$qtyToRemove} un.) en comanda #{$lockedOrder->order_number}: {$reason}";
 
-                if ($product->hasRecipe()) {
-                    $this->inventoryService->restoreProductOrRecipeStock(
-                        product: $product,
-                        quantityToRestore: $qtyToRemove,
-                        reason: $movementReason,
-                        userId: $admin->id
-                    );
+            if ($lockedItem->deducted_stock_payload !== null) {
+                // Modo nuevo: restauración exacta desde el payload
+                if (is_array($lockedItem->deducted_stock_payload) && count($lockedItem->deducted_stock_payload) > 0) {
+                    $updatedPayload = [];
+                    foreach ($lockedItem->deducted_stock_payload as $entry) {
+                        $restoreAmount = round(((float) $entry['quantity']) * $ratio, 3);
+                        $remainingAmount = round(((float) $entry['quantity']) - $restoreAmount, 3);
+                        if ($restoreAmount > 0) {
+                            $targetProduct = Product::lockForUpdate()->find($entry['product_id']);
+                            if ($targetProduct) {
+                                $this->inventoryService->registerMovement(
+                                    product: $targetProduct,
+                                    type: InventoryMovement::TYPE_ENTRY,
+                                    quantity: $restoreAmount,
+                                    reason: $movementReason,
+                                    userId: $admin->id
+                                );
+                            }
+                        }
+                        if ($remainingAmount > 0) {
+                            $updatedPayload[] = [
+                                'product_id' => $entry['product_id'],
+                                'quantity' => $remainingAmount,
+                            ];
+                        }
+                    }
+
+                    if ($qtyToRemove >= $currentQty) {
+                        $lockedItem->update([
+                            'stock_deducted' => false,
+                            'deducted_stock_payload' => null,
+                        ]);
+                    } else {
+                        $lockedItem->update([
+                            'deducted_stock_payload' => $updatedPayload,
+                        ]);
+                    }
                 } else {
-                    $this->inventoryService->registerMovement(
-                        product: $product,
-                        type: InventoryMovement::TYPE_ENTRY,
-                        quantity: $qtyToRemove,
-                        reason: $movementReason,
-                        userId: $admin->id,
-                    );
+                    // Plato sin receta o insumo con 0 stock registrado: payload vacío, no restaurar nada fantasma
+                    if ($qtyToRemove >= $currentQty) {
+                        $lockedItem->update([
+                            'stock_deducted' => false,
+                            'deducted_stock_payload' => null,
+                        ]);
+                    }
+                }
+            } else {
+                // Modo legacy / retrocompatibilidad con órdenes o tests sin payload explícito
+                if ($product) {
+                    if ($product->hasRecipe()) {
+                        $this->inventoryService->restoreProductOrRecipeStock(
+                            product: $product,
+                            quantityToRestore: $qtyToRemove,
+                            reason: $movementReason,
+                            userId: $admin->id
+                        );
+                    } else {
+                        $this->inventoryService->registerMovement(
+                            product: $product,
+                            type: InventoryMovement::TYPE_ENTRY,
+                            quantity: $qtyToRemove,
+                            reason: $movementReason,
+                            userId: $admin->id
+                        );
+                    }
+                }
+                if ($qtyToRemove >= $currentQty) {
+                    $lockedItem->update([
+                        'stock_deducted' => false,
+                        'deducted_stock_payload' => null,
+                    ]);
                 }
             }
 
@@ -603,7 +675,7 @@ class RestaurantOrderService
                     ->get();
 
                 foreach ($paidItems as $pItem) {
-                    if ($pItem->product) {
+                    if ($pItem->product && ! $pItem->stock_deducted) {
                         $movementExists = InventoryMovement::where('product_id', $pItem->product_id)
                             ->where('reason', 'like', "%Comanda {$lockedOrder->order_number}%")
                             ->exists();
@@ -615,6 +687,8 @@ class RestaurantOrderService
                                 reason: "Venta comanda #{$lockedOrder->order_number} cerrada tras anulación de ítems pendientes",
                                 userId: $admin->id
                             );
+                            $pItem->stock_deducted = true;
+                            $pItem->save();
                         }
                     }
                 }
@@ -690,28 +764,54 @@ class RestaurantOrderService
 
             foreach ($activeItems as $activeItem) {
                 $product = Product::lockForUpdate()->find($activeItem->product_id);
-                if ($product) {
-                    $cancelReason = "Anulación de comanda #{$lockedOrder->order_number}: {$reason}";
-                    if ($product->hasRecipe()) {
-                        $this->inventoryService->restoreProductOrRecipeStock(
-                            product: $product,
-                            quantityToRestore: $activeItem->quantity,
-                            reason: $cancelReason,
-                            userId: $admin->id
-                        );
-                    } else {
-                        $this->inventoryService->registerMovement(
-                            product: $product,
-                            type: InventoryMovement::TYPE_ENTRY,
-                            quantity: $activeItem->quantity,
-                            reason: $cancelReason,
-                            userId: $admin->id
-                        );
+                $cancelReason = "Devolución por anulación de comanda #{$lockedOrder->order_number}: {$reason}";
+
+                if ($activeItem->deducted_stock_payload !== null) {
+                    // Modo nuevo: restauración exacta de lo efectivamente deducido (evita inventario fantasma)
+                    if (is_array($activeItem->deducted_stock_payload) && count($activeItem->deducted_stock_payload) > 0) {
+                        foreach ($activeItem->deducted_stock_payload as $entry) {
+                            $restoreAmount = round((float) $entry['quantity'], 3);
+                            if ($restoreAmount > 0) {
+                                $targetProduct = Product::lockForUpdate()->find($entry['product_id']);
+                                if ($targetProduct) {
+                                    $this->inventoryService->registerMovement(
+                                        product: $targetProduct,
+                                        type: InventoryMovement::TYPE_ENTRY,
+                                        quantity: $restoreAmount,
+                                        reason: $cancelReason,
+                                        userId: $admin->id
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    // Si el payload es [] (plato sin receta o insumo sin stock previo), no restaurar nada fantasma
+                } else {
+                    // Modo legacy / retrocompatibilidad
+                    if ($product) {
+                        if ($product->hasRecipe()) {
+                            $this->inventoryService->restoreProductOrRecipeStock(
+                                product: $product,
+                                quantityToRestore: $activeItem->quantity,
+                                reason: $cancelReason,
+                                userId: $admin->id
+                            );
+                        } else {
+                            $this->inventoryService->registerMovement(
+                                product: $product,
+                                type: InventoryMovement::TYPE_ENTRY,
+                                quantity: $activeItem->quantity,
+                                reason: $cancelReason,
+                                userId: $admin->id
+                            );
+                        }
                     }
                 }
 
                 $activeItem->update([
                     'status' => 'cancelled',
+                    'stock_deducted' => false,
+                    'deducted_stock_payload' => null,
                     'cancelled_by' => $admin->id,
                     'cancelled_at' => now(),
                     'cancellation_reason' => $reason,
@@ -773,7 +873,7 @@ class RestaurantOrderService
                 ->get();
 
             foreach ($paidItems as $item) {
-                if ($item->product) {
+                if ($item->product && ! $item->stock_deducted) {
                     $movementExists = InventoryMovement::where('product_id', $item->product_id)
                         ->where('reason', 'like', "%Comanda {$lockedOrder->order_number}%")
                         ->exists();
@@ -785,6 +885,8 @@ class RestaurantOrderService
                             reason: "Cierre comanda #{$lockedOrder->order_number}",
                             userId: $user?->id ?? $lockedOrder->user_id
                         );
+                        $item->stock_deducted = true;
+                        $item->save();
                     }
                 }
             }
@@ -1431,14 +1533,17 @@ class RestaurantOrderService
                             'payment_id' => $sale->id,
                         ]);
 
-                        if ($item->product) {
-                            $this->inventoryService->deductProductOrRecipeStock(
+                        if ($item->product && ! $item->stock_deducted) {
+                            $deductedPayload = $this->inventoryService->deductProductOrRecipeStock(
                                 product: $item->product,
                                 quantitySold: $item->quantity,
                                 reason: "Venta división en partes iguales #{$invoiceNumber} (Comanda {$lockedOrder->order_number})",
                                 userId: $user->id,
                                 saleId: $sale->id
                             );
+                            $item->stock_deducted = true;
+                            $item->deducted_stock_payload = $deductedPayload;
+                            $item->save();
                         }
                     }
 
@@ -1520,8 +1625,11 @@ class RestaurantOrderService
                     'subtotal' => $itemSubtotal,
                 ]);
 
-                if ($item->product) {
-                    $this->inventoryService->deductProductOrRecipeStock(
+                $wasPreviouslyDeducted = (bool) $item->stock_deducted;
+                $deductedPayload = null;
+
+                if ($item->product && ! $wasPreviouslyDeducted) {
+                    $deductedPayload = $this->inventoryService->deductProductOrRecipeStock(
                         product: $item->product,
                         quantitySold: $qtyToPay,
                         reason: "Venta división de cuenta #{$invoiceNumber} (Comanda {$lockedOrder->order_number})",
@@ -1536,9 +1644,42 @@ class RestaurantOrderService
                     // 1) Reducir la cantidad del ítem original que permanece 'pending'
                     $remainingQty = round($currentQty - $qtyToPay, 3);
                     $remainingSubtotal = round($remainingQty * (float) $item->unit_price, 2);
+
+                    $ratioPaid = $currentQty > 0 ? ($qtyToPay / $currentQty) : 0;
+                    $paidPayload = null;
+                    $remainingPayload = null;
+
+                    if ($wasPreviouslyDeducted) {
+                        if (is_array($item->deducted_stock_payload)) {
+                            $paidPayload = [];
+                            $remainingPayload = [];
+                            foreach ($item->deducted_stock_payload as $entry) {
+                                $totalEntryQty = (float) $entry['quantity'];
+                                $paidAmount = round($totalEntryQty * $ratioPaid, 3);
+                                $remAmount = round($totalEntryQty - $paidAmount, 3);
+                                $paidPayload[] = [
+                                    'product_id' => $entry['product_id'],
+                                    'quantity' => $paidAmount,
+                                ];
+                                $remainingPayload[] = [
+                                    'product_id' => $entry['product_id'],
+                                    'quantity' => $remAmount,
+                                ];
+                            }
+                        }
+                        $remainingStockDeducted = true;
+                    } else {
+                        // Era legacy: solo se descontó la porción pagada
+                        $paidPayload = $deductedPayload;
+                        $remainingPayload = null;
+                        $remainingStockDeducted = false;
+                    }
+
                     $item->update([
                         'quantity' => $remainingQty,
                         'subtotal' => $remainingSubtotal,
+                        'stock_deducted' => $remainingStockDeducted,
+                        'deducted_stock_payload' => $remainingPayload,
                     ]);
 
                     // 2) Crear un nuevo RestaurantOrderItem con la porción pagada
@@ -1555,6 +1696,8 @@ class RestaurantOrderService
                         'paid_at' => $now,
                         'payment_id' => $sale->id,
                         'printed_to_kitchen' => $item->printed_to_kitchen,
+                        'stock_deducted' => true,
+                        'deducted_stock_payload' => $paidPayload,
                     ]);
                     $newPaidItem->business_id = $lockedOrder->business_id;
                     $newPaidItem->save();
@@ -1564,6 +1707,8 @@ class RestaurantOrderService
                         'payment_status' => 'paid',
                         'paid_at' => $now,
                         'payment_id' => $sale->id,
+                        'stock_deducted' => true,
+                        'deducted_stock_payload' => $wasPreviouslyDeducted ? $item->deducted_stock_payload : $deductedPayload,
                     ]);
                 }
             }
@@ -1960,14 +2105,17 @@ class RestaurantOrderService
                     'subtotal' => $item->subtotal,
                 ]);
 
-                if ($item->product) {
-                    $this->inventoryService->deductProductOrRecipeStock(
+                if ($item->product && ! $item->stock_deducted) {
+                    $deductedPayload = $this->inventoryService->deductProductOrRecipeStock(
                         product: $item->product,
                         quantitySold: $item->quantity,
                         reason: "Venta comanda #{$invoiceNumber} ({$lockedOrder->order_number})",
                         userId: $user->id,
                         saleId: $sale->id
                     );
+                    $item->stock_deducted = true;
+                    $item->deducted_stock_payload = $deductedPayload;
+                    $item->save();
                 }
             }
 

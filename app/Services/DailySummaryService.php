@@ -140,12 +140,13 @@ class DailySummaryService
             ->get()
             ->map(function ($prod) {
                 $deficit = max(0, ceil(((float) $prod->min_stock * 2) - (float) $prod->stock));
+                $unitAbbr = $prod->unit_abbreviation ?? 'und';
                 return [
                     'name' => $prod->name,
                     'sku' => $prod->sku,
-                    'stock' => $prod->formatted_stock,
-                    'min_stock' => $prod->min_stock,
-                    'deficit' => $deficit,
+                    'stock' => $prod->formatted_stock . ' ' . $unitAbbr,
+                    'min_stock' => Product::formatQuantityValue($prod->min_stock) . ' ' . $unitAbbr,
+                    'deficit' => Product::formatQuantityValue($deficit) . ' ' . $unitAbbr,
                 ];
             })
             ->toArray();

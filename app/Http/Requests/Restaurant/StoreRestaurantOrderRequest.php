@@ -76,5 +76,12 @@ class StoreRestaurantOrderRequest extends FormRequest
             $val = trim((string) $this->input('customer_name'));
             $this->merge(['customer_name' => $val === '' ? null : $val]);
         }
+
+        if ($this->has('items') && is_array($this->input('items'))) {
+            $filtered = array_values(array_filter($this->input('items'), function ($item) {
+                return ! empty($item['product_id']);
+            }));
+            $this->merge(['items' => empty($filtered) ? null : $filtered]);
+        }
     }
 }
