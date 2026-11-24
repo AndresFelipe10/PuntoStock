@@ -1274,6 +1274,45 @@ document.addEventListener('DOMContentLoaded', function () {
     // Validación preventiva en cliente para pedidos a domicilio / para llevar (Cero pérdida de ítems u observaciones)
     const deliveryForm = document.getElementById('deliveryForm');
     if (deliveryForm) {
+        function clearAlertIfFixed() {
+            const alert = document.getElementById('delivery-validation-alert');
+            if (!alert) return;
+
+            const isDelivery = typeDelivery && typeDelivery.checked;
+            const customerNameInput = document.getElementById('customer_name');
+            const deliveryPhoneInput = document.getElementById('delivery_phone');
+            const deliveryAddressInput = document.getElementById('delivery_address');
+
+            const nameOk = customerNameInput && customerNameInput.value.trim().length >= 2;
+            const phoneOk = !isDelivery || (deliveryPhoneInput && deliveryPhoneInput.value.trim().length >= 7);
+            const addrOk = !isDelivery || (deliveryAddressInput && deliveryAddressInput.value.trim().length >= 5);
+
+            const rows = container ? container.querySelectorAll('.item-row') : [];
+            let hasProduct = false;
+            rows.forEach(row => {
+                const sel = row.querySelector('.product-select');
+                if (sel && sel.value) hasProduct = true;
+            });
+
+            if (nameOk && phoneOk && addrOk && hasProduct) {
+                alert.remove();
+            }
+        }
+
+        deliveryForm.addEventListener('input', function (e) {
+            if (e.target && e.target.classList.contains('is-invalid')) {
+                e.target.classList.remove('is-invalid');
+            }
+            clearAlertIfFixed();
+        });
+
+        deliveryForm.addEventListener('change', function (e) {
+            if (e.target && e.target.classList.contains('is-invalid')) {
+                e.target.classList.remove('is-invalid');
+            }
+            clearAlertIfFixed();
+        });
+
         deliveryForm.addEventListener('submit', function (e) {
             let hasError = false;
             let firstInvalidEl = null;
@@ -1288,8 +1327,11 @@ document.addEventListener('DOMContentLoaded', function () {
             const deliveryPhoneInput = document.getElementById('delivery_phone');
             const deliveryAddressInput = document.getElementById('delivery_address');
 
+            let hasMissingClientFields = false;
+
             if (!customerNameInput || customerNameInput.value.trim().length < 2) {
                 hasError = true;
+                hasMissingClientFields = true;
                 if (customerNameInput) {
                     customerNameInput.classList.add('is-invalid');
                     if (!firstInvalidEl) firstInvalidEl = customerNameInput;
@@ -1299,6 +1341,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (isDelivery) {
                 if (!deliveryPhoneInput || deliveryPhoneInput.value.trim().length < 7) {
                     hasError = true;
+                    hasMissingClientFields = true;
                     if (deliveryPhoneInput) {
                         deliveryPhoneInput.classList.add('is-invalid');
                         if (!firstInvalidEl) firstInvalidEl = deliveryPhoneInput;
@@ -1306,6 +1349,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
                 if (!deliveryAddressInput || deliveryAddressInput.value.trim().length < 5) {
                     hasError = true;
+                    hasMissingClientFields = true;
                     if (deliveryAddressInput) {
                         deliveryAddressInput.classList.add('is-invalid');
                         if (!firstInvalidEl) firstInvalidEl = deliveryAddressInput;
@@ -1315,15 +1359,15 @@ document.addEventListener('DOMContentLoaded', function () {
 
             // Validar que exista al menos un plato seleccionado con product_id
             const rows = container ? container.querySelectorAll('.item-row') : [];
-            let hasAtLeastOneSelectedProduct = false;
+            let hasValidProduct = false;
             rows.forEach(row => {
                 const sel = row.querySelector('.product-select');
                 if (sel && sel.value) {
-                    hasAtLeastOneSelectedProduct = true;
+                    hasValidProduct = true;
                 }
             });
 
-            if (!hasAtLeastOneSelectedProduct) {
+            if (!hasValidProduct) {
                 hasError = true;
                 const firstRowSelect = container ? container.querySelector('.product-select') : null;
                 if (firstRowSelect) {
@@ -1336,10 +1380,19 @@ document.addEventListener('DOMContentLoaded', function () {
                 e.preventDefault();
                 e.stopPropagation();
 
+                let alertMessage = '';
+                if (hasMissingClientFields && !hasValidProduct) {
+                    alertMessage = 'Por favor completa los campos obligatorios del cliente y selecciona al menos un plato o producto.';
+                } else if (hasMissingClientFields && hasValidProduct) {
+                    alertMessage = 'Por favor completa los campos obligatorios del cliente.';
+                } else if (!hasMissingClientFields && !hasValidProduct) {
+                    alertMessage = 'Por favor selecciona al menos un plato o producto para el pedido.';
+                }
+
                 const alertDiv = document.createElement('div');
                 alertDiv.id = 'delivery-validation-alert';
                 alertDiv.className = 'alert alert-danger shadow-sm rounded-3 py-2 px-3 mb-3 d-flex align-items-center gap-2';
-                alertDiv.innerHTML = '<i class="bi bi-exclamation-triangle-fill fs-5"></i><span>Por favor completa los campos obligatorios del cliente y selecciona al menos un plato o producto.</span>';
+                alertDiv.innerHTML = `<i class="bi bi-exclamation-triangle-fill fs-5"></i><span>${alertMessage}</span>`;
 
                 if (container && container.parentNode) {
                     container.parentNode.insertBefore(alertDiv, container);
