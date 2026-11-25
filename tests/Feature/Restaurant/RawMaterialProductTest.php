@@ -440,4 +440,106 @@ class RawMaterialProductTest extends TestCase
         $response->assertSessionHasErrors(['inventory']);
         $response->assertSessionHas('error');
     }
+
+    public function test_pos_product_search_excludes_raw_materials_by_name_and_sku(): void
+    {
+        $rawMaterial = Product::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'sku' => 'INS-012',
+            'name' => 'Aceite Vegetal',
+            'product_type' => 'raw_material',
+            'base_unit' => 'milliliter',
+            'cost_price' => 15000.00,
+            'sale_price' => 0.00,
+            'stock' => 5000.00,
+            'min_stock' => 500.00,
+            'is_active' => true,
+        ]);
+
+        $merchandise = Product::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'sku' => 'ART-HATSU-01',
+            'name' => 'Hatsu',
+            'product_type' => 'standard',
+            'base_unit' => 'unit',
+            'cost_price' => 3000.00,
+            'sale_price' => 6000.00,
+            'stock' => 20.00,
+            'min_stock' => 4.00,
+            'is_active' => true,
+        ]);
+
+        $dish = Product::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'sku' => 'MNU-HAMB-01',
+            'name' => 'Hamburguesa Especial',
+            'product_type' => 'dish',
+            'base_unit' => 'unit',
+            'cost_price' => 0.00,
+            'sale_price' => 28000.00,
+            'stock' => 0.00,
+            'min_stock' => 0.00,
+            'is_active' => true,
+        ]);
+
+        // 1. Verificar que GET /sales/create excluye el insumo del dropdown y de catalogProducts JSON
+        $createResponse = $this->actingAs($this->admin)
+            ->withSession(['current_business_id' => $this->business->id])
+            ->get(route('sales.create'));
+
+        $createResponse->assertOk();
+        $createResponse->assertSee('Hatsu');
+        $createResponse->assertSee('Hamburguesa Especial');
+        $createResponse->assertDontSee('Aceite Vegetal');
+        $createResponse->assertDontSee('INS-012');
+
+        // 2. Verificar endpoint AJAX de búsqueda por nombre de insumo ("Aceite")
+        $searchByName = $this->actingAs($this->admin)
+            ->withSession(['current_business_id' => $this->business->id])
+            ->getJson(route('api.products.search', ['q' => 'Aceite']));
+
+        $searchByName->assertOk()
+            ->assertJsonCount(0)
+            ->assertJsonMissing(['id' => $rawMaterial->id, 'sku' => 'INS-012']);
+
+        // 3. Verificar endpoint AJAX de búsqueda por SKU de insumo ("INS-012")
+        $searchBySku = $this->actingAs($this->admin)
+            ->withSession(['current_business_id' => $this->business->id])
+            ->getJson(route('api.products.search', ['q' => 'INS-012']));
+
+        $searchBySku->assertOk()
+            ->assertJsonCount(0)
+            ->assertJsonMissing(['id' => $rawMaterial->id, 'name' => 'Aceite Vegetal']);
+
+        // 4. Verificar endpoint AJAX de búsqueda para mercancía ("Hatsu")
+        $searchMerchandise = $this->actingAs($this->admin)
+            ->withSession(['current_business_id' => $this->business->id])
+            ->getJson(route('api.products.search', ['q' => 'Hatsu']));
+
+        $searchMerchandise->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonFragment([
+                'id' => $merchandise->id,
+                'name' => 'Hatsu',
+                'sku' => 'ART-HATSU-01',
+                'product_type' => 'standard',
+            ]);
+
+        // 5. Verificar endpoint AJAX de búsqueda para plato de carta ("Hamburguesa")
+        $searchDish = $this->actingAs($this->admin)
+            ->withSession(['current_business_id' => $this->business->id])
+            ->getJson(route('api.products.search', ['q' => 'Hamburguesa']));
+
+        $searchDish->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonFragment([
+                'id' => $dish->id,
+                'name' => 'Hamburguesa Especial',
+                'sku' => 'MNU-HAMB-01',
+                'product_type' => 'dish',
+            ]);
+    }
 }

@@ -87,7 +87,10 @@ class SaleController extends Controller
         }
 
         $products = Product::where('is_active', true)
-            ->where('product_type', '!=', 'raw_material')
+            ->where(function ($q) {
+                $q->whereNull('product_type')
+                  ->orWhere('product_type', '!=', 'raw_material');
+            })
             ->with(['recipeItems.ingredient'])
             ->orderBy('name')
             ->get();

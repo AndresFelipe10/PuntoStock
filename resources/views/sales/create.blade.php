@@ -81,6 +81,7 @@
                                                     data-name="{{ $product->name }}"
                                                     data-sku="{{ $product->sku }}"
                                                     data-price="{{ $product->sale_price }}"
+                                                    data-product-type="{{ $product->product_type ?? 'standard' }}"
                                                     data-is-standard="1"
                                                     data-stock="{{ $stockVal }}"
                                                     title="Stock: {{ $stockFormatted }}"
@@ -104,6 +105,7 @@
                                                     data-name="{{ $product->name }}"
                                                     data-sku="{{ $product->sku }}"
                                                     data-price="{{ $product->sale_price }}"
+                                                    data-product-type="{{ $product->product_type ?? 'dish' }}"
                                                     data-is-standard="0"
                                                     data-stock="{{ (float) ($product->available_stock ?? $product->stock) }}"
                                                     data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
@@ -127,6 +129,7 @@
                                                     data-name="{{ $product->name }}"
                                                     data-sku="{{ $product->sku }}"
                                                     data-price="{{ $product->sale_price }}"
+                                                    data-product-type="{{ $product->product_type ?? ($isStd ? 'standard' : 'dish') }}"
                                                     data-is-standard="{{ $isStd ? '1' : '0' }}"
                                                     data-stock="{{ $stockVal }}"
                                                     data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
@@ -384,13 +387,14 @@ document.addEventListener('DOMContentLoaded', function () {
     let highlightedProductIndex = -1;
     const scanIconContainer = document.getElementById('searchScanIconContainer');
 
-    // Catálogo precargado para filtrado reactivo instantáneo (0ms)
-    const localCatalog = @json($catalogProducts ?? []);
+    // Catálogo precargado para filtrado reactivo instantáneo (0ms), excluyendo insumos
+    const localCatalog = (@json($catalogProducts ?? [])).filter(p => p && p.product_type !== 'raw_material');
 
     function searchLocalProducts(query) {
         const q = query.trim().toLowerCase();
         if (!q) return [];
         return localCatalog.filter(p => {
+            if (!p || p.product_type === 'raw_material') return false;
             const name = (p.name || '').toLowerCase();
             const sku = (p.sku || '').toLowerCase();
             return name.includes(q) || sku.includes(q);
@@ -410,15 +414,21 @@ document.addEventListener('DOMContentLoaded', function () {
         searchResults.innerHTML = '';
         highlightedProductIndex = -1;
 
-        if (!Array.isArray(products) || products.length === 0) {
+        const sellableProducts = Array.isArray(products)
+            ? products.filter(p => p && p.product_type !== 'raw_material')
+            : [];
+
+        if (sellableProducts.length === 0) {
             searchResults.innerHTML = '<div class="list-group-item text-muted small py-2"><i class="bi bi-info-circle me-1"></i>No se encontraron productos para "' + escapeHtml(query) + '"</div>';
             searchResults.style.display = 'block';
             return;
         }
 
-        products.forEach((p, idx) => {
+        sellableProducts.forEach((p, idx) => {
             const inCart = cart.find(c => c.product_id === p.id);
-            const isStandard = p.is_standard !== undefined ? Boolean(p.is_standard) : (p.product_type ? p.product_type === 'standard' : true);
+            const prodType = p.product_type || (p.is_standard === false ? 'dish' : 'standard');
+            const isStandard = p.is_standard !== undefined ? Boolean(p.is_standard) : (prodType === 'standard');
+            const isDish = prodType === 'dish' || prodType === 'menu';
             const stockVal = parseFloat(p.available_stock !== undefined ? p.available_stock : (p.stock || 0));
             const isOutOfStock = isStandard && stockVal <= 0;
             const disabled = inCart || isOutOfStock ? 'opacity-50 disabled' : '';
@@ -431,7 +441,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 } else {
                     stockBadgeHtml = `<span class="badge bg-light text-secondary border mt-1" style="font-size:0.72rem;">${stockFmt} disp.</span>`;
                 }
-            } else {
+            } else if (isDish) {
                 stockBadgeHtml = '<span class="badge bg-success-subtle text-success border border-success-subtle mt-1" style="font-size:0.72rem;">Plato</span>';
             }
 
@@ -459,6 +469,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 btn.addEventListener('click', () => {
                     addToCart({
                         ...p,
+                        product_type: prodType,
                         sale_price: itemPrice,
                         price: itemPrice,
                         is_standard: isStandard,
@@ -507,7 +518,10 @@ document.addEventListener('DOMContentLoaded', function () {
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         })
         .then(r => r.json())
-        .then(products => {
+        .then(rawProducts => {
+            const products = Array.isArray(rawProducts)
+                ? rawProducts.filter(p => p && p.product_type !== 'raw_material')
+                : [];
             setProductLoading(false);
             activeProductAbort = null;
             productSearchCache.set(cacheKey, products);
@@ -652,10 +666,16 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // ── Cart management ──
     function addToCart(product) {
+        // Guarda defensiva estricta: nunca permitir insumos / materias primas en Ventas de Mostrador
+        if (!product || product.product_type === 'raw_material') {
+            return;
+        }
+
         const prodId = parseInt(product.id || product.product_id);
         const isStandard = product.is_standard !== undefined 
             ? Boolean(product.is_standard) 
             : (product.product_type ? (product.product_type !== 'dish' && product.product_type !== 'menu') : true);
+        const prodType = product.product_type || (isStandard ? 'standard' : 'dish');
         const prodStock = parseFloat(product.available_stock !== undefined ? product.available_stock : (product.stock || 0));
         const prodName = product.name || 'Producto';
         const unitPrice = parseFloat(product.sale_price !== undefined ? product.sale_price : (product.price !== undefined ? product.price : product.unit_price)) || 0;
@@ -688,6 +708,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 name: prodName,
                 sku: product.sku || '',
                 stock: prodStock,
+                product_type: prodType,
                 is_standard: isStandard,
                 quantity: 1,
                 unit_price: unitPrice,
@@ -716,6 +737,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 price: parseFloat(selectedOpt.dataset.price),
                 stock: parseFloat(selectedOpt.dataset.stock),
                 available_stock: parseFloat(selectedOpt.dataset.stock),
+                product_type: selectedOpt.dataset.productType || (selectedOpt.dataset.isStandard === '1' ? 'standard' : 'dish'),
                 is_standard: selectedOpt.dataset.isStandard === '1',
                 recipe_warning: selectedOpt.dataset.recipeWarning === '1',
                 insufficient_ingredients: selectedOpt.dataset.recipeInsufficient ? JSON.parse(selectedOpt.dataset.recipeInsufficient) : [],
@@ -766,7 +788,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 <td class="text-center">
                     ${item.is_standard
                         ? `<span class="badge ${item.stock <= 0 ? 'bg-danger' : item.stock <= 5 ? 'bg-warning text-dark' : 'bg-light text-dark border'} rounded-pill">${item.stock}</span>`
-                        : `<span class="badge bg-light text-secondary border rounded-pill">Carta</span>`
+                        : ((item.product_type === 'dish' || item.product_type === 'menu')
+                            ? `<span class="badge bg-light text-secondary border rounded-pill">Carta</span>`
+                            : `<span class="badge bg-light text-muted border rounded-pill">—</span>`)
                     }
                 </td>
                 <td class="text-center">

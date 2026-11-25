@@ -276,3 +276,10 @@ Todo el proceso se ejecuta dentro de una única transacción atómica `DB::trans
 
 5. **Prorrateo Proporcional en División de Cuentas (`paySplitItems`):**
    - Al pagar parcialmente una fracción de un ítem con cantidad múltiple (ej. 1 de 2 porciones), el arreglo `deducted_stock_payload` se prorratea matemáticamente entre el ítem pagado y el ítem pendiente remanente, manteniendo `stock_deducted = true` en ambos y conservando la trazabilidad exacta de las materias primas.
+
+---
+
+### 10.5 Exclusión Estricta de Insumos (`raw_material`) en Buscador y Escáner POS (`api.products.search`)
+
+- Tanto el catálogo inicial de **Ventas de Mostrador** (`SaleController::create`) como el endpoint de autocompletado y lector de código de barras (`ProductSearchController` en `/api/products/search`) filtran estrictamente `product_type != 'raw_material'` (admitiendo `NULL` o tipos vendibles `standard` y `dish`), impidiendo la aparición de insumos por búsqueda textual o por SKU (`INS-xxx`).
+- En el cliente (`sales/create.blade.php`), se aplica una guarda defensiva en `addToCart()` que ignora cualquier ítem con `product_type === 'raw_material'`, y el badge `Carta` de la columna Stock en el carrito se limita exclusivamente a productos de tipo `dish` / `menu`. La validación autoritativa de backend en `StoreSaleRequest` permanece activa como última barrera de defensa.
