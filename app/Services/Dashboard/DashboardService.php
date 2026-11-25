@@ -41,11 +41,12 @@ class DashboardService
         $monthMetrics = Sale::where('business_id', $businessId)
             ->where('status', 'completed')
             ->whereBetween('sale_date', [$startOfMonth, $endOfMonth])
-            ->selectRaw('COUNT(*) as aggregate_count, COALESCE(SUM(total), 0) as aggregate_total')
+            ->selectRaw('COUNT(*) as aggregate_count, COALESCE(SUM(total), 0) as aggregate_total, COALESCE(SUM(tax_iva), 0) as aggregate_iva')
             ->first();
 
         $monthSalesTotal = (float) ($monthMetrics->aggregate_total ?? 0);
         $monthSalesCount = (int) ($monthMetrics->aggregate_count ?? 0);
+        $monthIvaTotal = round((float) ($monthMetrics->aggregate_iva ?? 0), 2);
 
         // 3. Métricas de Catálogo y Clientes
         $totalProducts = Product::where('business_id', $businessId)
@@ -165,11 +166,12 @@ class DashboardService
 
             $monthExpensesTotal = (float) ($expenseAggregates->total_amount ?? 0);
             $monthExpensesPending = (float) ($expenseAggregates->pending_amount ?? 0);
-            $estimatedNetProfit = round($monthSalesTotal - $monthExpensesTotal, 2);
+            $estimatedNetProfit = round(($monthSalesTotal - $monthIvaTotal) - $monthExpensesTotal, 2);
 
             return array_merge($baseMetrics, [
                 'today_sales_total' => $todaySalesTotal,
                 'month_sales_total' => $monthSalesTotal,
+                'month_iva_total' => $monthIvaTotal,
                 'month_expenses_total' => $monthExpensesTotal,
                 'month_expenses_pending' => $monthExpensesPending,
                 'estimated_net_profit' => $estimatedNetProfit,

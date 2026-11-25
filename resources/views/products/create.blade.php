@@ -329,8 +329,34 @@
                                        placeholder="0"
                                        required>
                             </div>
+                            @if ($currentBusiness?->isVatResponsible())
+                                <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">
+                                    <i class="bi bi-info-circle me-1"></i>{{ $currentBusiness->tax_included ? 'Este valor incluye IVA.' : 'Precio base antes de IVA (se suma en POS).' }}
+                                </small>
+                            @endif
                         </div>
                     </div>
+
+                    @if ($currentBusiness?->isVatResponsible())
+                        @php
+                            $oldTaxRate = old('tax_rate');
+                            $selectedTaxRate = ($oldTaxRate !== null && $oldTaxRate !== '') ? (string) (int) round((float) $oldTaxRate) : '';
+                        @endphp
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label for="tax_rate" class="form-label small fw-semibold text-secondary">Tarifa de IVA</label>
+                                <select class="form-select @error('tax_rate') is-invalid @enderror" id="tax_rate" name="tax_rate">
+                                    <option value="" {{ $selectedTaxRate === '' ? 'selected' : '' }}>Heredar del negocio ({{ (int) round((float) ($currentBusiness->default_tax_rate ?? 19)) }}%)</option>
+                                    <option value="19" {{ $selectedTaxRate === '19' ? 'selected' : '' }}>IVA 19% (General)</option>
+                                    <option value="5" {{ $selectedTaxRate === '5' ? 'selected' : '' }}>IVA 5% (Reducido)</option>
+                                    <option value="0" {{ $selectedTaxRate === '0' ? 'selected' : '' }}>0% (Exento / Excluido)</option>
+                                </select>
+                                @error('tax_rate')
+                                    <div class="invalid-feedback">{{ $message }}</div>
+                                @enderror
+                            </div>
+                        </div>
+                    @endif
 
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">

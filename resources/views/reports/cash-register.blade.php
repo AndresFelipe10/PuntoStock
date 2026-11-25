@@ -517,6 +517,35 @@
     </div>
 </div>
 
+@if(($total_tax_iva ?? 0) > 0 || ($total_tax_inc ?? 0) > 0 || $currentBusiness->isVatResponsible())
+    @php
+        $fmtCop = fn($val) => number_format((float) $val, fmod((float) $val, 1.0) != 0.0 ? 2 : 0, ',', '.');
+    @endphp
+    <div class="alert alert-light border border-primary-subtle shadow-sm d-flex justify-content-between align-items-center flex-wrap gap-3 py-2 px-3 mb-4 rounded-3">
+        <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-percent text-primary fs-5"></i>
+            <div>
+                <strong class="text-dark small text-uppercase">Impuestos Recaudados en Caja (Informativo DIAN)</strong>
+                <div class="text-muted small">El recaudo físico ya incluye estos impuestos; se informan por separado para conciliación fiscal.</div>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-4">
+            @if(($total_tax_iva ?? 0) > 0 || $currentBusiness->isVatResponsible())
+                <div class="text-end">
+                    <span class="text-muted small d-block">IVA Recaudado</span>
+                    <strong class="font-monospace text-primary">${{ $fmtCop($total_tax_iva ?? 0) }}</strong>
+                </div>
+            @endif
+            @if(($total_tax_inc ?? 0) > 0)
+                <div class="text-end">
+                    <span class="text-muted small d-block">INC (8%)</span>
+                    <strong class="font-monospace text-dark">${{ $fmtCop($total_tax_inc ?? 0) }}</strong>
+                </div>
+            @endif
+        </div>
+    </div>
+@endif
+
 @if($currentBusiness->isRestaurant())
     {{-- MÓDULO RESTAURANTE: CANALES DE VENTA Y RECAUDO DE FLETES --}}
     <div class="row g-3 mb-4 print-restaurant-row">

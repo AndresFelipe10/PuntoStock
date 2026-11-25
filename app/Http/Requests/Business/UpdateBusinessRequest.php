@@ -31,6 +31,9 @@ class UpdateBusinessRequest extends FormRequest
             'email' => ['nullable', 'email', 'max:255'],
             'address' => ['nullable', 'string', 'max:255'],
             'nightly_report_enabled' => ['sometimes', 'boolean'],
+            'tax_enabled' => ['sometimes', 'boolean'],
+            'default_tax_rate' => ['nullable', 'numeric', 'in:0,5,19'],
+            'tax_included' => ['sometimes', 'boolean'],
         ];
     }
 }

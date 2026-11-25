@@ -35,7 +35,18 @@ class BusinessController extends Controller
 
         Gate::authorize('update', $business);
 
-        $business->update($request->validated());
+        $validated = $request->validated();
+
+        if (! $business->isRetail()) {
+            $validated['tax_enabled'] = false;
+            unset($validated['default_tax_rate'], $validated['tax_included']);
+        } else {
+            if (array_key_exists('default_tax_rate', $validated) && $validated['default_tax_rate'] === null) {
+                $validated['default_tax_rate'] = $business->default_tax_rate ?? 19.00;
+            }
+        }
+
+        $business->update($validated);
 
         return redirect()->route('businesses.edit')
             ->with('status', "Datos de '{$business->name}' actualizados correctamente.");

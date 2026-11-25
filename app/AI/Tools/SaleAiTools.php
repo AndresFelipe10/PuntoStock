@@ -3,6 +3,7 @@
 namespace App\AI\Tools;
 
 use App\AI\DTOs\AiQueryResult;
+use App\Models\Business;
 use App\Models\Sale;
 use App\Models\SaleDetail;
 use Carbon\Carbon;
@@ -374,6 +375,154 @@ class SaleAiTools
                 'difference_total' => $diffTotal,
                 'difference_count' => $diffCount,
                 'percentage_variation' => $pctVariationStr,
+            ]
+        );
+    }
+
+    /**
+     * Resumen tributario de IVA discriminado (19%, 5%, 0%), base gravable e INC (solo lectura).
+     */
+    public function taxSummary(int $businessId, array $filters = []): AiQueryResult
+    {
+        $tz = 'America/Bogota';
+        $business = Business::find($businessId);
+        $rawPeriod = is_string($filters['period'] ?? null) ? strtolower(trim($filters['period'])) : 'month';
+        $period = match ($rawPeriod) {
+            'today', 'hoy' => 'today',
+            'yesterday', 'ayer' => 'yesterday',
+            'week', 'this_week', 'semana' => 'week',
+            default => 'month',
+        };
+
+        $dateFrom = null;
+        $dateTo = null;
+        $periodLabel = match ($period) {
+            'today' => 'el día de hoy',
+            'yesterday' => 'el día de ayer',
+            'week' => 'esta semana',
+            default => 'este mes (' . Carbon::now($tz)->translatedFormat('F Y') . ')',
+        };
+
+        if (is_string($filters['date_from'] ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $filters['date_from'])) {
+            try {
+                $dateFrom = Carbon::createFromFormat('Y-m-d', $filters['date_from'], $tz)->startOfDay();
+            } catch (\Throwable) {
+                $dateFrom = null;
+            }
+        }
+        if (is_string($filters['date_to'] ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $filters['date_to'])) {
+            try {
+                $dateTo = Carbon::createFromFormat('Y-m-d', $filters['date_to'], $tz)->endOfDay();
+            } catch (\Throwable) {
+                $dateTo = null;
+            }
+        }
+
+        if ($dateFrom && $dateTo) {
+            if ($dateFrom->gt($dateTo)) {
+                [$dateFrom, $dateTo] = [$dateTo->copy()->startOfDay(), $dateFrom->copy()->endOfDay()];
+            }
+            $periodLabel = "el rango del {$dateFrom->format('d/m/Y')} al {$dateTo->format('d/m/Y')}";
+            $period = 'custom';
+        } elseif ($dateFrom) {
+            $dateTo = $dateFrom->copy()->endOfDay();
+            $periodLabel = "el {$dateFrom->format('d/m/Y')}";
+            $period = 'custom';
+        } else {
+            [$dateFrom, $dateTo] = match ($period) {
+                'today' => [Carbon::now($tz)->startOfDay(), Carbon::now($tz)->endOfDay()],
+                'yesterday' => [Carbon::yesterday($tz)->startOfDay(), Carbon::yesterday($tz)->endOfDay()],
+                'week' => [Carbon::now($tz)->startOfWeek(), Carbon::now($tz)->endOfWeek()],
+                default => [Carbon::now($tz)->startOfMonth(), Carbon::now($tz)->endOfMonth()],
+            };
+        }
+
+        $saleQuery = Sale::where('business_id', $businessId)
+            ->where('status', 'completed')
+            ->whereBetween('sale_date', [$dateFrom, $dateTo]);
+
+        $aggregates = (clone $saleQuery)
+            ->selectRaw('COUNT(*) as sales_count, COALESCE(SUM(total), 0) as total_revenue, COALESCE(SUM(tax_base), 0) as total_tax_base, COALESCE(SUM(tax_iva), 0) as total_tax_iva, COALESCE(SUM(tax_inc), 0) as total_tax_inc')
+            ->first();
+
+        $salesCount = (int) ($aggregates->sales_count ?? 0);
+        $totalRevenue = round((float) ($aggregates->total_revenue ?? 0), 2);
+        $totalTaxBase = round((float) ($aggregates->total_tax_base ?? 0), 2);
+        $totalTaxIva = round((float) ($aggregates->total_tax_iva ?? 0), 2);
+        $totalTaxInc = round((float) ($aggregates->total_tax_inc ?? 0), 2);
+
+        $saleIdsQuery = (clone $saleQuery)->select('id');
+
+        $rateRows = SaleDetail::whereIn('sale_id', $saleIdsQuery)
+            ->selectRaw('tax_rate, COALESCE(SUM(base_amount), 0) as total_base, COALESCE(SUM(tax_amount), 0) as total_tax, COALESCE(SUM(subtotal), 0) as total_subtotal')
+            ->groupBy('tax_rate')
+            ->orderByDesc('tax_rate')
+            ->get();
+
+        $breakdown = [];
+        $breakdownParts = [];
+        foreach ($rateRows as $row) {
+            $rate = round((float) ($row->tax_rate ?? 0), 2);
+            $base = round((float) ($row->total_base ?? 0), 2);
+            $iva = round((float) ($row->total_tax ?? 0), 2);
+            $rateLabel = fmod($rate, 1.0) === 0.0 ? number_format($rate, 0) . '%' : number_format($rate, 2) . '%';
+
+            if ($base <= 0 && $iva <= 0) {
+                continue;
+            }
+
+            $breakdown[] = [
+                'Tarifa' => $rateLabel,
+                'Base Gravable' => '$' . number_format($base, 0, ',', '.'),
+                'IVA Generado' => '$' . number_format($iva, 0, ',', '.'),
+            ];
+            $breakdownParts[] = "Tarifa {$rateLabel}: Base \$" . number_format($base, 0, ',', '.') . " | IVA \$" . number_format($iva, 0, ',', '.');
+        }
+
+        if ($salesCount === 0) {
+            $summary = "En {$periodLabel} no se registraron ventas completadas con impuestos.";
+        } elseif ($business && !$business->isVatResponsible() && $totalTaxIva <= 0 && $totalTaxInc > 0) {
+            $summary = "En {$periodLabel} ({$salesCount} ventas), se recaudó $" .
+                number_format($totalTaxInc, 0, ',', '.') . " en INC (8%) sobre ventas totales de $" .
+                number_format($totalRevenue, 0, ',', '.') . ".";
+        } elseif ($totalTaxIva <= 0 && $totalTaxBase <= 0) {
+            $summary = "En {$periodLabel} se registraron {$salesCount} ventas por $" .
+                number_format($totalRevenue, 0, ',', '.') . ", sin IVA discriminado generado (negocio no responsable de IVA o ventas exentas).";
+        } else {
+            $summary = "Resumen de IVA en {$periodLabel} ({$salesCount} ventas): Base gravable total $" .
+                number_format($totalTaxBase, 0, ',', '.') . ", IVA recaudado $" .
+                number_format($totalTaxIva, 0, ',', '.') . " sobre ventas totales de $" .
+                number_format($totalRevenue, 0, ',', '.') . ".";
+            if (!empty($breakdownParts)) {
+                $summary .= ' Desglose por tarifa: ' . implode('; ', $breakdownParts) . '.';
+            }
+        }
+
+        return new AiQueryResult(
+            intent: 'tax_summary',
+            summary: $summary,
+            data: [
+                'period' => $period,
+                'sales_count' => $salesCount,
+                'total_tax_base' => '$' . number_format($totalTaxBase, 0, ',', '.'),
+                'total_tax_iva' => '$' . number_format($totalTaxIva, 0, ',', '.'),
+                'total_tax_inc' => '$' . number_format($totalTaxInc, 0, ',', '.'),
+                'total_revenue' => '$' . number_format($totalRevenue, 0, ',', '.'),
+                'breakdown' => $breakdown,
+            ],
+            meta: [
+                'domain' => 'sales',
+                'period' => $period,
+                'is_vat_responsible' => $business ? $business->isVatResponsible() : false,
+                'total_tax_base' => $totalTaxBase,
+                'total_tax_iva' => $totalTaxIva,
+                'total_tax_inc' => $totalTaxInc,
+                'total_revenue' => $totalRevenue,
+                'rate_breakdown_raw' => $rateRows->map(fn ($r) => [
+                    'tax_rate' => round((float) $r->tax_rate, 2),
+                    'total_base' => round((float) $r->total_base, 2),
+                    'total_tax' => round((float) $r->total_tax, 2),
+                ])->values()->all(),
             ]
         );
     }

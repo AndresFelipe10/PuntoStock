@@ -278,6 +278,16 @@
                                 <span class="text-muted small fw-normal">— (Uso en recetas)</span>
                             @else
                                 ${{ number_format($product->sale_price, 2) }}
+                                @if (!$isRestaurant && $currentBusiness?->isVatResponsible())
+                                    @php
+                                        $effRate = (int) round($product->effectiveTaxRate($currentBusiness));
+                                        $vatBadgeClass = $effRate === 19
+                                            ? 'bg-primary-subtle text-primary border-primary-subtle'
+                                            : ($effRate === 5 ? 'bg-info-subtle text-info-emphasis border-info-subtle' : 'bg-light text-secondary');
+                                        $vatLabel = $effRate === 0 ? 'Exento 0%' : "IVA {$effRate}%";
+                                    @endphp
+                                    <span class="badge {{ $vatBadgeClass }} border ms-1 fw-normal" style="font-size: 0.7rem;">{{ $vatLabel }}</span>
+                                @endif
                             @endif
                         </td>
                         <td>

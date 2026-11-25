@@ -104,6 +104,10 @@
         </div>
 
         {{-- Detalle de productos --}}
+        @php
+            $showVatBreakdown = ((float) ($sale->tax_iva ?? 0) > 0) || ($sale->business?->isVatResponsible() ?? false);
+            $fmtCop = fn($val) => number_format((float) $val, fmod((float) $val, 1.0) != 0.0 ? 2 : 0, ',', '.');
+        @endphp
         <div class="card card-custom mb-4">
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
@@ -112,6 +116,9 @@
                             <th class="ps-4">Producto</th>
                             <th class="text-center">Cantidad</th>
                             <th class="text-end">P. Unitario</th>
+                            @if ($showVatBreakdown)
+                                <th class="text-center">IVA</th>
+                            @endif
                             <th class="text-end pe-4">Subtotal</th>
                         </tr>
                     </thead>
@@ -126,6 +133,12 @@
                                 </td>
                                 <td class="text-center">{{ $detail->quantity }}</td>
                                 <td class="text-end">${{ number_format($detail->unit_price, 0, ',', '.') }}</td>
+                                @if ($showVatBreakdown)
+                                    @php $dRate = (int) round((float) ($detail->tax_rate ?? 0)); @endphp
+                                    <td class="text-center">
+                                        <span class="badge bg-light text-secondary border rounded-pill">{{ $dRate === 0 ? 'Exento 0%' : $dRate . '%' }}</span>
+                                    </td>
+                                @endif
                                 <td class="text-end pe-4 fw-semibold">${{ number_format($detail->subtotal, 0, ',', '.') }}</td>
                             </tr>
                         @endforeach
@@ -220,11 +233,51 @@
                             </span>
                         </div>
                     @endif
+                    @if ($showVatBreakdown)
+                        <div class="d-flex justify-content-between mb-2">
+                            <span class="text-muted">Base Gravable</span>
+                            <span class="fw-semibold text-dark">
+                                ${{ $fmtCop($sale->tax_base ?? 0) }}
+                            </span>
+                        </div>
+                        <div class="d-flex justify-content-between mb-2">
+                            <span class="text-muted">IVA</span>
+                            <span class="fw-semibold text-primary">
+                                ${{ $fmtCop($sale->tax_iva ?? 0) }}
+                            </span>
+                        </div>
+                    @endif
                     <hr>
                     <div class="d-flex justify-content-between">
-                        <span class="fw-bold fs-5">Total</span>
-                        <span class="fw-bold fs-5 text-primary">${{ number_format($sale->total, 0, ',', '.') }}</span>
+                        <span class="fw-bold fs-5">{{ $showVatBreakdown ? 'Total a Pagar' : 'Total' }}</span>
+                        <span class="fw-bold fs-5 text-primary">${{ $fmtCop($sale->total) }}</span>
                     </div>
+                    @if ($showVatBreakdown)
+                        @php $ivaBreakdown = $sale->ivaBreakdownByRate(); @endphp
+                        @if (!empty($ivaBreakdown))
+                            <div class="mt-3 pt-3 border-top">
+                                <div class="small fw-bold text-uppercase text-muted mb-2">Resumen Tributario (IVA)</div>
+                                <table class="table table-sm table-bordered mb-0 small">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>Tarifa</th>
+                                            <th class="text-end">Base</th>
+                                            <th class="text-end">IVA</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($ivaBreakdown as $vatRow)
+                                            <tr>
+                                                <td class="fw-semibold">{{ $vatRow['label'] }}</td>
+                                                <td class="text-end font-monospace">${{ $fmtCop($vatRow['base_amount']) }}</td>
+                                                <td class="text-end font-monospace">${{ $fmtCop($vatRow['tax_amount']) }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @endif
+                    @endif
                 </div>
             </div>
         </div>

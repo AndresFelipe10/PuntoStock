@@ -83,6 +83,7 @@
                                                     data-price="{{ $product->sale_price }}"
                                                     data-product-type="{{ $product->product_type ?? 'standard' }}"
                                                     data-is-standard="1"
+                                                    data-tax-rate="{{ $product->effectiveTaxRate($currentBusiness ?? null) }}"
                                                     data-stock="{{ $stockVal }}"
                                                     title="Stock: {{ $stockFormatted }}"
                                                     {{ $stockVal <= 0 ? 'disabled' : '' }}>
@@ -107,6 +108,7 @@
                                                     data-price="{{ $product->sale_price }}"
                                                     data-product-type="{{ $product->product_type ?? 'dish' }}"
                                                     data-is-standard="0"
+                                                    data-tax-rate="{{ $product->effectiveTaxRate($currentBusiness ?? null) }}"
                                                     data-stock="{{ (float) ($product->available_stock ?? $product->stock) }}"
                                                     data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
                                                     data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}">
@@ -131,6 +133,7 @@
                                                     data-price="{{ $product->sale_price }}"
                                                     data-product-type="{{ $product->product_type ?? ($isStd ? 'standard' : 'dish') }}"
                                                     data-is-standard="{{ $isStd ? '1' : '0' }}"
+                                                    data-tax-rate="{{ $product->effectiveTaxRate($currentBusiness ?? null) }}"
                                                     data-stock="{{ $stockVal }}"
                                                     data-recipe-warning="{{ $hasRecipeWarning ? '1' : '0' }}"
                                                     data-recipe-insufficient="{{ $hasRecipeWarning ? json_encode($insufficientIngredients) : '' }}"
@@ -273,6 +276,20 @@
                         </div>
                     </div>
 
+                    @if (!empty($businessTaxEnabled))
+                        <div class="border-top pt-2 mt-2" id="vatSummaryRows">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span class="text-muted small">Base Gravable</span>
+                                <span class="fw-semibold font-monospace small" id="displayTaxBase">$0</span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span class="text-muted small">IVA</span>
+                                <span class="fw-semibold font-monospace small text-primary" id="displayTaxIva">$0</span>
+                            </div>
+                            <div class="text-end text-muted font-monospace mt-1 d-none" id="displayTaxIvaBreakdown" style="font-size: 0.72rem;"></div>
+                        </div>
+                    @endif
+
                     {{-- Caja destacada de Total Final a Cobrar --}}
                     <div class="bg-light p-3 rounded-3 border mt-3 text-center">
                         <span class="text-muted small d-block text-uppercase fw-semibold mb-1">Total a Cobrar</span>
@@ -386,6 +403,11 @@ document.addEventListener('DOMContentLoaded', function () {
     const productSearchCache = new Map();
     let highlightedProductIndex = -1;
     const scanIconContainer = document.getElementById('searchScanIconContainer');
+
+    // Configuración tributaria del negocio
+    const businessTaxEnabled = @json((bool) ($businessTaxEnabled ?? false));
+    const businessDefaultTaxRate = @json((float) ($businessDefaultTaxRate ?? 19.0));
+    const businessTaxIncluded = @json((bool) ($businessTaxIncluded ?? true));
 
     // Catálogo precargado para filtrado reactivo instantáneo (0ms), excluyendo insumos
     const localCatalog = (@json($catalogProducts ?? [])).filter(p => p && p.product_type !== 'raw_material');
@@ -679,6 +701,11 @@ document.addEventListener('DOMContentLoaded', function () {
         const prodStock = parseFloat(product.available_stock !== undefined ? product.available_stock : (product.stock || 0));
         const prodName = product.name || 'Producto';
         const unitPrice = parseFloat(product.sale_price !== undefined ? product.sale_price : (product.price !== undefined ? product.price : product.unit_price)) || 0;
+        const effectiveTaxRate = businessTaxEnabled
+            ? (product.effective_tax_rate !== undefined && product.effective_tax_rate !== null
+                ? parseFloat(product.effective_tax_rate)
+                : (product.tax_rate !== undefined && product.tax_rate !== null ? parseFloat(product.tax_rate) : businessDefaultTaxRate))
+            : 0;
 
         // Verificación interactiva de receta si los insumos tienen stock insuficiente
         if (product.recipe_warning && Array.isArray(product.insufficient_ingredients) && product.insufficient_ingredients.length > 0 && !product._recipeConfirmed) {
@@ -710,6 +737,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 stock: prodStock,
                 product_type: prodType,
                 is_standard: isStandard,
+                tax_rate: effectiveTaxRate,
                 quantity: 1,
                 unit_price: unitPrice,
             });
@@ -739,6 +767,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 available_stock: parseFloat(selectedOpt.dataset.stock),
                 product_type: selectedOpt.dataset.productType || (selectedOpt.dataset.isStandard === '1' ? 'standard' : 'dish'),
                 is_standard: selectedOpt.dataset.isStandard === '1',
+                effective_tax_rate: selectedOpt.dataset.taxRate !== undefined ? parseFloat(selectedOpt.dataset.taxRate) : businessDefaultTaxRate,
                 recipe_warning: selectedOpt.dataset.recipeWarning === '1',
                 insufficient_ingredients: selectedOpt.dataset.recipeInsufficient ? JSON.parse(selectedOpt.dataset.recipeInsufficient) : [],
             };
@@ -777,10 +806,15 @@ document.addEventListener('DOMContentLoaded', function () {
 
         cart.forEach((item, index) => {
             const lineSubtotal = item.quantity * item.unit_price;
+            const rateInt = Math.round(item.tax_rate || 0);
+            const taxPill = businessTaxEnabled
+                ? `<span class="badge ${rateInt === 19 ? 'bg-primary-subtle text-primary border-primary-subtle' : (rateInt === 5 ? 'bg-info-subtle text-info-emphasis border-info-subtle' : 'bg-light text-secondary')} border ms-1 fw-normal" style="font-size: 0.68rem;">${rateInt === 0 ? 'Exento 0%' : 'IVA ' + rateInt + '%'}</span>`
+                : '';
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>
                     <span class="fw-semibold">${escapeHtml(item.name)}</span>
+                    ${taxPill}
                     <small class="text-muted d-block font-monospace">${escapeHtml(item.sku || '')}</small>
                     <input type="hidden" name="items[${index}][product_id]" value="${item.product_id}">
                     <input type="hidden" name="items[${index}][unit_price]" value="${item.unit_price}">
@@ -869,20 +903,108 @@ document.addEventListener('DOMContentLoaded', function () {
         updateTotals();
     }
 
-    // ── Totals calculation (percentage-based discount) ──
-    function updateTotals() {
+    // ── Totals calculation (percentage-based discount + VAT discrimination) ──
+    function round2(n) {
+        return Math.round((n + Number.EPSILON) * 100) / 100;
+    }
+
+    function formatTaxNumber(n) {
+        const val = parseFloat(n) || 0;
+        const hasCents = Math.abs(val - Math.round(val)) > 0.001;
+        return val.toLocaleString('es-CO', {
+            minimumFractionDigits: hasCents ? 2 : 0,
+            maximumFractionDigits: hasCents ? 2 : 0
+        });
+    }
+
+    function computeSaleSummary() {
         let subtotal = 0;
         cart.forEach(item => {
             subtotal += item.quantity * item.unit_price;
         });
+        subtotal = round2(subtotal);
 
         const pct = parseFloat(discountInput.value) || 0;
-        const discountMoney = Math.round(subtotal * (pct / 100));
-        const total = Math.max(subtotal - discountMoney, 0);
+        const discountMoney = round2(subtotal * (pct / 100));
+
+        let taxBase = 0;
+        let taxIva = 0;
+        const byRate = {};
+        let runningLineDiscount = 0;
+        const itemCount = cart.length;
+
+        cart.forEach((item, idx) => {
+            const lineGross = round2(item.quantity * item.unit_price);
+            let lineDiscount = 0;
+            if (discountMoney > 0 && subtotal > 0) {
+                if (idx === itemCount - 1) {
+                    lineDiscount = round2(Math.max(0, discountMoney - runningLineDiscount));
+                } else {
+                    lineDiscount = round2(lineGross * (pct / 100));
+                    runningLineDiscount = round2(runningLineDiscount + lineDiscount);
+                }
+            }
+            const lineNet = Math.max(0, round2(lineGross - lineDiscount));
+
+            let lineBase = lineNet;
+            let lineTax = 0;
+            const rate = businessTaxEnabled ? (parseFloat(item.tax_rate !== undefined ? item.tax_rate : businessDefaultTaxRate) || 0) : 0;
+
+            if (businessTaxEnabled) {
+                if (businessTaxIncluded) {
+                    lineBase = rate > 0 ? round2(lineNet / (1 + (rate / 100))) : lineNet;
+                    lineTax = round2(lineNet - lineBase);
+                } else {
+                    lineBase = lineNet;
+                    lineTax = rate > 0 ? round2(lineBase * (rate / 100)) : 0;
+                }
+            }
+
+            taxBase = round2(taxBase + lineBase);
+            taxIva = round2(taxIva + lineTax);
+
+            const rateKey = String(Math.round(rate));
+            if (!byRate[rateKey]) {
+                byRate[rateKey] = { rate: rate, base: 0, tax: 0 };
+            }
+            byRate[rateKey].base = round2(byRate[rateKey].base + lineBase);
+            byRate[rateKey].tax = round2(byRate[rateKey].tax + lineTax);
+        });
+
+        const total = Math.max(round2(taxBase + taxIva), 0);
+
+        return { subtotal, discountMoney, taxBase, taxIva, total, byRate };
+    }
+
+    function updateTotals() {
+        const summary = computeSaleSummary();
+        const { subtotal, discountMoney, taxBase, taxIva, total, byRate } = summary;
+        const pct = parseFloat(discountInput.value) || 0;
 
         document.getElementById('displaySubtotal').textContent = '$' + formatNumber(subtotal);
         document.getElementById('displayDiscount').textContent = '-$' + formatNumber(discountMoney);
-        document.getElementById('displayTotal').textContent = '$' + formatNumber(total);
+        document.getElementById('displayTotal').textContent = '$' + formatTaxNumber(total);
+
+        if (businessTaxEnabled) {
+            const baseEl = document.getElementById('displayTaxBase');
+            const ivaEl = document.getElementById('displayTaxIva');
+            const breakdownEl = document.getElementById('displayTaxIvaBreakdown');
+            if (baseEl) baseEl.textContent = '$' + formatTaxNumber(taxBase);
+            if (ivaEl) ivaEl.textContent = '$' + formatTaxNumber(taxIva);
+            if (breakdownEl) {
+                const rateKeys = Object.keys(byRate).sort((a, b) => Number(b) - Number(a));
+                const activeRates = rateKeys.filter(k => Number(k) > 0 && byRate[k].tax > 0);
+                if (activeRates.length > 1 || (activeRates.length >= 1 && Object.keys(byRate).length > 1)) {
+                    breakdownEl.textContent = rateKeys
+                        .map(k => `${k}%: $${formatTaxNumber(byRate[k].tax)}`)
+                        .join(' · ');
+                    breakdownEl.classList.remove('d-none');
+                } else {
+                    breakdownEl.textContent = '';
+                    breakdownEl.classList.add('d-none');
+                }
+            }
+        }
 
         // Show/hide peso equivalent feedback
         if (pct > 0 && subtotal > 0) {
@@ -944,13 +1066,7 @@ document.addEventListener('DOMContentLoaded', function () {
     let userModifiedPayments = false;
 
     function getCurrentTotal() {
-        let subtotal = 0;
-        cart.forEach(item => {
-            subtotal += item.quantity * item.unit_price;
-        });
-        const pct = parseFloat(discountInput.value) || 0;
-        const discountMoney = Math.round(subtotal * (pct / 100));
-        return Math.max(subtotal - discountMoney, 0);
+        return computeSaleSummary().total;
     }
 
     function syncSinglePayment(total) {

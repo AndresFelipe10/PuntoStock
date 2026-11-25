@@ -31,6 +31,7 @@ class Product extends Model
         'purchase_price',
         'price',
         'sale_price',
+        'tax_rate',
         'stock',
         'initial_stock',
         'min_stock',
@@ -44,6 +45,7 @@ class Product extends Model
             'cost_per_unit' => 'float',
             'cost_reference_qty' => 'float',
             'sale_price' => 'decimal:2',
+            'tax_rate' => 'float',
             'stock' => 'float',
             'initial_stock' => 'float',
             'min_stock' => 'float',
@@ -94,6 +96,30 @@ class Product extends Model
     public function isStandard(): bool
     {
         return $this->product_type === 'standard' || empty($this->product_type);
+    }
+
+    /**
+     * Resuelve la tarifa efectiva de IVA (0, 5 o 19) según la configuración fiscal del negocio.
+     */
+    public function effectiveTaxRate(?Business $business = null): float
+    {
+        if ($business === null) {
+            $business = $this->relationLoaded('business') ? $this->business : null;
+            if ($business === null) {
+                $tenant = app(\App\Services\Tenant\TenantManager::class)->get();
+                if ($tenant && (int) $tenant->id === (int) $this->business_id) {
+                    $business = $tenant;
+                } elseif ($this->business_id) {
+                    $business = Business::find($this->business_id);
+                }
+            }
+        }
+
+        if (! $business || ! $business->isVatResponsible()) {
+            return 0.0;
+        }
+
+        return (float) ($this->tax_rate ?? $business->default_tax_rate ?? 19.0);
     }
 
     protected static function booted(): void

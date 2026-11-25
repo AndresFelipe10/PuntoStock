@@ -103,6 +103,54 @@ class SaleService
             $discount = round($subtotal * ($discountPercentage / 100), 2);
             $netFoodBase = max(0, round($subtotal - $discount, 2));
 
+            // Cálculo discriminado de IVA (19%, 5%, 0%) por línea para comercios Retail Responsables de IVA
+            $isVatResponsible = $business && $business->isVatResponsible();
+            $taxIncluded = $isVatResponsible ? (bool) ($business->tax_included ?? true) : true;
+            $taxBase = 0.00;
+            $taxIva = 0.00;
+
+            $itemCount = count($resolvedItems);
+            $runningLineDiscount = 0.00;
+
+            foreach ($resolvedItems as $idx => &$resolved) {
+                $lineGross = $resolved['subtotal'];
+                if ($discount > 0 && $subtotal > 0) {
+                    if ($idx === $itemCount - 1) {
+                        $lineDiscount = round(max(0, $discount - $runningLineDiscount), 2);
+                    } else {
+                        $lineDiscount = round($lineGross * ($discountPercentage / 100), 2);
+                        $runningLineDiscount = round($runningLineDiscount + $lineDiscount, 2);
+                    }
+                } else {
+                    $lineDiscount = 0.00;
+                }
+
+                $lineNet = max(0, round($lineGross - $lineDiscount, 2));
+
+                if ($isVatResponsible) {
+                    $rate = $resolved['product']->effectiveTaxRate($business);
+                    if ($taxIncluded) {
+                        $lineBase = $rate > 0 ? round($lineNet / (1 + ($rate / 100)), 2) : $lineNet;
+                        $lineTax = round($lineNet - $lineBase, 2);
+                    } else {
+                        $lineBase = $lineNet;
+                        $lineTax = $rate > 0 ? round($lineBase * ($rate / 100), 2) : 0.00;
+                    }
+                } else {
+                    $rate = 0.00;
+                    $lineBase = $lineNet;
+                    $lineTax = 0.00;
+                }
+
+                $resolved['tax_rate'] = $rate;
+                $resolved['base_amount'] = $lineBase;
+                $resolved['tax_amount'] = $lineTax;
+
+                $taxBase = round($taxBase + $lineBase, 2);
+                $taxIva = round($taxIva + $lineTax, 2);
+            }
+            unset($resolved);
+
             // Cálculo discriminado de base para Impuesto Nacional al Consumo (INC 8% Art. 512-1 E.T.):
             // Grava exclusivamente el expendio de comidas y bebidas preparadas del menú ($dishSubtotal).
             // La mercancía de mostrador ($standardSubtotal), propinas y domicilios están exentos de INC.
@@ -143,7 +191,7 @@ class SaleService
                 }
             }
 
-            $total = round($netFoodBase + $deliveryFee + $serviceFee + $taxInc, 2);
+            $total = round($taxBase + $taxIva + $deliveryFee + $serviceFee + $taxInc, 2);
 
             // Generate unique invoice number for this business
             $invoiceNumber = $this->generateInvoiceNumber($businessId);
@@ -313,6 +361,9 @@ class SaleService
                 'delivery_fee' => $deliveryFee,
                 'service_fee' => $serviceFee,
                 'tax_inc' => $taxInc,
+                'tax_base' => $taxBase,
+                'tax_iva' => $taxIva,
+                'tax_included' => $taxIncluded,
                 'total' => $total,
                 'payment_method' => $derivedPaymentMethod,
                 'status' => 'completed',
@@ -361,6 +412,9 @@ class SaleService
                     'quantity' => $resolved['quantity'],
                     'unit_price' => $resolved['unit_price'],
                     'subtotal' => $resolved['subtotal'],
+                    'tax_rate' => $resolved['tax_rate'],
+                    'base_amount' => $resolved['base_amount'],
+                    'tax_amount' => $resolved['tax_amount'],
                 ]);
 
                 // En comercios Retail se descuenta producto estándar.

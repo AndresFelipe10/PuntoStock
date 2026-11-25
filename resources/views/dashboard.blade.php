@@ -158,7 +158,7 @@
                         <h3 class="fw-bold mb-0 mt-1 {{ ($estimated_net_profit ?? 0) < 0 ? 'text-danger' : 'text-success' }}">
                             ${{ number_format($estimated_net_profit ?? 0, 0, ',', '.') }}
                         </h3>
-                        <small class="text-muted">Margen operativo (estimada)</small>
+                        <small class="text-muted">{{ ($month_iva_total ?? 0) > 0 ? 'Margen operativo (sin IVA recaudado)' : 'Margen operativo (estimada)' }}</small>
                     </div>
                     <div class="{{ ($estimated_net_profit ?? 0) < 0 ? 'bg-danger-subtle text-danger' : 'bg-success-subtle text-success' }} p-3 rounded-circle d-flex align-items-center justify-content-center" style="width: 52px; height: 52px;">
                         <i class="bi bi-calculator fs-4"></i>

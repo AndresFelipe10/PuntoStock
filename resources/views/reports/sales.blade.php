@@ -90,6 +90,55 @@
 </div>
 @endif
 
+@if(!empty($is_vat_responsible) || ($total_tax_iva ?? 0) > 0)
+@php
+    $fmtCop = fn($val) => number_format((float) $val, fmod((float) $val, 1.0) != 0.0 ? 2 : 0, ',', '.');
+@endphp
+<div class="row g-3 mb-4">
+    <div class="col-lg-4">
+        <div class="card card-custom p-3 bg-white h-100 border-0 shadow-sm border-start border-4 border-primary">
+            <span class="text-muted small fw-semibold text-uppercase">IVA Generado</span>
+            <h3 class="fw-bold mb-0 mt-1 text-primary">${{ $fmtCop($total_tax_iva ?? 0) }}</h3>
+            <small class="text-muted">Base Gravable: <strong>${{ $fmtCop($total_tax_base ?? 0) }}</strong></small>
+        </div>
+    </div>
+    <div class="col-lg-8">
+        <div class="card card-custom p-3 bg-white h-100 border-0 shadow-sm">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="fw-bold mb-0 text-dark"><i class="bi bi-receipt-cutoff text-primary me-1"></i> Resumen de IVA por Tarifa (Contador / DIAN)</h6>
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Responsable de IVA</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead class="table-light small">
+                        <tr>
+                            <th>Tarifa</th>
+                            <th class="text-end">Base Gravable</th>
+                            <th class="text-end">IVA Generado</th>
+                            <th class="text-end">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody class="small">
+                        @forelse(($iva_breakdown ?? []) as $row)
+                            <tr>
+                                <td class="fw-semibold">{{ $row['label'] }}</td>
+                                <td class="text-end font-monospace">${{ $fmtCop($row['base_amount']) }}</td>
+                                <td class="text-end font-monospace text-primary fw-semibold">${{ $fmtCop($row['tax_amount']) }}</td>
+                                <td class="text-end font-monospace fw-bold">${{ $fmtCop($row['gross_total']) }}</td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="4" class="text-center text-muted py-2">Sin movimientos discriminados de IVA en el período.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
+
 {{-- Filtros --}}
 <div class="card card-custom p-3 bg-white mb-4 border-0 shadow-sm">
     <form method="GET" action="{{ route('reports.sales') }}" class="row g-2 align-items-center">

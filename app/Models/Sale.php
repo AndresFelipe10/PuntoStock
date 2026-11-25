@@ -29,6 +29,9 @@ class Sale extends Model
         'delivery_fee',
         'service_fee',
         'tax_inc',
+        'tax_base',
+        'tax_iva',
+        'tax_included',
         'total',
         'payment_method',
         'status',
@@ -45,6 +48,9 @@ class Sale extends Model
             'delivery_fee' => 'float',
             'service_fee' => 'decimal:2',
             'tax_inc' => 'decimal:2',
+            'tax_base' => 'decimal:2',
+            'tax_iva' => 'decimal:2',
+            'tax_included' => 'boolean',
             'total' => 'decimal:2',
         ];
     }
@@ -204,5 +210,46 @@ class Sale extends Model
         $clean = trim($clean ?? '');
 
         return $clean !== '' ? $clean : null;
+    }
+
+    /**
+     * Agrupa los detalles de la venta por tarifa de IVA (19%, 5%, 0%),
+     * sumando base gravable e IVA y ordenando de mayor a menor tarifa.
+     *
+     * @return array<int, array{rate: float, label: string, base_amount: float, tax_amount: float, total_amount: float}>
+     */
+    public function ivaBreakdownByRate(): array
+    {
+        $details = $this->relationLoaded('details')
+            ? $this->details
+            : $this->details()->get();
+
+        $grouped = [];
+
+        foreach ($details as $detail) {
+            $rate = (float) ($detail->tax_rate ?? 0);
+            $rateKey = (string) (int) round($rate);
+
+            if (! isset($grouped[$rateKey])) {
+                $grouped[$rateKey] = [
+                    'rate' => $rate,
+                    'label' => $rateKey . '%',
+                    'base_amount' => 0.00,
+                    'tax_amount' => 0.00,
+                    'total_amount' => 0.00,
+                ];
+            }
+
+            $base = (float) ($detail->base_amount ?? 0);
+            $tax = (float) ($detail->tax_amount ?? 0);
+
+            $grouped[$rateKey]['base_amount'] = round($grouped[$rateKey]['base_amount'] + $base, 2);
+            $grouped[$rateKey]['tax_amount'] = round($grouped[$rateKey]['tax_amount'] + $tax, 2);
+            $grouped[$rateKey]['total_amount'] = round($grouped[$rateKey]['base_amount'] + $grouped[$rateKey]['tax_amount'], 2);
+        }
+
+        uksort($grouped, fn ($a, $b) => (float) $b <=> (float) $a);
+
+        return array_values($grouped);
     }
 }

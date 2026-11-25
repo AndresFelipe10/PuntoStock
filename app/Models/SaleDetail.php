@@ -18,6 +18,9 @@ class SaleDetail extends Model
         'quantity',
         'unit_price',
         'subtotal',
+        'tax_rate',
+        'base_amount',
+        'tax_amount',
     ];
 
     protected function casts(): array
@@ -26,6 +29,9 @@ class SaleDetail extends Model
             'quantity' => 'float',
             'unit_price' => 'decimal:2',
             'subtotal' => 'decimal:2',
+            'tax_rate' => 'float',
+            'base_amount' => 'decimal:2',
+            'tax_amount' => 'decimal:2',
         ];
     }
 

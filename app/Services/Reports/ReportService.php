@@ -56,6 +56,34 @@ class ReportService
         $totalDiscounts = (float) $sales->sum('discount');
         $totalTips = round((float) $sales->sum('service_fee'), 2);
         $totalTaxes = round((float) $sales->sum('tax_inc'), 2);
+        $totalTaxBase = round((float) $sales->sum('tax_base'), 2);
+        $totalTaxIva = round((float) $sales->sum('tax_iva'), 2);
+
+        $business = \App\Models\Business::find($businessId);
+        $isVatResponsible = $business?->isVatResponsible() ?? false;
+
+        $ivaBreakdown = [];
+        if ($sales->isNotEmpty()) {
+            $saleIds = $sales->pluck('id')->all();
+            $rateRows = SaleDetail::whereIn('sale_id', $saleIds)
+                ->selectRaw('tax_rate, COALESCE(SUM(base_amount), 0) as total_base, COALESCE(SUM(tax_amount), 0) as total_tax')
+                ->groupBy('tax_rate')
+                ->orderByDesc('tax_rate')
+                ->get();
+
+            foreach ($rateRows as $r) {
+                $rateVal = (float) ($r->tax_rate ?? 0);
+                $baseVal = round((float) ($r->total_base ?? 0), 2);
+                $taxVal = round((float) ($r->total_tax ?? 0), 2);
+                $ivaBreakdown[] = [
+                    'rate' => $rateVal,
+                    'label' => ((int) round($rateVal)) . '%',
+                    'base_amount' => $baseVal,
+                    'tax_amount' => $taxVal,
+                    'gross_total' => round($baseVal + $taxVal, 2),
+                ];
+            }
+        }
 
         $methodTotals = [];
         foreach ($sales as $sale) {
@@ -100,6 +128,10 @@ class ReportService
             'total_discounts' => $totalDiscounts,
             'total_tips' => $totalTips,
             'total_taxes' => $totalTaxes,
+            'total_tax_base' => $totalTaxBase,
+            'total_tax_iva' => $totalTaxIva,
+            'iva_breakdown' => $ivaBreakdown,
+            'is_vat_responsible' => $isVatResponsible,
             'by_payment_method' => $byPaymentMethod,
             'date_from' => $dateFrom->format('Y-m-d'),
             'date_to' => $dateTo->format('Y-m-d'),
@@ -214,7 +246,7 @@ class ReportService
                 'products.cost_price',
                 'products.sale_price',
                 DB::raw('SUM(sale_details.quantity) as total_quantity'),
-                DB::raw('SUM(sale_details.subtotal) as total_revenue')
+                DB::raw('SUM(CASE WHEN sale_details.tax_amount > 0 OR sale_details.base_amount > 0 THEN sale_details.base_amount ELSE sale_details.subtotal END) as total_revenue')
             )
             ->groupBy(
                 'products.id',
@@ -292,6 +324,8 @@ class ReportService
             'Metodo de Pago',
             'Subtotal',
             'Descuento',
+            'Base Gravable',
+            'IVA',
             'Total',
         ]);
 
@@ -304,6 +338,8 @@ class ReportService
                 $sale->payment_method_label ?? $sale->payment_method,
                 $sale->subtotal,
                 $sale->discount,
+                $sale->tax_base ?? 0,
+                $sale->tax_iva ?? 0,
                 $sale->total,
             ];
             fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], $row));
@@ -619,7 +655,9 @@ class ReportService
 
         // Trazabilidad de Propinas (Bolsa de Servicio para Personal) e Impuestos
         $totalTips = round((float) $sales->sum('service_fee'), 2);
-        $totalTaxes = round((float) $sales->sum('tax_inc'), 2);
+        $totalTaxInc = round((float) $sales->sum('tax_inc'), 2);
+        $totalTaxIva = round((float) $sales->sum('tax_iva'), 2);
+        $totalTaxes = round($totalTaxInc + $totalTaxIva, 2);
 
         $cashTips = 0.00;
         $digitalTips = 0.00;
@@ -669,6 +707,8 @@ class ReportService
             'cash_tips' => $cashTips,
             'digital_tips' => $digitalTips,
             'total_taxes' => $totalTaxes,
+            'total_tax_inc' => $totalTaxInc,
+            'total_tax_iva' => $totalTaxIva,
             'cash_in_drawer' => $cashSales,
             'digital_money' => $digitalSales,
             'cash_expenses' => $cashExpenses,

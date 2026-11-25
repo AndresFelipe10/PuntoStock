@@ -69,6 +69,13 @@
                     <div class="p-3 bg-success-subtle rounded-3 border border-success-subtle">
                         <span class="text-success small d-block fw-semibold">Precio de Venta</span>
                         <span class="fs-5 fw-bold text-success">${{ number_format($product->sale_price, 2) }}</span>
+                        @if ($currentBusiness?->isVatResponsible() && !$product->isDish() && !$product->isRawMaterial())
+                            @php
+                                $effRate = (int) round($product->effectiveTaxRate($currentBusiness));
+                                $vatLabel = $effRate === 0 ? 'Exento 0%' : "IVA {$effRate}%";
+                            @endphp
+                            <span class="badge bg-white text-success border border-success-subtle d-inline-block mt-1">{{ $vatLabel }}</span>
+                        @endif
                     </div>
                 </div>
                 <div class="col-sm-4">

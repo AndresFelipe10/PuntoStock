@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Business;
 use App\Models\Product;
+use App\Services\Tenant\TenantManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -35,7 +37,7 @@ class ProductSearchController extends Controller
             });
         }
 
-        $products = $query->select(['id', 'business_id', 'name', 'sku', 'sale_price', 'stock', 'product_type'])
+        $products = $query->select(['id', 'business_id', 'name', 'sku', 'sale_price', 'tax_rate', 'stock', 'product_type'])
             ->with(['recipeItems.ingredient'])
             ->orderBy('name')
             ->limit(15)
@@ -43,10 +45,15 @@ class ProductSearchController extends Controller
 
         Product::attachAvailableStock($products);
 
-        $products->each(function ($p) {
+        $business = app(TenantManager::class)->get()
+            ?? (session('current_business_id') ? Business::find(session('current_business_id')) : null);
+
+        $products->each(function ($p) use ($business) {
             $insufficient = $p->getInsufficientRecipeIngredients(1);
             $p->append(['price', 'available_stock']);
             $p->setAttribute('price', (float) $p->sale_price);
+            $p->setAttribute('tax_rate', $p->tax_rate !== null ? (float) $p->tax_rate : null);
+            $p->setAttribute('effective_tax_rate', $p->effectiveTaxRate($business));
             $p->setAttribute('available_stock', (float) ($p->available_stock ?? $p->stock));
             $p->setAttribute('is_standard', $p->isStandard());
             $p->setAttribute('recipe_warning', !empty($insufficient));

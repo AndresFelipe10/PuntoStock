@@ -55,6 +55,7 @@ class UpdateProductRequest extends FormRequest
             'cost_price' => [($isRestaurant && $this->input('product_type', $product?->product_type ?? 'dish') === 'dish') ? 'nullable' : 'required_without:purchase_price', 'numeric', 'min:0'],
             'purchase_price' => ['nullable', 'numeric', 'min:0'],
             'sale_price' => [$this->input('product_type', $product?->product_type) === 'raw_material' ? 'nullable' : 'required', 'numeric', 'min:0'],
+            'tax_rate' => ['nullable', 'numeric', Rule::in([0, 5, 19])],
             'stock' => [($isRestaurant && $this->input('product_type', $product?->product_type ?? 'dish') === 'dish') ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
             'initial_stock' => ['nullable', 'numeric', 'min:0'],
             'cost_per_unit' => ['nullable', 'numeric', 'min:0'],
@@ -223,7 +224,7 @@ class UpdateProductRequest extends FormRequest
             $costPerUnit = 0.0;
         }
 
-        $this->merge([
+        $mergeData = [
             'sku' => $sku,
             'is_active' => $this->boolean('is_active', true),
             'cost_price' => $finalCost,
@@ -237,7 +238,14 @@ class UpdateProductRequest extends FormRequest
             'min_stock' => $isRestaurant && ($this->input('min_stock') === null || $this->input('min_stock') === '') ? ($product?->min_stock ?? '0') : $this->input('min_stock'),
             'product_type' => $productType,
             'base_unit' => $baseUnit,
-        ]);
+        ];
+
+        if ($this->has('tax_rate')) {
+            $rawTaxRate = $this->input('tax_rate');
+            $mergeData['tax_rate'] = ($rawTaxRate === '' || $rawTaxRate === null) ? null : $rawTaxRate;
+        }
+
+        $this->merge($mergeData);
     }
 
     /**

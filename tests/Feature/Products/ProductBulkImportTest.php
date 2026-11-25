@@ -1184,6 +1184,100 @@ class ProductBulkImportTest extends TestCase
         $this->assertEquals(1800.0, (float) $gaseosa->cost_price);
         $this->assertEquals(50.0, (float) $gaseosa->stock);
     }
+
+    /**
+     * Test 19: Plantilla Retail incluye columna I (Tarifa IVA %) y el importador mantiene retrocompatibilidad con 8 columnas.
+     */
+    public function test_retail_excel_template_includes_vat_column_and_importer_remains_compatible_with_legacy_8_column_file(): void
+    {
+        // 1. Verificar descarga de plantilla Retail real (Columna I4 = Tarifa IVA (%))
+        $downloadResponse = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('products.template.download'));
+
+        $downloadResponse->assertOk();
+        $templatePath = public_path('templates/Plantilla_Comercio_Retail_PuntoStock.xlsx');
+        $this->assertFileExists($templatePath);
+
+        $readerSpreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($templatePath);
+        $catalogSheet = $readerSpreadsheet->getSheetByName('Inventario_Retail');
+        $this->assertNotNull($catalogSheet);
+        $this->assertSame('Tarifa IVA (%)', trim((string) $catalogSheet->getCell('I4')->getValue()));
+
+        // 2. Importar archivo Retail nuevo de 9 columnas (con Tarifa IVA %)
+        $sheetsDataVat = [
+            'Productos' => [
+                ['PUNTOSTOCK — RETAIL'],
+                ['Instrucciones'],
+                [],
+                ['Nombre del Producto *', 'Categoría', 'Precio de Venta (COP) *', 'Precio de Compra / Costo (COP)', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU', 'Descripción', 'Tarifa IVA (%)'],
+                ['Camisa Polo', 'Ropa', '80000', '40000', '15', '3', 'POLO-01', 'Algodón', '19'],
+                ['Avena En Hojuelas', 'Alimentos', '12000', '7000', '20', '5', 'AVE-01', 'Canasta', '5%'],
+                ['Libro Técnico', 'Librería', '55000', '30000', '10', '2', 'LIB-01', 'Exento', 'Exento (0%)'],
+                ['Gorra Genérica', 'Accesorios', '25000', '10000', '8', '2', 'GOR-01', 'Sin tarifa', ''],
+            ],
+        ];
+
+        $fileVat = $this->createMultiSheetExcelFile('plantilla_retail_iva.xlsx', $sheetsDataVat);
+
+        $responseVat = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $fileVat,
+                'update_existing' => '1',
+            ]);
+
+        $responseVat->assertRedirect(route('products.index'));
+        $resultVat = session('import_result');
+        $this->assertEmpty($resultVat['errors']);
+        $this->assertSame(4, $resultVat['created_count']);
+
+        $polo = Product::where('business_id', $this->retailBusiness->id)->where('sku', 'POLO-01')->firstOrFail();
+        $avena = Product::where('business_id', $this->retailBusiness->id)->where('sku', 'AVE-01')->firstOrFail();
+        $libro = Product::where('business_id', $this->retailBusiness->id)->where('sku', 'LIB-01')->firstOrFail();
+        $gorra = Product::where('business_id', $this->retailBusiness->id)->where('sku', 'GOR-01')->firstOrFail();
+
+        $this->assertEquals(19.0, (float) $polo->tax_rate);
+        $this->assertEquals(5.0, (float) $avena->tax_rate);
+        $this->assertNotNull($libro->tax_rate);
+        $this->assertSame(0.0, (float) $libro->tax_rate);
+        $this->assertNull($gorra->tax_rate);
+
+        // 3. Archivo Retail legado de 8 columnas (sin columna I) mantiene compatibilidad y preserva tax_rate existente
+        $sheetsDataLegacy = [
+            'Productos' => [
+                ['PUNTOSTOCK — RETAIL LEGADO'],
+                ['Instrucciones'],
+                [],
+                ['Nombre del Producto *', 'Categoría', 'Precio de Venta (COP) *', 'Precio de Compra / Costo (COP)', 'Stock Inicial', 'Stock Mínimo', 'Código / SKU', 'Descripción'],
+                ['Camisa Polo', 'Ropa', '85000', '42000', '20', '3', 'POLO-01', 'Algodón Pima'],
+                ['Termo Deportivo', 'Accesorios', '32000', '16000', '12', '2', 'TER-01', 'Acero'],
+            ],
+        ];
+
+        $fileLegacy = $this->createMultiSheetExcelFile('plantilla_retail_legado_8col.xlsx', $sheetsDataLegacy);
+
+        $responseLegacy = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $fileLegacy,
+                'update_existing' => '1',
+            ]);
+
+        $responseLegacy->assertRedirect(route('products.index'));
+        $resultLegacy = session('import_result');
+        $this->assertEmpty($resultLegacy['errors']);
+        $this->assertSame(1, $resultLegacy['created_count']);
+        $this->assertSame(1, $resultLegacy['updated_count']);
+
+        $polo->refresh();
+        $termo = Product::where('business_id', $this->retailBusiness->id)->where('sku', 'TER-01')->firstOrFail();
+
+        $this->assertSame('Algodón Pima', $polo->description);
+        $this->assertEquals(85000.0, (float) $polo->sale_price);
+        $this->assertEquals(19.0, (float) $polo->tax_rate);
+        $this->assertNull($termo->tax_rate);
+    }
 }
 
 

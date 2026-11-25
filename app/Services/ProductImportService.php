@@ -296,6 +296,19 @@ class ProductImportService
                 $description = trim((string) $rawDesc);
                 $description = $description !== '' ? $description : null;
 
+                // Tarifa de IVA (opcional en Retail)
+                $hasTaxRateColumn = isset($columnMap['tax_rate']);
+                $parsedTaxRate = null;
+                if ($hasTaxRateColumn) {
+                    $rawTaxRate = $row[$columnMap['tax_rate']] ?? null;
+                    [$taxValid, $parsedTaxRate] = $this->parseTaxRate($rawTaxRate);
+                    if (! $taxValid) {
+                        $errors[] = "Fila {$visualRowNumber}: La tarifa IVA '{$rawTaxRate}' no es válida. Valores permitidos: 19%, 5%, 0% o Heredar del negocio.";
+                        $skipped++;
+                        continue;
+                    }
+                }
+
                 // Blindaje Anti-Sobrescritura por SKU y Búsqueda de Coincidencia
                 $existingProduct = null;
 
@@ -347,6 +360,9 @@ class ProductImportService
                         if ($description !== null) {
                             $existingProduct->description = $description;
                         }
+                        if ($hasTaxRateColumn) {
+                            $existingProduct->tax_rate = $parsedTaxRate;
+                        }
                         if ($productType) {
                             $existingProduct->product_type = $productType;
                         }
@@ -392,6 +408,7 @@ class ProductImportService
                         'stock' => $stock,
                         'min_stock' => $minStock,
                         'description' => $description,
+                        'tax_rate' => $hasTaxRateColumn ? $parsedTaxRate : null,
                         'is_active' => true,
                     ]);
 
@@ -863,6 +880,55 @@ class ProductImportService
     }
 
     /**
+     * Resuelve dinámicamente el mapa de columnas para Comercio Retail.
+     *
+     * @param array<int, mixed> $headerRow
+     * @return array<string, int>
+     */
+    public function resolveRetailColumnMap(array $headerRow): array
+    {
+        return $this->resolveRestaurantColumnMap($headerRow);
+    }
+
+    /**
+     * Parsea la tarifa de IVA desde Excel (ej. "19%", "19% (General)", "5", "0% (Exento)", "Heredar", "").
+     *
+     * @return array{0: bool, 1: float|null}
+     */
+    public function parseTaxRate(mixed $rawTaxRate): array
+    {
+        if ($rawTaxRate === null || trim((string) $rawTaxRate) === '') {
+            return [true, null];
+        }
+
+        $clean = mb_strtolower(trim((string) $rawTaxRate));
+        $clean = strtr($clean, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u']);
+        $clean = preg_replace('/\s+/', ' ', $clean) ?? '';
+
+        if (str_contains($clean, 'heredar') || str_contains($clean, 'defecto') || str_contains($clean, 'negocio')) {
+            return [true, null];
+        }
+
+        if (str_contains($clean, 'exento') || str_contains($clean, 'excluido') || $clean === '0' || $clean === '0%' || $clean === '0.00' || $clean === '0.0') {
+            return [true, 0.00];
+        }
+
+        if (preg_match('/\b19\b/', $clean) || str_contains($clean, '19%') || (is_numeric($clean) && (float) $clean == 19.0)) {
+            return [true, 19.00];
+        }
+
+        if (preg_match('/\b5\b/', $clean) || str_contains($clean, '5%') || (is_numeric($clean) && (float) $clean == 5.0)) {
+            return [true, 5.00];
+        }
+
+        if (preg_match('/\b0\b/', $clean) || (is_numeric($clean) && (float) $clean == 0.0)) {
+            return [true, 0.00];
+        }
+
+        return [false, null];
+    }
+
+    /**
      * Resuelve dinámicamente el mapa de columnas a partir de la fila de encabezados.
      * Identifica los índices canónicos:
      * - name, modality, category, sale_price, base_unit, cost_presentation (y cost_reference_preset),
@@ -998,6 +1064,16 @@ class ProductImportService
 
         if (str_contains($clean, 'descripcion') || str_contains($clean, 'acompan') || str_contains($clean, 'notas') || str_contains($clean, 'detalle')) {
             return 'description';
+        }
+
+        if (
+            str_contains($clean, 'tarifa iva') ||
+            str_contains($clean, 'iva') ||
+            str_contains($clean, 'impuesto') ||
+            str_contains($clean, 'tax_rate') ||
+            str_contains($clean, 'tax rate')
+        ) {
+            return 'tax_rate';
         }
 
         return null;
@@ -1461,6 +1537,7 @@ class ProductImportService
                 'F4' => 'Stock Mínimo',
                 'G4' => 'Código / SKU',
                 'H4' => 'Descripción / Notas',
+                'I4' => 'Tarifa IVA (%)',
             ];
             foreach ($headers as $cell => $val) {
                 $sheet1->setCellValue($cell, $val);
@@ -1475,9 +1552,24 @@ class ProductImportService
             $sheet1->setCellValue('F5', 3);
             $sheet1->setCellValue('G5', 'SUP-001');
             $sheet1->setCellValue('H5', 'Sabor Vainilla presentación tarro');
+            $sheet1->setCellValue('I5', '19% (General)');
 
-            $sheet1->getStyle('A4:H4')->applyFromArray($headerStyleNavy);
-            $sheet1->getStyle('A4:H5')->applyFromArray($borderStyle);
+            $ivaVal = new DataValidation();
+            $ivaVal->setType(DataValidation::TYPE_LIST);
+            $ivaVal->setErrorStyle(DataValidation::STYLE_INFORMATION);
+            $ivaVal->setAllowBlank(true);
+            $ivaVal->setShowDropDown(true);
+            $ivaVal->setShowErrorMessage(true);
+            $ivaVal->setShowInputMessage(true);
+            $ivaVal->setErrorTitle('Tarifa IVA no válida');
+            $ivaVal->setError('Seleccione: Heredar del negocio, 19% (General), 5% (Reducido) o 0% (Exento)');
+            $ivaVal->setPromptTitle('Tarifa de IVA (%)');
+            $ivaVal->setPrompt('Opcional: elija 19%, 5%, 0% o deje vacío para heredar la tarifa configurada en Mi Negocio.');
+            $ivaVal->setFormula1('"Heredar del negocio,19% (General),5% (Reducido),0% (Exento)"');
+            $sheet1->setDataValidation('I5:I500', $ivaVal);
+
+            $sheet1->getStyle('A4:I4')->applyFromArray($headerStyleNavy);
+            $sheet1->getStyle('A4:I5')->applyFromArray($borderStyle);
             $sheet1->getStyle('C5:D5')->getNumberFormat()->setFormatCode('#,##0');
             $sheet1->getStyle('E5:F5')->getNumberFormat()->setFormatCode('#,##0.00');
             $sheet1->getRowDimension(1)->setRowHeight(26.0);
@@ -1493,6 +1585,7 @@ class ProductImportService
                 'F' => 15.3,
                 'G' => 15.3,
                 'H' => 40.0,
+                'I' => 22.0,
             ];
             foreach ($retailWidths as $col => $w) {
                 $sheet1->getColumnDimension($col)->setWidth($w);
@@ -1510,6 +1603,7 @@ class ProductImportService
             $sheet2->setCellValue('A3', '1. Diligencie Nombre, Categoría, Precio de Venta y Stock Inicial como campos obligatorios.');
             $sheet2->setCellValue('A4', '2. Si deja el Código / SKU vacío, PuntoStock generará automáticamente un código consecutivo único.');
             $sheet2->setCellValue('A5', '3. Los precios y existencias deben ser números enteros o decimales sin formatos especiales.');
+            $sheet2->setCellValue('A6', '4. Columna I (Tarifa IVA % - Opcional): Seleccione 19% (General), 5% (Reducido), 0% (Exento) o déjela vacía para heredar la tarifa configurada en Mi Negocio.');
 
             $sheet2->getRowDimension(1)->setRowHeight(24.6);
             $sheet2->freezePane('A4');

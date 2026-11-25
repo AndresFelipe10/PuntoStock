@@ -23,6 +23,7 @@ class AiIntent
     public const PRODUCT_MARGINS = 'product_margins';
     public const RAW_MATERIAL_COSTS = 'raw_material_costs';
     public const RECIPE_COSTS = 'recipe_costs';
+    public const TAX_SUMMARY = 'tax_summary';
 
     /**
      * Complete immutable whitelist of authorized intents.
@@ -47,6 +48,7 @@ class AiIntent
         self::PRODUCT_MARGINS,
         self::RAW_MATERIAL_COSTS,
         self::RECIPE_COSTS,
+        self::TAX_SUMMARY,
     ];
 
     /**
@@ -272,6 +274,27 @@ class AiIntent
                         'limit' => [
                             'type' => 'INTEGER',
                             'description' => 'Cantidad de platos a listar (por defecto 10)',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'name' => self::TAX_SUMMARY,
+                'description' => 'Consultar el resumen de IVA recaudado, base gravable, desglose por tarifa (19%, 5%, 0%) e INC en un periodo o rango de fechas.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'period' => [
+                            'type' => 'STRING',
+                            'description' => 'Periodo: "today", "yesterday", "week", "this_week", "month", "this_month"',
+                        ],
+                        'date_from' => [
+                            'type' => 'STRING',
+                            'description' => 'Fecha inicial opcional YYYY-MM-DD',
+                        ],
+                        'date_to' => [
+                            'type' => 'STRING',
+                            'description' => 'Fecha final opcional YYYY-MM-DD',
                         ],
                     ],
                 ],

@@ -86,6 +86,9 @@ class SaleController extends Controller
             $selectedCustomer = Customer::find(old('customer_id'));
         }
 
+        $business = app(\App\Services\Tenant\TenantManager::class)->get()
+            ?? Business::find(session('current_business_id'));
+
         $products = Product::where('is_active', true)
             ->where(function ($q) {
                 $q->whereNull('product_type')
@@ -97,7 +100,7 @@ class SaleController extends Controller
 
         Product::attachAvailableStock($products);
 
-        $catalogProducts = $products->map(function ($p) {
+        $catalogProducts = $products->map(function ($p) use ($business) {
             $insufficient = $p->getInsufficientRecipeIngredients(1);
             return [
                 'id' => $p->id,
@@ -105,6 +108,8 @@ class SaleController extends Controller
                 'sku' => $p->sku,
                 'sale_price' => (float) $p->sale_price,
                 'price' => (float) $p->sale_price,
+                'tax_rate' => $p->tax_rate !== null ? (float) $p->tax_rate : null,
+                'effective_tax_rate' => $p->effectiveTaxRate($business),
                 'stock' => (float) ($p->available_stock ?? $p->stock),
                 'available_stock' => (float) ($p->available_stock ?? $p->stock),
                 'product_type' => $p->product_type,
@@ -121,6 +126,9 @@ class SaleController extends Controller
             'paymentMethods' => PaymentMethod::cases(),
             'products' => $products,
             'catalogProducts' => $catalogProducts,
+            'businessTaxEnabled' => $business?->isVatResponsible() ?? false,
+            'businessDefaultTaxRate' => (float) ($business->default_tax_rate ?? 19.0),
+            'businessTaxIncluded' => (bool) ($business->tax_included ?? true),
         ]);
     }
 
@@ -161,7 +169,7 @@ class SaleController extends Controller
     {
         Gate::authorize('view', $sale);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder']);
+        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder', 'business']);
 
         return view('sales.show', [
             'sale' => $sale,
@@ -176,7 +184,7 @@ class SaleController extends Controller
         Gate::authorize('view', $sale);
         abort_if($sale->business_id !== (int) session('current_business_id'), 403);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder']);
+        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder', 'business']);
         $business = Business::findOrFail(session('current_business_id'));
 
         return view('sales.print-invoice', [
@@ -193,7 +201,7 @@ class SaleController extends Controller
         Gate::authorize('view', $sale);
         abort_if($sale->business_id !== (int) session('current_business_id'), 403);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder']);
+        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder', 'business']);
         $business = Business::findOrFail(session('current_business_id'));
 
         return view('sales.print-receipt', [

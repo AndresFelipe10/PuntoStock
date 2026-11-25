@@ -17,6 +17,9 @@ class Business extends Model
     protected $fillable = [
         'name',
         'business_type',
+        'tax_enabled',
+        'default_tax_rate',
+        'tax_included',
         'nit',
         'phone',
         'email',
@@ -30,6 +33,9 @@ class Business extends Model
     {
         return [
             'is_active' => 'boolean',
+            'tax_enabled' => 'boolean',
+            'default_tax_rate' => 'float',
+            'tax_included' => 'boolean',
             'nightly_report_enabled' => 'boolean',
             'subscription_starts_at' => 'datetime',
             'subscription_ends_at' => 'datetime',
@@ -85,6 +91,11 @@ class Business extends Model
     public function isRetail(): bool
     {
         return $this->business_type === 'retail' || empty($this->business_type);
+    }
+
+    public function isVatResponsible(): bool
+    {
+        return $this->isRetail() && (bool) $this->tax_enabled;
     }
 
     public function users(): BelongsToMany

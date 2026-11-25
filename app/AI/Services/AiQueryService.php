@@ -171,6 +171,7 @@ class AiQueryService
                 AiIntent::SALES_SUMMARY => $this->saleTools->summary($businessId, $filters),
                 AiIntent::SALES_BY_PERIOD => $this->saleTools->byPeriod($businessId, $filters),
                 AiIntent::SALES_COMPARISON => $this->saleTools->comparison($businessId, $filters),
+                AiIntent::TAX_SUMMARY => $this->saleTools->taxSummary($businessId, $filters),
                 AiIntent::TOP_SELLING_PRODUCTS => $this->saleTools->topSelling($businessId, $filters),
                 AiIntent::LIST_SUPPLIERS => $this->supplierTools->list($businessId, $filters),
                 AiIntent::EXPENSES_SUMMARY => $this->expenseTools->summary($businessId, $filters),

@@ -104,6 +104,25 @@ class DeterministicAiResolver
             );
         }
 
+        // 8.5 Resumen Tributario / IVA Discriminado (TAX_SUMMARY)
+        if ($this->isTaxSummary($clean)) {
+            $period = 'month';
+            if (preg_match('/\b(hoy|d[ií]a\s+de\s+hoy)\b/u', $clean)) {
+                $period = 'today';
+            } elseif (preg_match('/\b(ayer)\b/u', $clean)) {
+                $period = 'yesterday';
+            } elseif (preg_match('/\b(semana)\b/u', $clean)) {
+                $period = 'week';
+            }
+
+            return new AiQueryIntent(
+                intent: AiIntent::TAX_SUMMARY,
+                filters: ['period' => $period],
+                confidence: 1.0,
+                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'tax_summary', 'period' => $period])
+            );
+        }
+
         // 9. Resumen de Ventas (SALES_SUMMARY)
         if ($this->isSalesSummary($clean)) {
             $period = 'today';
@@ -362,6 +381,11 @@ class DeterministicAiResolver
     protected function isSalesSummary(string $text): bool
     {
         return (bool) preg_match('/\b(ventas\s+de\s+hoy|resumen\s+de\s+ventas|ventas\s+del\s+mes|balance\s+de\s+ventas|cu[aá]nto\s+vendimos)\b/u', $text);
+    }
+
+    protected function isTaxSummary(string $text): bool
+    {
+        return (bool) preg_match('/\b(iva|impuestos?|base\s+gravable|tributari[oa]s?|recaud[oó]\s+de\s+iva)\b/u', $text);
     }
 
     protected function containsRestaurantKeywords(string $text): bool

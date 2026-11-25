@@ -518,4 +518,144 @@ class AiAssistantAndSummaryTest extends TestCase
         $this->assertArrayHasKey('sale_price', $recipeRes->data[0]);
         $this->assertArrayHasKey('margin', $recipeRes->data[0]);
     }
+
+    public function test_ai_assistant_answers_vat_tax_summary_query_with_rate_breakdown(): void
+    {
+        $tz = 'America/Bogota';
+        $today = Carbon::now($tz);
+
+        $retailBusiness = Business::create([
+            'name' => 'Tienda Retail IVA',
+            'business_type' => 'retail',
+            'tax_enabled' => true,
+            'default_tax_rate' => 19.00,
+            'tax_included' => true,
+            'is_active' => true,
+        ]);
+
+        $retailAdmin = User::factory()->create(['email' => 'retail-iva@example.com']);
+        $retailBusiness->users()->attach($retailAdmin->id, [
+            'role_id' => $this->adminRole->id,
+            'is_active' => true,
+        ]);
+
+        $otherRetail = Business::create([
+            'name' => 'Competidor Retail',
+            'business_type' => 'retail',
+            'tax_enabled' => true,
+            'default_tax_rate' => 19.00,
+            'tax_included' => true,
+            'is_active' => true,
+        ]);
+
+        $prod19 = Product::withoutGlobalScopes()->create([
+            'business_id' => $retailBusiness->id,
+            'name' => 'Zapatillas 19%',
+            'sku' => 'ZAP-19',
+            'sale_price' => 119000,
+            'cost_price' => 60000,
+            'tax_rate' => 19.00,
+            'stock' => 20,
+            'is_active' => true,
+        ]);
+
+        $prod5 = Product::withoutGlobalScopes()->create([
+            'business_id' => $retailBusiness->id,
+            'name' => 'Avena 5%',
+            'sku' => 'AVE-05',
+            'sale_price' => 10500,
+            'cost_price' => 5000,
+            'tax_rate' => 5.00,
+            'stock' => 20,
+            'is_active' => true,
+        ]);
+
+        $sale = Sale::withoutGlobalScopes()->create([
+            'business_id' => $retailBusiness->id,
+            'user_id' => $retailAdmin->id,
+            'invoice_number' => 'FAC-IVA-001',
+            'status' => 'completed',
+            'subtotal' => 129500,
+            'tax_base' => 110000,
+            'tax_iva' => 19500,
+            'tax_included' => true,
+            'total' => 129500,
+            'payment_method' => 'cash',
+            'sale_date' => $today,
+        ]);
+
+        SaleDetail::create([
+            'sale_id' => $sale->id,
+            'product_id' => $prod19->id,
+            'quantity' => 1,
+            'unit_price' => 119000,
+            'subtotal' => 119000,
+            'tax_rate' => 19.00,
+            'base_amount' => 100000,
+            'tax_amount' => 19000,
+        ]);
+
+        SaleDetail::create([
+            'sale_id' => $sale->id,
+            'product_id' => $prod5->id,
+            'quantity' => 1,
+            'unit_price' => 10500,
+            'subtotal' => 10500,
+            'tax_rate' => 5.00,
+            'base_amount' => 10000,
+            'tax_amount' => 500,
+        ]);
+
+        // Venta de otro tenant que NO debe contaminar
+        Sale::withoutGlobalScopes()->create([
+            'business_id' => $otherRetail->id,
+            'user_id' => $this->adminUserA->id,
+            'invoice_number' => 'FAC-OTRO-999',
+            'status' => 'completed',
+            'subtotal' => 952000,
+            'tax_base' => 800000,
+            'tax_iva' => 152000,
+            'tax_included' => true,
+            'total' => 952000,
+            'payment_method' => 'cash',
+            'sale_date' => $today,
+        ]);
+
+        // 1. Resolver determinístico identifica la intención TAX_SUMMARY y el periodo
+        $resolver = new DeterministicAiResolver();
+        $intentToday = $resolver->resolve('¿Cuánto IVA recaudé hoy?');
+        $this->assertNotNull($intentToday);
+        $this->assertSame(AiIntent::TAX_SUMMARY, $intentToday->intent);
+        $this->assertSame('today', $intentToday->filters['period']);
+
+        // 2. Endpoint HTTP del asistente responde con desglose por tarifa y aislamiento por tenant
+        $response = $this->actingAs($retailAdmin)
+            ->withSession(['current_business_id' => $retailBusiness->id])
+            ->postJson(route('ai.ask'), [
+                'query' => '¿Cuánto IVA recaudé este mes?',
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('intent', AiIntent::TAX_SUMMARY)
+            ->assertJsonPath('meta.total_tax_base', 110000)
+            ->assertJsonPath('meta.total_tax_iva', 19500);
+
+        $summary = $response->json('summary');
+        $this->assertStringContainsString('110.000', $summary);
+        $this->assertStringContainsString('19.500', $summary);
+        $this->assertStringContainsString('19%', $summary);
+        $this->assertStringContainsString('5%', $summary);
+        $this->assertStringNotContainsString('152.000', $summary);
+
+        // 3. Tool tolera filtros malformados sin lanzar excepción y aísla por business_id
+        $saleTools = app(\App\AI\Tools\SaleAiTools::class);
+        $malformedRes = $saleTools->taxSummary($retailBusiness->id, [
+            'period' => 'invalid_period',
+            'date_from' => 'not-a-date',
+            'date_to' => 12345,
+        ]);
+        $this->assertSame('tax_summary', $malformedRes->intent);
+        $this->assertSame(19500.0, $malformedRes->meta['total_tax_iva']);
+    }
 }

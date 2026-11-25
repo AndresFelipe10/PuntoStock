@@ -48,7 +48,8 @@ Después de registrar una venta (o desde el detalle de cualquier venta completad
 
 1. En el sidebar, haz clic en **Mi negocio**.
 2. Puedes consultar y actualizar el **nombre comercial**, el **NIT** y el **teléfono de contacto** de tu emprendimiento.
-3. El estado de la cuenta es gestionado por la plataforma; si requieres cambios adicionales o soporte, contacta a la administración.
+3. **Configuración Tributaria — IVA (solo comercios Retail)**: Si tu comercio es **Responsable de IVA**, activa el interruptor correspondiente, define la **tarifa predeterminada** (`19%`, `5%` o `0% Exento`) e indica si los **precios de venta ya incluyen IVA** (`Base + IVA` vs `IVA incluido`). Desde el catálogo o la plantilla Excel de Retail (`Tarifa IVA (%)`) también puedes asignar una tarifa específica a cada producto.
+4. El estado de la cuenta es gestionado por la plataforma; si requieres cambios adicionales o soporte, contacta a la administración.
 
 ## Equipo de Trabajo
 
