@@ -195,12 +195,16 @@
                                 <div class="small text-muted">{{ $sale->sale_date->format('d/m/Y H:i') }}</div>
                             </td>
                             <td>
+                                @php
+                                    $rowCustomerName = $sale->display_customer_name;
+                                    $rowCustomerDoc = $sale->display_customer_document;
+                                @endphp
                                 @if ($sale->customer)
-                                    <a href="{{ route('receivables.customer', $sale->customer) }}" class="fw-semibold text-decoration-none text-dark">{{ $sale->display_customer_name }}</a>
+                                    <a href="{{ route('receivables.customer', $sale->customer) }}" class="fw-semibold text-decoration-none text-dark">{{ $rowCustomerName }}</a>
                                 @else
-                                    <span class="fw-semibold">{{ $sale->display_customer_name }}</span>
+                                    <span class="fw-semibold">{{ $rowCustomerName }}</span>
                                 @endif
-                                <div class="small text-muted font-monospace">{{ $sale->display_customer_document }}</div>
+                                <div class="small text-muted {{ $rowCustomerDoc ? 'font-monospace' : '' }}">{{ $rowCustomerDoc ?: 'Sin documento' }}</div>
                             </td>
                             <td class="small">
                                 {{ $sale->due_date ? $sale->due_date->format('d/m/Y') : '—' }}

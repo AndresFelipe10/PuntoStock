@@ -220,7 +220,11 @@
                                         {{ $selectedCustomer ? $selectedCustomer->name : ($defaultCustomerName ?? config('sales.default_customer_name')) }}
                                     </span>
                                     <span id="customer_chip_doc" class="text-muted font-monospace small">
-                                        {{ $selectedCustomer ? ($selectedCustomer->document ?? $selectedCustomer->identification_number) : ($defaultCustomerDocument ?? config('sales.default_customer_document')) }}
+                                        @if ($selectedCustomer)
+                                            {{ ($selectedCustomer->document ?? $selectedCustomer->identification_number) ? ('Doc: ' . ($selectedCustomer->document ?? $selectedCustomer->identification_number)) : 'Sin documento' }}
+                                        @else
+                                            {{ $defaultCustomerDocument ?? config('sales.default_customer_document') }}
+                                        @endif
                                     </span>
                                 </div>
                             </div>
@@ -1822,7 +1826,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 active_debt: parseFloat(activeDebt) || 0
             };
             customerChipName.textContent = name;
-            customerChipDoc.textContent = doc ? `Doc: ${doc}` : '';
+            customerChipDoc.textContent = doc ? `Doc: ${doc}` : 'Sin documento';
             customerChipIcon.className = 'bi bi-person-check-fill text-success fs-5 me-2 flex-shrink-0';
             btnRemoveCustomer.classList.remove('d-none');
         } else {

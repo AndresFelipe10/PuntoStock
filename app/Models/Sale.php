@@ -122,16 +122,39 @@ class Sale extends Model
                 }
             }
 
+            // Si pertenece a un cliente nominal real, jamás sobrescribir con CONSUMIDOR FINAL / 222222222222
+            if (! blank($sale->customer_id)) {
+                $nominalCustomer = $sale->relationLoaded('customer')
+                    ? $sale->customer
+                    : Customer::withoutGlobalScopes()->find($sale->customer_id);
+
+                $custDoc = $nominalCustomer ? ($nominalCustomer->document ?? $nominalCustomer->identification_number) : null;
+                $custName = $nominalCustomer ? trim((string) ($nominalCustomer->attributes['name'] ?? $nominalCustomer->name ?? '')) : '';
+                $isCfRecord = $nominalCustomer && $custDoc === '222222222222' && ($custName === '' || strtoupper($custName) === 'CONSUMIDOR FINAL');
+
+                if ($nominalCustomer && ! $isCfRecord) {
+                    if (blank($sale->customer_name) || strtoupper(trim((string) $sale->customer_name)) === 'CONSUMIDOR FINAL' || $isSellerName) {
+                        $sale->customer_name = $nominalCustomer->name;
+                    }
+
+                    if ($sale->customer_document === '222222222222' || blank($sale->customer_document)) {
+                        $sale->customer_document = filled($custDoc) ? $custDoc : null;
+                    }
+
+                    return;
+                }
+            }
+
+            // Fallback a Consumidor Final únicamente cuando NO existe cliente nominal real
             if (
                 $sale->customer_document === '222222222222' ||
                 blank($sale->customer_name) ||
                 $isSellerName ||
                 strtoupper(trim((string) $sale->customer_name)) === 'CONSUMIDOR FINAL'
             ) {
-                if (blank($sale->customer_id) || $sale->customer_document === '222222222222') {
-                    $sale->customer_name = $defaultName;
-                    $sale->customer_document = $defaultDoc;
-                }
+                $sale->customer_id = null;
+                $sale->customer_name = $defaultName;
+                $sale->customer_document = $defaultDoc;
             }
         });
     }
@@ -139,7 +162,6 @@ class Sale extends Model
     public function getDisplayCustomerNameAttribute(): string
     {
         $defaultName = config('sales.default_customer_name', 'CONSUMIDOR FINAL');
-
         $customerName = trim((string) ($this->customer_name ?? ''));
 
         $sellerName = $this->relationLoaded('user') && $this->user ? $this->user->name : ($this->user?->name ?? '');
@@ -153,15 +175,40 @@ class Sale extends Model
             }
         }
 
-        if ($isSeller || blank($customerName) || $this->customer_document === '222222222222' || strtoupper($customerName) === 'CONSUMIDOR FINAL') {
+        $isCorruptedOrEmpty = $isSeller || blank($customerName) || strtoupper($customerName) === 'CONSUMIDOR FINAL';
+
+        if (! blank($this->customer_id)) {
+            if (! $isCorruptedOrEmpty) {
+                return $customerName;
+            }
+
+            $relCustomer = $this->relationLoaded('customer') ? $this->customer : $this->customer;
+            $relDoc = $relCustomer ? ($relCustomer->document ?? $relCustomer->identification_number) : null;
+            if ($relCustomer && $relDoc !== '222222222222') {
+                return $relCustomer->name;
+            }
+        }
+
+        if ($isCorruptedOrEmpty || $this->customer_document === '222222222222') {
             return $defaultName;
         }
 
         return $customerName;
     }
 
-    public function getDisplayCustomerDocumentAttribute(): string
+    public function getDisplayCustomerDocumentAttribute(): ?string
     {
+        if (! blank($this->customer_id)) {
+            if (filled($this->customer_document) && $this->customer_document !== '222222222222') {
+                return $this->customer_document;
+            }
+
+            $relCustomer = $this->relationLoaded('customer') ? $this->customer : $this->customer;
+            $relDoc = $relCustomer ? ($relCustomer->document ?? $relCustomer->identification_number) : null;
+
+            return filled($relDoc) && $relDoc !== '222222222222' ? $relDoc : null;
+        }
+
         if ($this->customer_document === '222222222222' || blank($this->customer_document)) {
             return config('sales.default_customer_document', '222222222222');
         }

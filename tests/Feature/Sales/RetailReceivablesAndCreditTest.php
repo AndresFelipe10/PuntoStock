@@ -564,4 +564,113 @@ class RetailReceivablesAndCreditTest extends TestCase
         $htmlRest = (new DailyBusinessSummaryMail($summaryRest, $this->restaurantBusiness))->render();
         $this->assertStringNotContainsString('Estado de Cartera', $htmlRest);
     }
+
+    public function test_credit_sale_for_quick_customer_without_document_preserves_real_name_in_sales_receivables_and_whatsapp(): void
+    {
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Mouse Inalámbrico',
+            'sku' => 'MOU-001',
+            'sale_price' => 40000,
+            'cost_price' => 20000,
+            'tax_rate' => 0.00,
+            'stock' => 20,
+            'is_active' => true,
+        ]);
+
+        // 1. Crear cliente vía POST /customers (JSON AJAX, simulando Crear Cliente Rápido sin cédula)
+        $custResponse = $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->postJson(route('customers.store'), [
+                'name' => 'Beto Asaber',
+                'document' => null,
+                'phone' => '3163765939',
+                'is_active' => true,
+            ]);
+
+        $custResponse->assertCreated()
+            ->assertJsonPath('name', 'Beto Asaber')
+            ->assertJsonPath('document', null);
+
+        $customerId = (int) $custResponse->json('id');
+        $customer = Customer::withoutGlobalScopes()->findOrFail($customerId);
+        $this->assertNull($customer->document);
+
+        // 2. Registrar venta a crédito de $40.000 asociada a Beto Asaber (sin abono inicial)
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('sales.store'), [
+                'sale_date' => Carbon::now('America/Bogota')->format('Y-m-d\TH:i'),
+                'customer_id' => $customer->id,
+                'discount_percentage' => 0,
+                'is_credit' => '1',
+                'due_date' => Carbon::now('America/Bogota')->addDays(15)->toDateString(),
+                'items' => [['product_id' => $product->id, 'quantity' => 1]],
+            ])
+            ->assertRedirect();
+
+        $creditSale = Sale::withoutGlobalScopes()->where('customer_id', $customer->id)->latest('id')->firstOrFail();
+
+        // Certificar persistencia exacta sin sobrescritura de CONSUMIDOR FINAL / 222222222222
+        $this->assertSame($customer->id, $creditSale->customer_id);
+        $this->assertSame('Beto Asaber', $creditSale->getRawOriginal('customer_name'));
+        $this->assertNull($creditSale->getRawOriginal('customer_document'));
+        $this->assertNull($creditSale->display_customer_document);
+
+        // 3. Registrar abono parcial de $20.000 -> balance = $20.000
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('receivables.payments.store', $creditSale), [
+                'amount' => 20000,
+                'method' => 'cash',
+            ])
+            ->assertRedirect();
+
+        // 4. Certificar vista Por Facturas en /receivables y enlace WhatsApp con saldo exacto ($20.000)
+        $receivablesView = $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('receivables.index'));
+
+        $receivablesView->assertOk()
+            ->assertSee('Beto Asaber')
+            ->assertSee('Sin documento')
+            ->assertDontSee('CONSUMIDOR FINAL')
+            ->assertDontSee('222222222222');
+
+        $expectedEncodedGreeting = rawurlencode('Hola Beto Asaber');
+        $expectedEncodedBalance = rawurlencode('$20.000');
+        $receivablesView->assertSee($expectedEncodedGreeting, false);
+        $receivablesView->assertSee($expectedEncodedBalance, false);
+
+        // 5. Venta de CONTADO a cliente nominal sin documento conserva su nombre y document = null;
+        //    Venta sin customer_id conserva CONSUMIDOR FINAL / 222222222222.
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('sales.store'), [
+                'sale_date' => Carbon::now('America/Bogota')->format('Y-m-d\TH:i'),
+                'customer_id' => $customer->id,
+                'discount_percentage' => 0,
+                'items' => [['product_id' => $product->id, 'quantity' => 1]],
+                'payments' => [['method' => 'cash', 'amount' => 40000, 'cash_received' => 40000]],
+            ])
+            ->assertRedirect();
+
+        $cashNominalSale = Sale::withoutGlobalScopes()->where('customer_id', $customer->id)->where('is_credit', false)->latest('id')->firstOrFail();
+        $this->assertSame('Beto Asaber', $cashNominalSale->getRawOriginal('customer_name'));
+        $this->assertNull($cashNominalSale->getRawOriginal('customer_document'));
+
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('sales.store'), [
+                'sale_date' => Carbon::now('America/Bogota')->format('Y-m-d\TH:i'),
+                'discount_percentage' => 0,
+                'items' => [['product_id' => $product->id, 'quantity' => 1]],
+                'payments' => [['method' => 'cash', 'amount' => 40000, 'cash_received' => 40000]],
+            ])
+            ->assertRedirect();
+
+        $cfSale = Sale::withoutGlobalScopes()->whereNull('customer_id')->latest('id')->firstOrFail();
+        $this->assertSame('CONSUMIDOR FINAL', $cfSale->getRawOriginal('customer_name'));
+        $this->assertSame('222222222222', $cfSale->getRawOriginal('customer_document'));
+    }
 }

@@ -113,6 +113,8 @@
                     </span>
                     @if ($sale->display_customer_document)
                         <span class="text-muted small d-block font-monospace">Doc: {{ $sale->display_customer_document }}</span>
+                    @elseif ($sale->customer_id)
+                        <span class="text-muted small d-block">Sin documento</span>
                     @endif
                 </div>
                 <div class="col-sm-6 col-md-3">

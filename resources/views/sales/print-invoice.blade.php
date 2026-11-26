@@ -148,7 +148,7 @@
             <div class="info-box">
                 <h3>Cliente</h3>
                 <p class="value">{{ $sale->display_customer_name }}</p>
-                <p>Doc/NIT: {{ $sale->display_customer_document }}</p>
+                <p>{{ $sale->display_customer_document ? ('Doc/NIT: ' . $sale->display_customer_document) : 'Sin documento' }}</p>
                 @if($sale->customer && $sale->customer->phone && ($sale->customer->document ?? $sale->customer->identification_number) !== '222222222222')
                     <p>Tel: {{ $sale->customer->phone }}</p>
                 @endif

@@ -246,7 +246,10 @@ class CreditService
     public function buildWhatsAppReminderMessageForSale(Sale $sale, ?Business $business = null): string
     {
         $businessName = $business?->name ?? $sale->business?->name ?? config('app.name', 'PuntoStock');
-        $customerName = $sale->display_customer_name;
+        $rawSnapName = trim((string) ($sale->customer_name ?? ''));
+        $customerName = ($rawSnapName !== '' && strtoupper($rawSnapName) !== 'CONSUMIDOR FINAL')
+            ? $rawSnapName
+            : ($sale->customer?->name ?: 'Cliente');
         $balanceFmt = number_format((float) $sale->balance, 0, ',', '.');
         $dueFmt = $sale->due_date ? $sale->due_date->format('d/m/Y') : 'Por definir';
 

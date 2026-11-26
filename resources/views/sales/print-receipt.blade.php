@@ -237,7 +237,7 @@
         </div>
         <div class="row">
             <span>Doc/NIT:</span>
-            <span>{{ $sale->display_customer_document }}</span>
+            <span>{{ $sale->display_customer_document ?: '—' }}</span>
         </div>
         <div class="row">
             <span>Vendedor:</span>

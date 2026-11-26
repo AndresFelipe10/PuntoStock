@@ -229,7 +229,7 @@ class SaleService
                         $lockedCustomer = $customer;
                         $customerId = $customer->id;
                         $customerName = $customer->name;
-                        $customerDocument = $rawDoc ?? $defaultDoc;
+                        $customerDocument = filled($rawDoc) ? trim((string) $rawDoc) : null;
                     }
                 } else {
                     $customerId = null;
@@ -262,7 +262,7 @@ class SaleService
                     $customerName = $candidate;
                     $customerDocument = ! empty($data['customer_document'])
                         ? trim((string) $data['customer_document'])
-                        : $defaultDoc;
+                        : null;
                 } else {
                     $customerName = $defaultName;
                     $customerDocument = $defaultDoc;

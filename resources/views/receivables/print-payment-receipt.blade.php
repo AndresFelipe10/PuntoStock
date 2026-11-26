@@ -154,14 +154,17 @@
         </div>
         <div class="row">
             <span>Cliente:</span>
-            <span>{{ $payment->customer?->name ?? $sale->display_customer_name }}</span>
+            <span>{{ $sale->display_customer_name }}</span>
         </div>
-        @if(($payment->customer?->document ?? $sale->display_customer_document))
-            <div class="row">
-                <span>Doc/NIT:</span>
-                <span>{{ $payment->customer?->document ?? $sale->display_customer_document }}</span>
-            </div>
-        @endif
+        @php
+            $receiptDoc = ($payment->customer_id || $sale->customer_id)
+                ? ($payment->customer?->document ?? $sale->display_customer_document)
+                : $sale->display_customer_document;
+        @endphp
+        <div class="row">
+            <span>Doc/NIT:</span>
+            <span>{{ $receiptDoc ?: '—' }}</span>
+        </div>
         <div class="row">
             <span>Factura Abonada:</span>
             <span><strong>{{ $sale->invoice_number }}</strong></span>
