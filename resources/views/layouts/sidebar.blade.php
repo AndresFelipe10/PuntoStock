@@ -16,6 +16,11 @@
                     <i class="bi bi-cart-check me-2"></i> Ventas
                 </a>
             </li>
+            <li class="nav-item">
+                <a class="nav-link fw-semibold {{ request()->routeIs('quotations.*') ? 'active text-primary' : 'text-secondary' }}" href="{{ route('quotations.index') }}">
+                    <i class="bi bi-file-earmark-text me-2"></i> Cotizaciones
+                </a>
+            </li>
         @endif
 
         {{-- Módulo Restaurante: Salón y Comandas (Solo Restaurante) --}}

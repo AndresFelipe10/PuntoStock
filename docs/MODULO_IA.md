@@ -35,11 +35,13 @@ Resultado → respuesta formateada y amigable
 ```
 
 ## Intenciones permitidas (whitelist — únicas soportadas en esta versión)
-`list_customers`, `count_customers`, `list_products`, `low_stock_products`, `out_of_stock_products`, `top_selling_products`, `sales_summary`, `sales_by_period`, `inventory_summary`, `list_suppliers`, `expenses_summary`, `restaurant_tables_status`, `restaurant_orders_open`, `restaurant_deliveries_today`, `restaurant_tips_collected`, `sales_comparison`, `product_margins`, `raw_material_costs`, `recipe_costs`, `tax_summary`, `receivables_summary`, `top_debtors`.
+`list_customers`, `count_customers`, `list_products`, `low_stock_products`, `out_of_stock_products`, `top_selling_products`, `sales_summary`, `sales_by_period`, `inventory_summary`, `list_suppliers`, `expenses_summary`, `restaurant_tables_status`, `restaurant_orders_open`, `restaurant_deliveries_today`, `restaurant_tips_collected`, `sales_comparison`, `product_margins`, `raw_material_costs`, `recipe_costs`, `tax_summary`, `receivables_summary`, `top_debtors`, `quotations_summary`, `returns_summary`.
 
 - **`tax_summary`**: Consulta de solo lectura sobre `sales` y `sale_details` (aislada por `business_id`) que calcula la base gravable total, el IVA recaudado discriminado por tarifa (`19%`, `5%`, `0%`), el INC recaudado (si aplica en restaurantes) y los ingresos brutos en el periodo solicitado (`today`, `yesterday`, `week`, `month` o `date_from`/`date_to`).
 - **`receivables_summary`**: Consulta de solo lectura sobre `sales` (`is_credit = true`) y `credit_payments` (aislada por `business_id`) que informa la cartera activa total, cartera vencida, por vencer en 7 días y total recaudado en abonos en el mes.
 - **`top_debtors`**: Ranking de solo lectura aislado por `business_id` que lista los clientes con mayor saldo pendiente en cartera, teléfono de contacto, cantidad de facturas pendientes y estado de vencimiento.
+- **`quotations_summary`**: Consulta de solo lectura sobre `quotations` (aislada por `business_id`) que informa cotizaciones vigentes, monto total cotizado, vencidas sin convertir y convertidas en el mes.
+- **`returns_summary`**: Consulta de solo lectura sobre `sale_returns` (aislada por `business_id`) que informa la cantidad de notas crédito emitidas en el período (`today`, `yesterday`, `week`, `month`), valor total devuelto, reembolsos en caja/bancos y cruces aplicados contra cartera.
 
 Cualquier intención fuera de esta lista se rechaza en código, sin excepción, aunque el modelo la devuelva.
 

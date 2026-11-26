@@ -11,6 +11,7 @@ use App\Models\Business;
 use App\Models\Customer;
 use App\Models\Product;
 use App\Models\Sale;
+use App\Services\Sales\SaleReturnService;
 use App\Services\Sales\SaleService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -178,14 +179,30 @@ class SaleController extends Controller
     /**
      * Display the specified sale (invoice/receipt).
      */
-    public function show(Sale $sale): View
+    public function show(Sale $sale, SaleReturnService $saleReturnService): View
     {
         Gate::authorize('view', $sale);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'restaurantOrder', 'business']);
+        $sale->load([
+            'details.product',
+            'customer',
+            'user',
+            'payments',
+            'creditPayments.user',
+            'returns.items.product',
+            'returns.exchangeItems.product',
+            'returns.user',
+            'restaurantOrder',
+            'business',
+        ]);
+
+        $returnableMap = $saleReturnService->getReturnableQuantities($sale);
+        $hasReturnableItems = collect($returnableMap)->contains(fn ($entry) => $entry['remaining_qty'] > 0);
 
         return view('sales.show', [
             'sale' => $sale,
+            'hasReturnableItems' => $hasReturnableItems,
+            'returnableMap' => $returnableMap,
         ]);
     }
 

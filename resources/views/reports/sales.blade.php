@@ -43,9 +43,16 @@
 <div class="row g-3 mb-4">
     <div class="col-sm-6 col-xl-3">
         <div class="card card-custom p-3 bg-white h-100 border-0 shadow-sm">
-            <span class="text-muted small fw-semibold text-uppercase">Ingresos Totales</span>
+            <span class="text-muted small fw-semibold text-uppercase">{{ ($returns_count ?? 0) > 0 ? 'Ingresos Netos (Post-NC)' : 'Ingresos Totales' }}</span>
             <h3 class="fw-bold mb-0 mt-1 text-success">${{ number_format($total_revenue, 0, ',', '.') }}</h3>
-            <small class="text-muted">{{ $sales_count }} {{ $sales_count === 1 ? 'venta' : 'ventas' }} en el período</small>
+            <small class="text-muted">
+                {{ $sales_count }} {{ $sales_count === 1 ? 'venta' : 'ventas' }}
+                @if (($returns_count ?? 0) > 0)
+                    · {{ $returns_count }} NC (-${{ number_format($net_returns_impact ?? 0, 0, ',', '.') }})
+                @else
+                    en el período
+                @endif
+            </small>
         </div>
     </div>
     <div class="col-sm-6 col-xl-3">

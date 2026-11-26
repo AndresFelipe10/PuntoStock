@@ -50,6 +50,12 @@ Después de registrar una venta (o desde el detalle de cualquier venta completad
 2. Define la **Fecha de Vencimiento** (puedes usar los atajos `+8 días`, `+15 días` o `+30 días`) y opcionalmente registra un **Abono Inicial** parcial o déjalo en `$0`.
 3. Desde el menú **Cartera** en el sidebar puedes filtrar facturas pendientes, vencidas o por vencer, consultar el estado de cuenta de cada cliente, **Registrar Abonos** (imprimiendo su recibo térmico 80 mm `ABN-...`), enviar **recordatorios de cobro por WhatsApp**, y (como administrador) definir un **Cupo Máximo de Crédito** en la ficha del cliente o anular un abono erróneo.
 
+## Cotizaciones, Devoluciones/Cambios y Etiquetas SKU (solo comercios Retail)
+
+1. **Cotizaciones (`COT-YYYYMM-XXXX`)**: En el sidebar haz clic en **Cotizaciones** → **Nueva Cotización**. Arma el pedido sin descontar inventario, imprime la proforma en Carta/A4 o compártela por **WhatsApp**, y cuando el cliente confirme, usa **Convertir a Venta** en 1 clic (Contado o Crédito).
+2. **Devoluciones y Cambios (`DEV-YYYYMM-XXXX`)**: Como administrador, abre cualquier factura completada desde **Ventas** → **Ver** y pulsa **Devolución / Cambio**. Elige si es devolución pura o cambio por otro producto, selecciona las cantidades y si reingresan al inventario; el sistema prorratea descuentos e IVA automáticamente, cruza saldo pendiente en Cartera antes de devolver efectivo e imprime Nota Crédito en **80 mm** o **Carta**.
+3. **Etiquetas de Código de Barras SKU (Code 128)**: En **Productos**, selecciona uno o varios artículos y haz clic en **Imprimir Etiquetas** (o **Imprimir Etiqueta SKU** desde el detalle del producto) eligiendo formato térmico `50x25 mm`, `80 mm` o `Carta (3 columnas)`.
+
 ## Mi Negocio (solo administradores)
 
 1. En el sidebar, haz clic en **Mi negocio**.

@@ -6,6 +6,7 @@ use App\Http\Requests\Product\StoreProductRequest;
 use App\Http\Requests\Product\UpdateProductRequest;
 use App\Models\Category;
 use App\Models\Product;
+use App\Services\Barcode\Code128SvgGenerator;
 use App\Services\ProductImportService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -129,7 +130,7 @@ class ProductController extends Controller
     /**
      * Display the specified product.
      */
-    public function show(Product $product): View
+    public function show(Product $product, Code128SvgGenerator $barcodeGenerator): View
     {
         Gate::authorize('view', $product);
 
@@ -137,8 +138,14 @@ class ProductController extends Controller
             $q->latest()->take(10);
         }]);
 
+        $tenant = app(\App\Services\Tenant\TenantManager::class)->get();
+        $barcodeSvg = (! ($tenant?->isRestaurant() ?? false) && filled($product->sku))
+            ? $barcodeGenerator->generateSvg((string) $product->sku)
+            : null;
+
         return view('products.show', [
             'product' => $product,
+            'barcodeSvg' => $barcodeSvg,
         ]);
     }
 

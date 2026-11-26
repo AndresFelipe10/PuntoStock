@@ -14,11 +14,18 @@
         </div>
     </div>
 
-    @can('update', $product)
-        <a href="{{ route('products.edit', $product) }}" class="btn btn-primary rounded-pill px-4 fw-semibold">
-            <i class="bi bi-pencil-square me-1"></i> Editar Producto
-        </a>
-    @endcan
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        @if (! ($currentBusiness?->isRestaurant() ?? false) && filled($product->sku))
+            <a href="{{ route('products.labels.single', $product) }}" target="_blank" class="btn btn-outline-dark rounded-pill px-4 fw-semibold">
+                <i class="bi bi-upc-scan me-1"></i> Imprimir Etiqueta SKU
+            </a>
+        @endif
+        @can('update', $product)
+            <a href="{{ route('products.edit', $product) }}" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                <i class="bi bi-pencil-square me-1"></i> Editar Producto
+            </a>
+        @endcan
+    </div>
 </div>
 
 <div class="row g-4">
@@ -166,6 +173,41 @@
                 @endif
             </div>
         </div>
+
+        @if (!empty($barcodeSvg))
+            <div class="card card-custom p-4 bg-white">
+                <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-upc-scan text-primary me-2"></i>Etiqueta SKU (Code 128)</h5>
+                    <span class="badge bg-light text-dark border font-monospace">{{ $product->sku }}</span>
+                </div>
+                <div class="border rounded-3 p-3 bg-white text-center mb-3">
+                    <div class="small fw-semibold text-truncate mb-1">{{ $product->name }}</div>
+                    <div class="mx-auto" style="max-width: 240px; height: 58px;">
+                        {!! $barcodeSvg !!}
+                    </div>
+                    <div class="small font-monospace fw-bold mt-1">{{ $product->sku }} · ${{ number_format($product->sale_price, 0, ',', '.') }}</div>
+                </div>
+                <form method="GET" action="{{ route('products.labels.single', $product) }}" target="_blank" class="row g-2 align-items-end">
+                    <div class="col-4">
+                        <label for="singleLabelCopies" class="form-label small text-muted mb-1">Copias</label>
+                        <input type="number" id="singleLabelCopies" name="copies" class="form-control form-control-sm text-center font-monospace" value="1" min="1" max="100">
+                    </div>
+                    <div class="col-8">
+                        <label for="singleLabelLayout" class="form-label small text-muted mb-1">Formato</label>
+                        <select id="singleLabelLayout" name="layout" class="form-select form-select-sm">
+                            <option value="thermal_50x25">Térmica 50x25 mm</option>
+                            <option value="thermal_80mm">Térmica 80 mm</option>
+                            <option value="letter_3col">Hoja Carta (3 cols)</option>
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-outline-primary btn-sm rounded-pill w-100 fw-semibold">
+                            <i class="bi bi-printer me-1"></i> Imprimir Etiqueta(s)
+                        </button>
+                    </div>
+                </form>
+            </div>
+        @endif
     </div>
 </div>
 @endsection

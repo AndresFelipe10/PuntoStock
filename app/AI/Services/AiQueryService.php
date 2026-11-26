@@ -12,6 +12,7 @@ use App\AI\Tools\InventoryAiTools;
 use App\AI\Tools\ProductAiTools;
 use App\AI\Tools\ReceivableAiTools;
 use App\AI\Tools\RestaurantAiTools;
+use App\AI\Tools\RetailCommercialAiTools;
 use App\AI\Tools\SaleAiTools;
 use App\AI\Tools\SupplierAiTools;
 use Illuminate\Support\Facades\Log;
@@ -32,9 +33,11 @@ class AiQueryService
         protected RestaurantAiTools $restaurantTools,
         protected ReceivableAiTools $receivableTools,
         protected AiContextService $contextService,
-        protected ?DeterministicAiResolver $deterministicResolver = null
+        protected ?DeterministicAiResolver $deterministicResolver = null,
+        protected ?RetailCommercialAiTools $retailCommercialTools = null
     ) {
         $this->deterministicResolver = $deterministicResolver ?? new DeterministicAiResolver();
+        $this->retailCommercialTools = $retailCommercialTools ?? new RetailCommercialAiTools();
     }
 
     /**
@@ -183,6 +186,8 @@ class AiQueryService
                 AiIntent::RESTAURANT_TIPS_COLLECTED => $this->restaurantTools->tipsCollected($businessId),
                 AiIntent::RECEIVABLES_SUMMARY => $this->receivableTools->summary($businessId, $filters),
                 AiIntent::TOP_DEBTORS => $this->receivableTools->topDebtors($businessId, $filters),
+                AiIntent::QUOTATIONS_SUMMARY => $this->retailCommercialTools->quotationsSummary($businessId, $filters),
+                AiIntent::RETURNS_SUMMARY => $this->retailCommercialTools->returnsSummary($businessId, $filters),
             };
 
             // 7. Persistir memoria conversacional en sesión del usuario

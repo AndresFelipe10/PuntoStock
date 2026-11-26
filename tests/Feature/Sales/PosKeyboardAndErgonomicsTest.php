@@ -274,12 +274,13 @@ class PosKeyboardAndErgonomicsTest extends TestCase
             ->get(route('sales.create'));
         $responseCreate->assertOk();
 
-        // 3. Cuadre de Caja contiene '+ Nueva Venta' e 'Historial Ventas' y elimina artefactos SQL
+        // 3. Cuadre de Caja contiene 'Nueva Venta' e 'Historial Ventas' y elimina artefactos SQL
         $responseCash = $this->actingAs($this->restaurantAdmin)
             ->withSession(['current_business_id' => $this->restaurantBusiness->id])
             ->get(route('reports.cash-register'));
         $responseCash->assertOk();
-        $responseCash->assertSee('+ Nueva Venta');
+        $responseCash->assertSee('Nueva Venta');
+        $responseCash->assertDontSee('+ Nueva Venta');
         $responseCash->assertSee('Historial Ventas');
         $responseCash->assertDontSee('SUM(delivery_fee)');
 

@@ -26,6 +26,8 @@ class AiIntent
     public const TAX_SUMMARY = 'tax_summary';
     public const RECEIVABLES_SUMMARY = 'receivables_summary';
     public const TOP_DEBTORS = 'top_debtors';
+    public const QUOTATIONS_SUMMARY = 'quotations_summary';
+    public const RETURNS_SUMMARY = 'returns_summary';
 
     /**
      * Complete immutable whitelist of authorized intents.
@@ -53,6 +55,8 @@ class AiIntent
         self::TAX_SUMMARY,
         self::RECEIVABLES_SUMMARY,
         self::TOP_DEBTORS,
+        self::QUOTATIONS_SUMMARY,
+        self::RETURNS_SUMMARY,
     ];
 
     /**
@@ -320,6 +324,27 @@ class AiIntent
                         'limit' => [
                             'type' => 'INTEGER',
                             'description' => 'Cantidad máxima de clientes deudores a listar (por defecto 10)',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'name' => self::QUOTATIONS_SUMMARY,
+                'description' => 'Consultar cotizaciones o proformas vigentes, monto total cotizado, vencidas y convertidas en el mes.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => (object) [],
+                ],
+            ],
+            [
+                'name' => self::RETURNS_SUMMARY,
+                'description' => 'Consultar devoluciones, cambios de mercancía y notas crédito emitidas en un período (hoy, ayer, semana, mes).',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'period' => [
+                            'type' => 'STRING',
+                            'description' => 'Periodo: "today", "yesterday", "week", "month"',
                         ],
                     ],
                 ],

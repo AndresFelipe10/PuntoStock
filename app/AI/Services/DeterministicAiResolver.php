@@ -144,6 +144,34 @@ class DeterministicAiResolver
             );
         }
 
+        // 8.7 Cotizaciones / Proformas y Devoluciones / Notas Crédito (Retail)
+        if ($this->isQuotationsSummary($clean)) {
+            return new AiQueryIntent(
+                intent: AiIntent::QUOTATIONS_SUMMARY,
+                filters: [],
+                confidence: 1.0,
+                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'quotations_summary'])
+            );
+        }
+
+        if ($this->isReturnsSummary($clean)) {
+            $period = 'month';
+            if (preg_match('/\b(hoy|d[ií]a\s+de\s+hoy)\b/u', $clean)) {
+                $period = 'today';
+            } elseif (preg_match('/\b(ayer)\b/u', $clean)) {
+                $period = 'yesterday';
+            } elseif (preg_match('/\b(semana)\b/u', $clean)) {
+                $period = 'week';
+            }
+
+            return new AiQueryIntent(
+                intent: AiIntent::RETURNS_SUMMARY,
+                filters: ['period' => $period],
+                confidence: 1.0,
+                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'returns_summary', 'period' => $period])
+            );
+        }
+
         // 9. Resumen de Ventas (SALES_SUMMARY)
         if ($this->isSalesSummary($clean)) {
             $period = 'today';
@@ -417,6 +445,16 @@ class DeterministicAiResolver
     protected function isReceivablesSummary(string $text): bool
     {
         return (bool) preg_match('/\b(cartera(?:\s+vencida)?|cuentas?\s+por\s+cobrar|cu[aá]nto\s+(?:me\s+)?deben|fiados?|saldos?\s+pendientes?|abonos?\s+(?:recaudados?|del\s+mes))\b/u', $text);
+    }
+
+    protected function isQuotationsSummary(string $text): bool
+    {
+        return (bool) preg_match('/\b(cotizaci[oó]n(?:es)?|proformas?)\b/u', $text);
+    }
+
+    protected function isReturnsSummary(string $text): bool
+    {
+        return (bool) preg_match('/\b(devoluci[oó]n(?:es)?|notas?\s+cr[eé]dito|cambios?\s+de\s+mercanc[ií]a)\b/u', $text);
     }
 
     protected function containsRestaurantKeywords(string $text): bool

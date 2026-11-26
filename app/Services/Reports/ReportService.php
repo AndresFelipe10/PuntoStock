@@ -9,6 +9,9 @@ use App\Models\Expense;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleDetail;
+use App\Models\SaleReturn;
+use App\Models\SaleReturnExchangeItem;
+use App\Models\SaleReturnItem;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -59,19 +62,35 @@ class ReportService
 
         $sales = $query->orderByDesc('sale_date')->get();
 
-        $totalRevenue = (float) $sales->sum('total');
+        // Devoluciones y cambios del período (cuando no hay filtros de método de pago incompatibles)
+        $returnsQuery = SaleReturn::where('business_id', $businessId)
+            ->where('status', 'completed')
+            ->whereBetween('return_date', [$dateFrom, $dateTo]);
+
+        if (!empty($filters['customer_id'])) {
+            $returnsQuery->where('customer_id', $filters['customer_id']);
+        }
+        $returns = empty($filters['payment_method']) ? $returnsQuery->with(['sale', 'customer', 'user'])->orderByDesc('return_date')->get() : collect();
+
+        $returnsTotalAmount = round((float) $returns->sum('returned_total'), 2);
+        $exchangesTotalAmount = round((float) $returns->sum('exchange_total'), 2);
+        $netReturnsImpact = round($returnsTotalAmount - $exchangesTotalAmount, 2);
+
+        $grossRevenue = (float) $sales->sum('total');
+        $totalRevenue = $returns->isEmpty() ? $grossRevenue : max(0.00, round($grossRevenue - $netReturnsImpact, 2));
         $salesCount = $sales->count();
-        $averageTicket = $salesCount > 0 ? round($totalRevenue / $salesCount, 2) : 0.0;
+        $averageTicket = $salesCount > 0 ? round($grossRevenue / $salesCount, 2) : 0.0;
         $totalDiscounts = (float) $sales->sum('discount');
         $totalTips = round((float) $sales->sum('service_fee'), 2);
         $totalTaxes = round((float) $sales->sum('tax_inc'), 2);
-        $totalTaxBase = round((float) $sales->sum('tax_base'), 2);
-        $totalTaxIva = round((float) $sales->sum('tax_iva'), 2);
+        $totalTaxBase = max(0.00, round((float) $sales->sum('tax_base') - (float) $returns->sum('returned_base') + (float) $returns->sum('exchange_base'), 2));
+        $totalTaxIva = max(0.00, round((float) $sales->sum('tax_iva') - (float) $returns->sum('returned_tax_iva') + (float) $returns->sum('exchange_tax_iva'), 2));
 
         $business = \App\Models\Business::find($businessId);
         $isVatResponsible = $business?->isVatResponsible() ?? false;
 
         $ivaBreakdown = [];
+        $rateAccumulator = [];
         if ($sales->isNotEmpty()) {
             $saleIds = $sales->pluck('id')->all();
             $rateRows = SaleDetail::whereIn('sale_id', $saleIds)
@@ -82,16 +101,57 @@ class ReportService
 
             foreach ($rateRows as $r) {
                 $rateVal = (float) ($r->tax_rate ?? 0);
-                $baseVal = round((float) ($r->total_base ?? 0), 2);
-                $taxVal = round((float) ($r->total_tax ?? 0), 2);
-                $ivaBreakdown[] = [
+                $k = (string) round($rateVal, 2);
+                $rateAccumulator[$k] = [
                     'rate' => $rateVal,
-                    'label' => ((int) round($rateVal)) . '%',
-                    'base_amount' => $baseVal,
-                    'tax_amount' => $taxVal,
-                    'gross_total' => round($baseVal + $taxVal, 2),
+                    'base' => round((float) ($r->total_base ?? 0), 2),
+                    'tax' => round((float) ($r->total_tax ?? 0), 2),
                 ];
             }
+        }
+
+        if ($returns->isNotEmpty()) {
+            $returnIds = $returns->pluck('id')->all();
+            $retRates = SaleReturnItem::whereIn('sale_return_id', $returnIds)
+                ->selectRaw('tax_rate, COALESCE(SUM(base_amount), 0) as total_base, COALESCE(SUM(tax_amount), 0) as total_tax')
+                ->groupBy('tax_rate')
+                ->get();
+            foreach ($retRates as $rr) {
+                $rateVal = (float) ($rr->tax_rate ?? 0);
+                $k = (string) round($rateVal, 2);
+                if (!isset($rateAccumulator[$k])) {
+                    $rateAccumulator[$k] = ['rate' => $rateVal, 'base' => 0.0, 'tax' => 0.0];
+                }
+                $rateAccumulator[$k]['base'] = round($rateAccumulator[$k]['base'] - (float) $rr->total_base, 2);
+                $rateAccumulator[$k]['tax'] = round($rateAccumulator[$k]['tax'] - (float) $rr->total_tax, 2);
+            }
+
+            $exRates = SaleReturnExchangeItem::whereIn('sale_return_id', $returnIds)
+                ->selectRaw('tax_rate, COALESCE(SUM(base_amount), 0) as total_base, COALESCE(SUM(tax_amount), 0) as total_tax')
+                ->groupBy('tax_rate')
+                ->get();
+            foreach ($exRates as $er) {
+                $rateVal = (float) ($er->tax_rate ?? 0);
+                $k = (string) round($rateVal, 2);
+                if (!isset($rateAccumulator[$k])) {
+                    $rateAccumulator[$k] = ['rate' => $rateVal, 'base' => 0.0, 'tax' => 0.0];
+                }
+                $rateAccumulator[$k]['base'] = round($rateAccumulator[$k]['base'] + (float) $er->total_base, 2);
+                $rateAccumulator[$k]['tax'] = round($rateAccumulator[$k]['tax'] + (float) $er->total_tax, 2);
+            }
+        }
+
+        krsort($rateAccumulator, SORT_NUMERIC);
+        foreach ($rateAccumulator as $row) {
+            $baseVal = max(0.00, round($row['base'], 2));
+            $taxVal = max(0.00, round($row['tax'], 2));
+            $ivaBreakdown[] = [
+                'rate' => $row['rate'],
+                'label' => ((int) round($row['rate'])) . '%',
+                'base_amount' => $baseVal,
+                'tax_amount' => $taxVal,
+                'gross_total' => round($baseVal + $taxVal, 2),
+            ];
         }
 
         $methodTotals = [];
@@ -130,6 +190,10 @@ class ReportService
 
         return [
             'sales' => $sales,
+            'returns' => $returns,
+            'returns_count' => $returns->count(),
+            'gross_revenue' => $grossRevenue,
+            'net_returns_impact' => $netReturnsImpact,
             'customers' => $customers,
             'total_revenue' => $totalRevenue,
             'sales_count' => $salesCount,
@@ -267,6 +331,38 @@ class ReportService
             )
             ->orderByDesc('total_quantity')
             ->get();
+
+        // Ajustar por devoluciones y cambios del período
+        $returnedByProduct = SaleReturnItem::join('sale_returns', 'sale_return_items.sale_return_id', '=', 'sale_returns.id')
+            ->where('sale_returns.business_id', $businessId)
+            ->where('sale_returns.status', 'completed')
+            ->whereBetween('sale_returns.return_date', [$dateFrom, $dateTo])
+            ->selectRaw('sale_return_items.product_id, SUM(sale_return_items.quantity) as qty_sum, SUM(sale_return_items.base_amount) as base_sum')
+            ->groupBy('sale_return_items.product_id')
+            ->get()
+            ->keyBy('product_id');
+
+        $exchangedByProduct = SaleReturnExchangeItem::join('sale_returns', 'sale_return_exchange_items.sale_return_id', '=', 'sale_returns.id')
+            ->where('sale_returns.business_id', $businessId)
+            ->where('sale_returns.status', 'completed')
+            ->whereBetween('sale_returns.return_date', [$dateFrom, $dateTo])
+            ->selectRaw('sale_return_exchange_items.product_id, SUM(sale_return_exchange_items.quantity) as qty_sum, SUM(sale_return_exchange_items.base_amount) as base_sum')
+            ->groupBy('sale_return_exchange_items.product_id')
+            ->get()
+            ->keyBy('product_id');
+
+        if ($returnedByProduct->isNotEmpty() || $exchangedByProduct->isNotEmpty()) {
+            $results = $results->map(function ($row) use ($returnedByProduct, $exchangedByProduct) {
+                $ret = $returnedByProduct->get($row->id);
+                $ex = $exchangedByProduct->get($row->id);
+                $netQty = round((float) $row->total_quantity - (float) ($ret->qty_sum ?? 0) + (float) ($ex->qty_sum ?? 0), 3);
+                $netRev = round((float) $row->total_revenue - (float) ($ret->base_sum ?? 0) + (float) ($ex->base_sum ?? 0), 2);
+                $row->total_quantity = max(0.0, $netQty);
+                $row->total_revenue = max(0.0, $netRev);
+
+                return $row;
+            })->sortByDesc('total_quantity')->values();
+        }
 
         $totalItemsSold = 0;
         $totalRevenue = 0.0;
@@ -596,6 +692,69 @@ class ReportService
             }
         }
 
+        // Devoluciones y Cambios (Notas Crédito) del rango y cajero
+        $saleReturnQuery = SaleReturn::where('business_id', $businessId)
+            ->where('status', 'completed')
+            ->whereBetween('return_date', [$dateFrom, $dateTo])
+            ->with(['sale', 'customer', 'user']);
+
+        if (!empty($filters['user_id'])) {
+            $saleReturnQuery->where('user_id', (int) $filters['user_id']);
+        }
+
+        $saleReturns = $saleReturnQuery->orderBy('return_date', 'asc')->get();
+        $cashRefunds = 0.00;
+        $digitalRefunds = 0.00;
+        $totalRefunds = 0.00;
+        $creditOffsetsTotal = 0.00;
+        $returnedTotal = 0.00;
+        $returnedTaxIva = 0.00;
+        $exchangeTotal = 0.00;
+        $exchangeTaxIva = 0.00;
+        $exchangeAdditionalTotal = 0.00;
+
+        foreach ($saleReturns as $ret) {
+            $returnedTotal = round($returnedTotal + (float) $ret->returned_total, 2);
+            $returnedTaxIva = round($returnedTaxIva + (float) $ret->returned_tax_iva, 2);
+            $exchangeTotal = round($exchangeTotal + (float) $ret->exchange_total, 2);
+            $exchangeTaxIva = round($exchangeTaxIva + (float) $ret->exchange_tax_iva, 2);
+            $creditOffsetsTotal = round($creditOffsetsTotal + (float) $ret->credit_offset_amount, 2);
+
+            if ((float) $ret->refund_amount > 0) {
+                $refAmt = (float) $ret->refund_amount;
+                $totalRefunds = round($totalRefunds + $refAmt, 2);
+                if ($ret->refund_method === 'cash') {
+                    $cashRefunds = round($cashRefunds + $refAmt, 2);
+                } else {
+                    $digitalRefunds = round($digitalRefunds + $refAmt, 2);
+                }
+            }
+
+            if ((float) $ret->additional_payment_amount > 0) {
+                $addAmt = (float) $ret->additional_payment_amount;
+                $m = (string) ($ret->additional_payment_method ?: 'cash');
+                if (!isset($byMethod[$m])) {
+                    $byMethod[$m] = [
+                        'name' => ucfirst($m),
+                        'icon' => 'bi-credit-card-2-front',
+                        'color' => 'secondary',
+                        'amount' => 0.00,
+                        'transactions_count' => 0,
+                    ];
+                }
+                $byMethod[$m]['amount'] += $addAmt;
+                $byMethod[$m]['transactions_count']++;
+                $exchangeAdditionalTotal = round($exchangeAdditionalTotal + $addAmt, 2);
+
+                if ($m === 'cash') {
+                    $rec = $ret->additional_cash_received !== null ? (float) $ret->additional_cash_received : $addAmt;
+                    $chg = $ret->additional_change_given !== null ? (float) $ret->additional_change_given : 0.0;
+                    $byMethod['cash']['nominal_received'] += $rec;
+                    $byMethod['cash']['change_given'] += $chg;
+                }
+            }
+        }
+
         $totalRevenue = (float) $sales->sum('total');
         $salesCount = $sales->count();
 
@@ -714,14 +873,14 @@ class ReportService
         );
         $totalCollected = round($cashCollected + $digitalCollected, 2);
 
-        $netCashInDrawer = round($cashCollected - $cashExpenses, 2);
-        $netDigitalMoney = round($digitalCollected - $digitalExpenses, 2);
-        $netTurnBalance = round($totalCollected - $totalExpenses, 2);
+        $netCashInDrawer = round($cashCollected - $cashExpenses - $cashRefunds, 2);
+        $netDigitalMoney = round($digitalCollected - $digitalExpenses - $digitalRefunds, 2);
+        $netTurnBalance = round($totalCollected - $totalExpenses - $totalRefunds, 2);
 
         // Trazabilidad de Propinas (Bolsa de Servicio para Personal) e Impuestos
         $totalTips = round((float) $sales->sum('service_fee'), 2);
         $totalTaxInc = round((float) $sales->sum('tax_inc'), 2);
-        $totalTaxIva = round((float) $sales->sum('tax_iva'), 2);
+        $totalTaxIva = max(0.00, round((float) $sales->sum('tax_iva') - $returnedTaxIva + $exchangeTaxIva, 2));
         $totalTaxes = round($totalTaxInc + $totalTaxIva, 2);
 
         $cashTips = 0.00;
@@ -791,6 +950,15 @@ class ReportService
             'net_cash_in_drawer' => $netCashInDrawer,
             'net_digital_money' => $netDigitalMoney,
             'net_turn_balance' => $netTurnBalance,
+            'sale_returns' => $saleReturns,
+            'returns_count' => $saleReturns->count(),
+            'cash_refunds' => $cashRefunds,
+            'digital_refunds' => $digitalRefunds,
+            'total_refunds' => $totalRefunds,
+            'credit_offsets_total' => $creditOffsetsTotal,
+            'returned_total' => $returnedTotal,
+            'exchange_total' => $exchangeTotal,
+            'exchange_additional_total' => $exchangeAdditionalTotal,
             'total_revenue' => $totalRevenue,
             'sales_count' => $salesCount,
             'expenses_count' => $expenses->count(),
@@ -834,6 +1002,11 @@ class ReportService
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Abonos de Cartera Recaudados', $data['credit_payments_total']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Ventas a Credito (Saldo Fiado - No ingresa a caja)', $data['credit_pending_sales']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Total Egresos (Gastos Operativos)', $data['total_expenses']]));
+        if (($data['total_refunds'] ?? 0) > 0 || ($data['returns_count'] ?? 0) > 0) {
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Reembolsos por Devoluciones (Efectivo)', $data['cash_refunds'] ?? 0]));
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Reembolsos por Devoluciones (Digital)', $data['digital_refunds'] ?? 0]));
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Cruces de Notas Credito a Cartera', $data['credit_offsets_total'] ?? 0]));
+        }
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Balance Neto Consolidado', $data['net_turn_balance']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Caja Menor (Efectivo Neto Esperado)', $data['net_cash_in_drawer']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Caja General (Saldo Neto Digital)', $data['net_digital_money']]));

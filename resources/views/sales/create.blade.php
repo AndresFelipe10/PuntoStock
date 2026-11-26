@@ -581,11 +581,19 @@ document.addEventListener('DOMContentLoaded', function () {
         }
 
         const cacheKey = trimmed.toLowerCase();
+        const resolveBarcodeTarget = (list) => {
+            if (!Array.isArray(list) || list.length === 0) return null;
+            const exactSku = list.find(p => (p.sku || '').toLowerCase() === cacheKey);
+            return exactSku || (list.length === 1 ? list[0] : null);
+        };
+
         if (productSearchCache.has(cacheKey)) {
             const cached = productSearchCache.get(cacheKey);
             setProductLoading(false);
-            if (isImmediate && cached.length === 1 && !cart.find(c => c.product_id === cached[0].id)) {
-                addToCart(cached[0]);
+            const target = isImmediate ? resolveBarcodeTarget(cached) : null;
+            if (target) {
+                addToCart(target);
+                searchInput.focus();
                 return;
             }
             renderProductResults(cached, trimmed);
@@ -608,9 +616,11 @@ document.addEventListener('DOMContentLoaded', function () {
             activeProductAbort = null;
             productSearchCache.set(cacheKey, products);
 
-            // Si es escaneo directo (código de barras o Enter) y hay exactamente 1 coincidencia
-            if (isImmediate && products.length === 1 && !cart.find(c => c.product_id === products[0].id)) {
-                addToCart(products[0]);
+            // Si es escaneo directo (código de barras o Enter), agrega o incrementa +1 si ya está en carrito
+            const target = isImmediate ? resolveBarcodeTarget(products) : null;
+            if (target) {
+                addToCart(target);
+                searchInput.focus();
                 return;
             }
 
@@ -671,10 +681,21 @@ document.addEventListener('DOMContentLoaded', function () {
             e.preventDefault();
             clearTimeout(searchTimeout);
 
-            if (searchResults.style.display === 'block' && highlightedProductIndex >= 0 && items[highlightedProductIndex]) {
+            const rawVal = this.value.trim();
+            const lowerVal = rawVal.toLowerCase();
+            const localExact = rawVal !== ''
+                ? localCatalog.find(p => p && p.product_type !== 'raw_material' && (p.sku || '').toLowerCase() === lowerVal)
+                : null;
+
+            if (localExact) {
+                addToCart(localExact);
+                this.focus();
+            } else if (searchResults.style.display === 'block' && highlightedProductIndex >= 0 && items[highlightedProductIndex]) {
                 items[highlightedProductIndex].click();
+                this.focus();
             } else if (searchResults.style.display === 'block' && items.length > 0) {
                 items[0].click();
+                this.focus();
             } else {
                 executeProductSearch(this.value, true);
             }

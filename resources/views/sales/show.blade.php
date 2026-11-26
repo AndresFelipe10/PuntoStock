@@ -77,6 +77,11 @@
             <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2">
                 <i class="bi bi-check-circle-fill me-1"></i> Completada
             </span>
+            @if (!($sale->business?->isRestaurant() ?? false) && !empty($hasReturnableItems) && auth()->user()?->isCurrentAdmin())
+                <a href="{{ route('sales.returns.create', $sale) }}" class="btn btn-outline-warning text-dark btn-sm rounded-pill px-3 fw-semibold">
+                    <i class="bi bi-arrow-return-left me-1"></i> Devolución / Cambio
+                </a>
+            @endif
             @can('delete', $sale)
                 <button type="button" class="btn btn-outline-danger btn-sm rounded-pill px-3"
                         data-bs-toggle="modal" data-bs-target="#cancelSaleModal">
@@ -200,6 +205,23 @@
                 <a href="{{ route('receivables.payments.print-receipt', session('last_credit_payment_id')) }}" target="_blank" class="btn btn-info btn-sm text-white fw-semibold rounded-pill px-3">
                     <i class="bi bi-receipt me-1"></i> Imprimir Recibo (80 mm)
                 </a>
+            </div>
+        @endif
+
+        @if (session('last_sale_return_id'))
+            <div class="alert alert-warning border border-warning-subtle d-flex justify-content-between align-items-center flex-wrap gap-2 rounded-3 mb-4">
+                <div>
+                    <i class="bi bi-printer-fill me-2"></i>
+                    Nota Crédito registrada. Puedes imprimir el comprobante ahora:
+                </div>
+                <div class="d-flex gap-2">
+                    <a href="{{ route('sale-returns.print-receipt', session('last_sale_return_id')) }}" target="_blank" class="btn btn-dark btn-sm fw-semibold rounded-pill px-3">
+                        <i class="bi bi-receipt me-1"></i> Ticket 80 mm
+                    </a>
+                    <a href="{{ route('sale-returns.print-invoice', session('last_sale_return_id')) }}" target="_blank" class="btn btn-outline-dark btn-sm fw-semibold rounded-pill px-3">
+                        <i class="bi bi-printer me-1"></i> Formato Carta
+                    </a>
+                </div>
             </div>
         @endif
 
@@ -424,6 +446,66 @@
                 @else
                     <p class="text-muted small mb-0">No se han registrado abonos posteriores a la creación de esta factura.</p>
                 @endif
+            </div>
+        @endif
+
+        @if ($sale->returns && $sale->returns->isNotEmpty())
+            {{-- Historial de Devoluciones y Cambios (Notas Crédito) --}}
+            <div class="card card-custom p-4 mt-4">
+                <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-arrow-return-left text-danger me-2"></i>Historial de Devoluciones y Cambios (Notas Crédito)</h6>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="bg-light">
+                            <tr>
+                                <th class="ps-3">Nota Crédito</th>
+                                <th>Fecha</th>
+                                <th>Tipo</th>
+                                <th>Motivo</th>
+                                <th class="text-end">Devuelto</th>
+                                <th class="text-end">Liquidación</th>
+                                <th class="text-end pe-3">Imprimir</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($sale->returns as $ret)
+                                <tr>
+                                    <td class="ps-3 font-monospace fw-bold text-danger">{{ $ret->return_number }}</td>
+                                    <td class="small">{{ $ret->return_date->format('d/m/Y H:i') }}</td>
+                                    <td class="small">
+                                        <span class="badge {{ $ret->type === 'exchange' ? 'bg-info-subtle text-info-emphasis' : 'bg-danger-subtle text-danger' }} border rounded-pill">
+                                            {{ $ret->type === 'exchange' ? 'Cambio' : 'Devolución' }}
+                                        </span>
+                                    </td>
+                                    <td class="small text-muted">{{ $ret->reason }}</td>
+                                    <td class="text-end font-monospace">${{ number_format($ret->returned_total, 0, ',', '.') }}</td>
+                                    <td class="text-end font-monospace small">
+                                        @if ((float) $ret->refund_amount > 0)
+                                            <span class="text-danger">-${{ number_format($ret->refund_amount, 0, ',', '.') }} ({{ $ret->refund_method_label }})</span>
+                                        @elseif ((float) $ret->additional_payment_amount > 0)
+                                            <span class="text-success">+${{ number_format($ret->additional_payment_amount, 0, ',', '.') }} ({{ $ret->additional_payment_method_label }})</span>
+                                        @elseif ((float) $ret->credit_offset_amount > 0)
+                                            <span class="text-primary">Cartera -${{ number_format($ret->credit_offset_amount, 0, ',', '.') }}</span>
+                                        @else
+                                            <span class="text-muted">$0</span>
+                                        @endif
+                                    </td>
+                                    <td class="text-end pe-3">
+                                        <div class="d-inline-flex gap-1">
+                                            <a href="{{ route('sale-returns.print-receipt', $ret) }}" target="_blank" class="btn btn-sm btn-outline-secondary rounded-pill" title="Ticket 80 mm">
+                                                <i class="bi bi-receipt"></i>
+                                            </a>
+                                            <a href="{{ route('sale-returns.print-invoice', $ret) }}" target="_blank" class="btn btn-sm btn-outline-primary rounded-pill" title="Nota Crédito Carta">
+                                                <i class="bi bi-printer"></i>
+                                            </a>
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
             </div>
         @endif
     </div>

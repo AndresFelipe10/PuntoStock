@@ -1,0 +1,337 @@
+<?php
+
+namespace App\Services\Sales;
+
+use App\Exceptions\Sales\InvalidSaleItemException;
+use App\Models\Business;
+use App\Models\Customer;
+use App\Models\Product;
+use App\Models\Quotation;
+use App\Models\QuotationItem;
+use App\Models\Sale;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+
+class QuotationService
+{
+    public function __construct(
+        protected SaleService $saleService
+    ) {}
+
+    /**
+     * Genera un consecutivo único secuencial para cotizaciones por negocio.
+     * Formato: COT-YYYYMM-XXXX (ej. COT-202611-0001).
+     */
+    public function generateQuotationNumber(int $businessId): string
+    {
+        $prefix = 'COT-' . now('America/Bogota')->format('Ym') . '-';
+
+        $lastQuotation = Quotation::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where('quotation_number', 'like', $prefix . '%')
+            ->orderByRaw('LENGTH(quotation_number) DESC, quotation_number DESC')
+            ->lockForUpdate()
+            ->first();
+
+        if ($lastQuotation && preg_match('/-(\d+)$/', $lastQuotation->quotation_number, $matches)) {
+            $nextNumber = ((int) $matches[1]) + 1;
+        } else {
+            $nextNumber = 1;
+        }
+
+        return $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Crea una nueva cotización/proforma sin afectar inventario ni contabilidad.
+     *
+     * @throws InvalidSaleItemException
+     */
+    public function createQuotation(array $data, int $businessId, int $userId): Quotation
+    {
+        return DB::transaction(function () use ($data, $businessId, $userId) {
+            $business = Business::withoutGlobalScopes()->findOrFail($businessId);
+            $subtotal = 0.00;
+            $resolvedItems = [];
+
+            foreach ($data['items'] as $item) {
+                $product = Product::withoutGlobalScopes()
+                    ->where('business_id', $businessId)
+                    ->where('is_active', true)
+                    ->find($item['product_id']);
+
+                if (! $product || $product->isRawMaterial()) {
+                    throw new InvalidSaleItemException('Uno de los productos seleccionados no está disponible para cotización.');
+                }
+
+                $unitPrice = (float) $product->sale_price;
+                $quantity = round((float) $item['quantity'], 3);
+                $lineSubtotal = round($quantity * $unitPrice, 2);
+                $subtotal = round($subtotal + $lineSubtotal, 2);
+
+                $resolvedItems[] = [
+                    'product' => $product,
+                    'quantity' => $quantity,
+                    'unit_price' => $unitPrice,
+                    'subtotal' => $lineSubtotal,
+                ];
+            }
+
+            $discountPercentage = round((float) ($data['discount_percentage'] ?? 0), 2);
+            $discount = round($subtotal * ($discountPercentage / 100), 2);
+
+            $isVatResponsible = $business->isVatResponsible();
+            $taxIncluded = $isVatResponsible ? (bool) ($business->tax_included ?? true) : true;
+            $taxBase = 0.00;
+            $taxIva = 0.00;
+            $itemCount = count($resolvedItems);
+            $runningLineDiscount = 0.00;
+
+            foreach ($resolvedItems as $idx => &$resolved) {
+                $lineGross = $resolved['subtotal'];
+                if ($discount > 0 && $subtotal > 0) {
+                    if ($idx === $itemCount - 1) {
+                        $lineDiscount = round(max(0, $discount - $runningLineDiscount), 2);
+                    } else {
+                        $lineDiscount = round($lineGross * ($discountPercentage / 100), 2);
+                        $runningLineDiscount = round($runningLineDiscount + $lineDiscount, 2);
+                    }
+                } else {
+                    $lineDiscount = 0.00;
+                }
+
+                $lineNet = max(0, round($lineGross - $lineDiscount, 2));
+
+                if ($isVatResponsible) {
+                    $rate = $resolved['product']->effectiveTaxRate($business);
+                    if ($taxIncluded) {
+                        $lineBase = $rate > 0 ? round($lineNet / (1 + ($rate / 100)), 2) : $lineNet;
+                        $lineTax = round($lineNet - $lineBase, 2);
+                    } else {
+                        $lineBase = $lineNet;
+                        $lineTax = $rate > 0 ? round($lineBase * ($rate / 100), 2) : 0.00;
+                    }
+                } else {
+                    $rate = 0.00;
+                    $lineBase = $lineNet;
+                    $lineTax = 0.00;
+                }
+
+                $resolved['tax_rate'] = $rate;
+                $resolved['base_amount'] = $lineBase;
+                $resolved['tax_amount'] = $lineTax;
+
+                $taxBase = round($taxBase + $lineBase, 2);
+                $taxIva = round($taxIva + $lineTax, 2);
+            }
+            unset($resolved);
+
+            $total = round($taxBase + $taxIva, 2);
+
+            // Snapshot de cliente (preserva clientes nominales sin documento)
+            $defaultName = config('sales.default_customer_name', 'CONSUMIDOR FINAL');
+            $defaultDoc = config('sales.default_customer_document', '222222222222');
+
+            $customerId = $data['customer_id'] ?? null;
+            $customerName = null;
+            $customerDocument = null;
+            $customerPhone = ! empty($data['customer_phone']) ? trim((string) $data['customer_phone']) : null;
+
+            if ($customerId !== null) {
+                $customer = Customer::withoutGlobalScopes()
+                    ->where('business_id', $businessId)
+                    ->find($customerId);
+
+                if ($customer) {
+                    $rawDoc = $customer->document ?? $customer->identification_number;
+                    $normName = strtoupper(trim((string) $customer->name));
+                    if ($rawDoc === '222222222222' && ($normName === '' || $normName === 'CONSUMIDOR FINAL')) {
+                        $customerId = null;
+                        $customerName = $defaultName;
+                        $customerDocument = $defaultDoc;
+                    } else {
+                        $customerId = $customer->id;
+                        $customerName = $customer->name;
+                        $customerDocument = filled($rawDoc) ? trim((string) $rawDoc) : null;
+                        $customerPhone = $customerPhone ?: ($customer->phone ?: null);
+                    }
+                } else {
+                    $customerId = null;
+                }
+            }
+
+            if (! $customerName) {
+                $candidate = ! empty($data['customer_name']) ? strip_tags(trim((string) $data['customer_name'])) : null;
+                if ($candidate && mb_strtolower($candidate) !== 'consumidor final') {
+                    $customerName = $candidate;
+                    $customerDocument = ! empty($data['customer_document']) ? trim((string) $data['customer_document']) : null;
+                } else {
+                    $customerName = $defaultName;
+                    $customerDocument = $defaultDoc;
+                    $customerId = null;
+                }
+            }
+
+            $quotationNumber = $this->generateQuotationNumber($businessId);
+            $quotationDate = ! empty($data['quotation_date'])
+                ? Carbon::parse($data['quotation_date'], 'America/Bogota')
+                : now('America/Bogota');
+            $validUntil = ! empty($data['valid_until'])
+                ? Carbon::parse($data['valid_until'], 'America/Bogota')->toDateString()
+                : $quotationDate->copy()->addDays(15)->toDateString();
+
+            $quotation = Quotation::create([
+                'business_id' => $businessId,
+                'user_id' => $userId,
+                'customer_id' => $customerId,
+                'customer_name' => $customerName,
+                'customer_document' => $customerDocument,
+                'customer_phone' => $customerPhone,
+                'quotation_number' => $quotationNumber,
+                'quotation_date' => $quotationDate,
+                'valid_until' => $validUntil,
+                'status' => 'pending',
+                'subtotal' => $subtotal,
+                'discount' => $discount,
+                'discount_percentage' => $discountPercentage,
+                'tax_base' => $taxBase,
+                'tax_iva' => $taxIva,
+                'tax_included' => $taxIncluded,
+                'total' => $total,
+                'notes' => ! empty($data['notes']) ? strip_tags(trim((string) $data['notes'])) : null,
+            ]);
+
+            foreach ($resolvedItems as $resolved) {
+                QuotationItem::create([
+                    'quotation_id' => $quotation->id,
+                    'product_id' => $resolved['product']->id,
+                    'product_name' => $resolved['product']->name,
+                    'product_sku' => $resolved['product']->sku,
+                    'quantity' => $resolved['quantity'],
+                    'unit_price' => $resolved['unit_price'],
+                    'subtotal' => $resolved['subtotal'],
+                    'tax_rate' => $resolved['tax_rate'],
+                    'base_amount' => $resolved['base_amount'],
+                    'tax_amount' => $resolved['tax_amount'],
+                ]);
+            }
+
+            return $quotation->load(['items.product', 'customer', 'user']);
+        });
+    }
+
+    /**
+     * Anula una cotización pendiente.
+     *
+     * @throws InvalidSaleItemException
+     */
+    public function cancelQuotation(Quotation $quotation): Quotation
+    {
+        return DB::transaction(function () use ($quotation) {
+            $locked = Quotation::withoutGlobalScopes()
+                ->where('business_id', $quotation->business_id)
+                ->lockForUpdate()
+                ->findOrFail($quotation->id);
+
+            if ($locked->status === 'converted') {
+                throw new InvalidSaleItemException('No es posible anular una cotización que ya fue convertida en venta.');
+            }
+
+            if ($locked->status === 'cancelled') {
+                return $locked;
+            }
+
+            $locked->update(['status' => 'cancelled']);
+
+            return $locked->fresh(['items.product', 'customer', 'user']);
+        });
+    }
+
+    /**
+     * Convierte atómicamente una cotización pendiente en una venta formal (contado o crédito).
+     */
+    public function convertToSale(Quotation $quotation, array $conversionData, int $userId): Sale
+    {
+        return DB::transaction(function () use ($quotation, $conversionData, $userId) {
+            $locked = Quotation::withoutGlobalScopes()
+                ->where('business_id', $quotation->business_id)
+                ->lockForUpdate()
+                ->with('items')
+                ->findOrFail($quotation->id);
+
+            if ($locked->status === 'converted') {
+                throw new InvalidSaleItemException('Esta cotización ya fue convertida a venta anteriormente.');
+            }
+
+            if ($locked->status === 'cancelled') {
+                throw new InvalidSaleItemException('No es posible convertir una cotización anulada.');
+            }
+
+            if ($locked->items->isEmpty()) {
+                throw new InvalidSaleItemException('La cotización no contiene productos válidos.');
+            }
+
+            $customerId = array_key_exists('customer_id', $conversionData) && $conversionData['customer_id'] !== null
+                ? $conversionData['customer_id']
+                : $locked->customer_id;
+
+            $saleData = [
+                'sale_date' => $conversionData['sale_date'] ?? now('America/Bogota')->format('Y-m-d H:i:s'),
+                'customer_id' => $customerId,
+                'customer_name' => $customerId ? null : $locked->customer_name,
+                'customer_document' => $customerId ? null : $locked->customer_document,
+                'discount_percentage' => (float) ($locked->discount_percentage ?? 0),
+                'is_credit' => ! empty($conversionData['is_credit']),
+                'due_date' => $conversionData['due_date'] ?? null,
+                'payment_method' => $conversionData['payment_method'] ?? null,
+                'payments' => $conversionData['payments'] ?? null,
+                'notes' => ! empty($conversionData['notes'])
+                    ? $conversionData['notes']
+                    : "Convertida desde cotización {$locked->quotation_number}" . ($locked->notes ? " — {$locked->notes}" : ''),
+                'items' => $locked->items->map(fn (QuotationItem $it) => [
+                    'product_id' => $it->product_id,
+                    'quantity' => $it->quantity,
+                ])->all(),
+            ];
+
+            $sale = $this->saleService->processSale(
+                data: $saleData,
+                businessId: $locked->business_id,
+                userId: $userId
+            );
+
+            $locked->update([
+                'status' => 'converted',
+                'converted_sale_id' => $sale->id,
+            ]);
+
+            return $sale;
+        });
+    }
+
+    /**
+     * Construye mensaje corporativo de cotización para envío por WhatsApp.
+     */
+    public function buildWhatsAppMessage(Quotation $quotation, ?Business $business = null): string
+    {
+        $businessName = $business?->name ?? $quotation->business?->name ?? config('app.name', 'PuntoStock');
+        $customerName = $quotation->display_customer_name;
+        $totalFmt = number_format((float) $quotation->total, 0, ',', '.');
+        $validFmt = $quotation->valid_until ? $quotation->valid_until->format('d/m/Y') : 'Por definir';
+
+        $items = $quotation->relationLoaded('items') ? $quotation->items : $quotation->items()->get();
+        $lines = $items->take(6)->map(function (QuotationItem $it) {
+            $qty = fmod((float) $it->quantity, 1.0) == 0.0 ? (int) $it->quantity : $it->quantity;
+            $sub = number_format((float) $it->subtotal, 0, ',', '.');
+
+            return "• {$it->product_name} x{$qty}: \${$sub}";
+        })->implode("\n");
+
+        if ($items->count() > 6) {
+            $extra = $items->count() - 6;
+            $lines .= "\n• Y {$extra} artículo(s) adicional(es).";
+        }
+
+        return "Hola {$customerName}, te saludamos de {$businessName}. Te enviamos tu cotización {$quotation->quotation_number} por un valor total de \${$totalFmt} (vigente hasta el {$validFmt}):\n{$lines}\nQuedamos atentos para confirmar tu pedido.";
+    }
+}

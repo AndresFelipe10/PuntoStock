@@ -817,4 +817,133 @@ class AiAssistantAndSummaryTest extends TestCase
         $this->assertSame('top_debtors', $malformed->intent);
         $this->assertSame(2, $malformed->meta['debtors_count']);
     }
+
+    public function test_ai_assistant_answers_quotations_summary_and_returns_summary_queries_with_tenant_isolation(): void
+    {
+        $tz = 'America/Bogota';
+        $today = Carbon::now($tz);
+
+        $retailA = Business::create([
+            'name' => 'Retail A Com',
+            'business_type' => 'retail',
+            'is_active' => true,
+        ]);
+        $retailB = Business::create([
+            'name' => 'Retail B Com',
+            'business_type' => 'retail',
+            'is_active' => true,
+        ]);
+
+        $adminA = User::factory()->create(['email' => 'admin-com-a@test.com']);
+        $adminB = User::factory()->create(['email' => 'admin-com-b@test.com']);
+        $retailA->users()->attach($adminA->id, ['role_id' => $this->adminRole->id, 'is_active' => true]);
+        $retailB->users()->attach($adminB->id, ['role_id' => $this->adminRole->id, 'is_active' => true]);
+
+        \App\Models\Quotation::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'user_id' => $adminA->id,
+            'customer_name' => 'Empresa Cliente A',
+            'quotation_number' => 'COT-202611-0001',
+            'quotation_date' => $today,
+            'valid_until' => $today->copy()->addDays(10)->toDateString(),
+            'status' => 'pending',
+            'subtotal' => 250000,
+            'total' => 250000,
+        ]);
+
+        \App\Models\Quotation::withoutGlobalScopes()->create([
+            'business_id' => $retailB->id,
+            'user_id' => $adminB->id,
+            'customer_name' => 'Secreto B',
+            'quotation_number' => 'COT-202611-0999',
+            'quotation_date' => $today,
+            'valid_until' => $today->copy()->addDays(10)->toDateString(),
+            'status' => 'pending',
+            'subtotal' => 9999000,
+            'total' => 9999000,
+        ]);
+
+        $saleA = Sale::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'user_id' => $adminA->id,
+            'invoice_number' => 'VTA-RET-001',
+            'status' => 'completed',
+            'total' => 150000,
+            'subtotal' => 150000,
+            'payment_method' => 'cash',
+            'sale_date' => $today,
+        ]);
+
+        $saleB = Sale::withoutGlobalScopes()->create([
+            'business_id' => $retailB->id,
+            'user_id' => $adminB->id,
+            'invoice_number' => 'VTA-RET-999',
+            'status' => 'completed',
+            'total' => 8800000,
+            'subtotal' => 8800000,
+            'payment_method' => 'cash',
+            'sale_date' => $today,
+        ]);
+
+        \App\Models\SaleReturn::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'sale_id' => $saleA->id,
+            'user_id' => $adminA->id,
+            'return_number' => 'DEV-202611-0001',
+            'type' => 'return',
+            'return_date' => $today,
+            'reason' => 'Cambio talla',
+            'returned_base' => 50000,
+            'returned_tax_iva' => 0,
+            'returned_total' => 50000,
+            'refund_amount' => 50000,
+            'refund_method' => 'cash',
+            'status' => 'completed',
+        ]);
+
+        \App\Models\SaleReturn::withoutGlobalScopes()->create([
+            'business_id' => $retailB->id,
+            'sale_id' => $saleB->id,
+            'user_id' => $adminB->id,
+            'return_number' => 'DEV-202611-0999',
+            'type' => 'return',
+            'return_date' => $today,
+            'reason' => 'Secreto otro negocio',
+            'returned_base' => 4000000,
+            'returned_tax_iva' => 0,
+            'returned_total' => 4000000,
+            'refund_amount' => 4000000,
+            'refund_method' => 'cash',
+            'status' => 'completed',
+        ]);
+
+        $qResp = $this->actingAs($adminA)
+            ->withSession(['current_business_id' => $retailA->id])
+            ->postJson(route('ai.ask'), ['query' => '¿Qué cotizaciones tengo vigentes?']);
+
+        $qResp->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('intent', AiIntent::QUOTATIONS_SUMMARY)
+            ->assertJsonPath('meta.active_count', 1)
+            ->assertJsonPath('meta.active_total', 250000);
+        $this->assertStringNotContainsString('9.999.000', $qResp->json('summary'));
+
+        $rResp = $this->actingAs($adminA)
+            ->withSession(['current_business_id' => $retailA->id])
+            ->postJson(route('ai.ask'), ['query' => '¿Cuántas devoluciones y notas crédito hubo este mes?']);
+
+        $rResp->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('intent', AiIntent::RETURNS_SUMMARY)
+            ->assertJsonPath('meta.count', 1)
+            ->assertJsonPath('meta.total_returned', 50000)
+            ->assertJsonPath('meta.total_refunded', 50000);
+        $this->assertStringNotContainsString('4.000.000', $rResp->json('summary'));
+
+        // Resiliencia ante filtros malformados
+        $tools = app(\App\AI\Tools\RetailCommercialAiTools::class);
+        $malformed = $tools->returnsSummary($retailA->id, ['period' => 'invalid-period-123']);
+        $this->assertSame('returns_summary', $malformed->intent);
+        $this->assertSame(1, $malformed->meta['count']);
+    }
 }

@@ -367,7 +367,7 @@
             <i class="bi bi-receipt me-1"></i> Historial Ventas
         </a>
         <a href="{{ route('sales.create') }}" class="btn btn-primary fw-semibold rounded-pill px-3 shadow-sm">
-            <i class="bi bi-cart-plus me-1"></i> + Nueva Venta
+            <i class="bi bi-cart-plus me-1"></i> Nueva Venta
         </a>
     </div>
 </div>
@@ -819,6 +819,12 @@
                     <span class="text-dark small"><i class="bi bi-dash-circle text-danger me-1"></i>Gastos y Salidas en Efectivo</span>
                     <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($cash_expenses, 0, ',', '.') }}</span>
                 </div>
+                @if (($cash_refunds ?? 0) > 0)
+                    <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                        <span class="text-dark small"><i class="bi bi-arrow-return-left text-danger me-1"></i>Reembolsos Devoluciones (Efectivo)</span>
+                        <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($cash_refunds, 0, ',', '.') }}</span>
+                    </div>
+                @endif
             </div>
             <div class="border-top pt-3 d-flex justify-content-between align-items-center mt-auto bg-light p-3 rounded-3">
                 <div>
@@ -859,6 +865,12 @@
                     <span class="text-dark small"><i class="bi bi-dash-circle text-danger me-1"></i>Gastos Pagados por Transferencia</span>
                     <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($digital_expenses, 0, ',', '.') }}</span>
                 </div>
+                @if (($digital_refunds ?? 0) > 0)
+                    <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                        <span class="text-dark small"><i class="bi bi-arrow-return-left text-danger me-1"></i>Reembolsos Digitales</span>
+                        <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($digital_refunds, 0, ',', '.') }}</span>
+                    </div>
+                @endif
             </div>
             <div class="border-top pt-3 d-flex justify-content-between align-items-center mt-auto bg-light p-3 rounded-3">
                 <div>
@@ -889,6 +901,12 @@
                     <span class="text-dark small"><i class="bi bi-dash-circle text-danger me-1"></i>Total Gastos Operativos</span>
                     <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($total_expenses, 0, ',', '.') }}</span>
                 </div>
+                @if (($total_refunds ?? 0) > 0)
+                    <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                        <span class="text-dark small"><i class="bi bi-arrow-return-left text-danger me-1"></i>Reembolsos por Devoluciones</span>
+                        <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($total_refunds, 0, ',', '.') }}</span>
+                    </div>
+                @endif
                 <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-1 small text-muted">
                     <span>Efectivo Físico + Bancos</span>
                     <span>${{ number_format($net_cash_in_drawer, 0, ',', '.') }} + ${{ number_format($net_digital_money, 0, ',', '.') }}</span>
@@ -1028,6 +1046,61 @@
                             <td class="small print-nowrap">{{ $cp->method_label }}</td>
                             <td class="small print-nowrap">{{ $cp->user?->name ?? 'N/A' }}</td>
                             <td class="text-end font-monospace fw-bold text-success print-nowrap">${{ number_format($cp->amount, 0, ',', '.') }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+@endif
+
+{{-- Detalle de Devoluciones y Cambios (Notas Crédito) --}}
+@if(isset($sale_returns) && $sale_returns->isNotEmpty())
+    <div class="card card-custom p-4 bg-white border-0 shadow-sm mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div>
+                <h5 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-arrow-return-left text-danger me-2"></i>Devoluciones y Cambios (Notas Crédito)
+                </h5>
+                <small class="text-muted">Reembolsos salidos de caja, cruces a cartera y excedentes cobrados en cambios</small>
+            </div>
+            <span class="badge bg-danger-subtle text-danger font-monospace">
+                {{ $sale_returns->count() }} nota(s) · Reembolsos: -${{ number_format($total_refunds ?? 0, 0, ',', '.') }}
+            </span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th class="print-nowrap">Nota Crédito</th>
+                        <th class="print-nowrap">Fecha</th>
+                        <th class="print-nowrap">Factura Ref.</th>
+                        <th>Cliente</th>
+                        <th class="print-nowrap">Tipo</th>
+                        <th class="text-end print-nowrap">Devuelto</th>
+                        <th class="text-end print-nowrap">Impacto Caja / Cartera</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($sale_returns as $ret)
+                        <tr>
+                            <td class="font-monospace fw-bold text-danger print-nowrap">{{ $ret->return_number }}</td>
+                            <td class="small print-nowrap">{{ $ret->return_date->format('d/m/Y H:i') }}</td>
+                            <td class="font-monospace print-nowrap">{{ $ret->sale?->invoice_number ?? 'N/A' }}</td>
+                            <td class="small">{{ $ret->customer?->name ?? $ret->sale?->display_customer_name ?? 'N/A' }}</td>
+                            <td class="small print-nowrap">{{ $ret->type === 'exchange' ? 'Cambio' : 'Devolución' }}</td>
+                            <td class="text-end font-monospace print-nowrap">${{ number_format($ret->returned_total, 0, ',', '.') }}</td>
+                            <td class="text-end font-monospace small print-nowrap">
+                                @if ((float) $ret->refund_amount > 0)
+                                    <span class="text-danger fw-bold">-${{ number_format($ret->refund_amount, 0, ',', '.') }} ({{ $ret->refund_method_label }})</span>
+                                @elseif ((float) $ret->additional_payment_amount > 0)
+                                    <span class="text-success fw-bold">+${{ number_format($ret->additional_payment_amount, 0, ',', '.') }} ({{ $ret->additional_payment_method_label }})</span>
+                                @elseif ((float) $ret->credit_offset_amount > 0)
+                                    <span class="text-primary fw-semibold">Cartera -${{ number_format($ret->credit_offset_amount, 0, ',', '.') }}</span>
+                                @else
+                                    <span class="text-muted">$0</span>
+                                @endif
+                            </td>
                         </tr>
                     @endforeach
                 </tbody>

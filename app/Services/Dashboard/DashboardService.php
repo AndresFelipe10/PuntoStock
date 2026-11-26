@@ -8,6 +8,7 @@ use App\Models\Expense;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleDetail;
+use App\Models\SaleReturn;
 use App\Services\Sales\CreditService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +40,16 @@ class DashboardService
         $todaySalesTotal = (float) ($todayMetrics->aggregate_total ?? 0);
         $todaySalesCount = (int) ($todayMetrics->aggregate_count ?? 0);
 
+        $todayReturns = SaleReturn::where('business_id', $businessId)
+            ->where('status', 'completed')
+            ->whereDate('return_date', $today->toDateString())
+            ->selectRaw('COALESCE(SUM(returned_total), 0) as ret_total, COALESCE(SUM(exchange_total), 0) as ex_total')
+            ->first();
+        $todayReturnsNet = round((float) ($todayReturns->ret_total ?? 0) - (float) ($todayReturns->ex_total ?? 0), 2);
+        if ($todayReturnsNet != 0.0) {
+            $todaySalesTotal = max(0.0, round($todaySalesTotal - $todayReturnsNet, 2));
+        }
+
         // 2. Métricas de Ventas del Mes (solo completadas)
         $monthMetrics = Sale::where('business_id', $businessId)
             ->where('status', 'completed')
@@ -49,6 +60,18 @@ class DashboardService
         $monthSalesTotal = (float) ($monthMetrics->aggregate_total ?? 0);
         $monthSalesCount = (int) ($monthMetrics->aggregate_count ?? 0);
         $monthIvaTotal = round((float) ($monthMetrics->aggregate_iva ?? 0), 2);
+
+        $monthReturns = SaleReturn::where('business_id', $businessId)
+            ->where('status', 'completed')
+            ->whereBetween('return_date', [$startOfMonth, $endOfMonth])
+            ->selectRaw('COALESCE(SUM(returned_total), 0) as ret_total, COALESCE(SUM(exchange_total), 0) as ex_total, COALESCE(SUM(returned_tax_iva), 0) as ret_iva, COALESCE(SUM(exchange_tax_iva), 0) as ex_iva')
+            ->first();
+        $monthReturnsNet = round((float) ($monthReturns->ret_total ?? 0) - (float) ($monthReturns->ex_total ?? 0), 2);
+        $monthReturnsIvaNet = round((float) ($monthReturns->ret_iva ?? 0) - (float) ($monthReturns->ex_iva ?? 0), 2);
+        if ($monthReturnsNet != 0.0 || $monthReturnsIvaNet != 0.0) {
+            $monthSalesTotal = max(0.0, round($monthSalesTotal - $monthReturnsNet, 2));
+            $monthIvaTotal = max(0.0, round($monthIvaTotal - $monthReturnsIvaNet, 2));
+        }
 
         // 3. Métricas de Catálogo y Clientes
         $totalProducts = Product::where('business_id', $businessId)

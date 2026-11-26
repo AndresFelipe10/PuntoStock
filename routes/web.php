@@ -13,12 +13,15 @@ use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\InventoryAlertController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\LegalController;
+use App\Http\Controllers\ProductBarcodeController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\QuotationController;
 use App\Http\Controllers\ReceivableController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\Restaurant\RestaurantOrderController;
 use App\Http\Controllers\Restaurant\RestaurantTableController;
 use App\Http\Controllers\SaleController;
+use App\Http\Controllers\SaleReturnController;
 use App\Http\Controllers\Superadmin\BusinessController as SuperadminBusinessController;
 use App\Http\Controllers\Superadmin\DashboardController as SuperadminDashboardController;
 use App\Http\Controllers\SupplierController;
@@ -93,6 +96,11 @@ Route::middleware('auth')->group(function () {
         Route::get('/products', [ProductController::class, 'index'])->name('products.index');
         Route::get('/products/template/download', [ProductController::class, 'downloadTemplate'])->name('products.template.download');
         Route::post('/products/import', [ProductController::class, 'import'])->name('products.import');
+        Route::middleware('retail')->group(function () {
+            Route::get('/products/labels', [ProductBarcodeController::class, 'index'])->name('products.labels.index');
+            Route::post('/products/labels/print', [ProductBarcodeController::class, 'printBatch'])->name('products.labels.print');
+            Route::get('/products/{product}/label', [ProductBarcodeController::class, 'printSingle'])->name('products.labels.single');
+        });
         Route::get('/products/{product}', [ProductController::class, 'show'])->name('products.show');
 
         // Módulo Restaurante: Salón, Mesas y Comandas (Solo comercios tipo Restaurante)
@@ -182,6 +190,28 @@ Route::middleware('auth')->group(function () {
             Route::delete('/payments/{creditPayment}', [ReceivableController::class, 'destroyPayment'])
                 ->middleware('role:admin')
                 ->name('payments.destroy');
+        });
+
+        // Cotizaciones y Devoluciones / Notas Crédito (Solo comercios tipo Retail)
+        Route::middleware('retail')->group(function () {
+            Route::get('/quotations', [QuotationController::class, 'index'])->name('quotations.index');
+            Route::get('/quotations/create', [QuotationController::class, 'create'])->name('quotations.create');
+            Route::post('/quotations', [QuotationController::class, 'store'])->name('quotations.store');
+            Route::get('/quotations/{quotation}', [QuotationController::class, 'show'])->name('quotations.show');
+            Route::get('/quotations/{quotation}/print', [QuotationController::class, 'print'])->name('quotations.print');
+            Route::post('/quotations/{quotation}/convert', [QuotationController::class, 'convert'])->name('quotations.convert');
+            Route::delete('/quotations/{quotation}', [QuotationController::class, 'destroy'])
+                ->middleware('role:admin')
+                ->name('quotations.destroy');
+
+            Route::get('/sales/{sale}/returns/create', [SaleReturnController::class, 'create'])
+                ->middleware('role:admin')
+                ->name('sales.returns.create');
+            Route::post('/sales/{sale}/returns', [SaleReturnController::class, 'store'])
+                ->middleware('role:admin')
+                ->name('sales.returns.store');
+            Route::get('/sale-returns/{saleReturn}/print-receipt', [SaleReturnController::class, 'printReceipt'])->name('sale-returns.print-receipt');
+            Route::get('/sale-returns/{saleReturn}/print-invoice', [SaleReturnController::class, 'printInvoice'])->name('sale-returns.print-invoice');
         });
 
         // API interna para búsqueda de productos (POS autocomplete)

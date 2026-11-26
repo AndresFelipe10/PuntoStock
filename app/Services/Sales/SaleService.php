@@ -568,6 +568,10 @@ class SaleService
                 throw new InvalidSalePaymentException('No es posible anular esta factura a crédito porque tiene abonos registrados. Anule primero los abonos asociados desde el módulo de Cartera.');
             }
 
+            if ($lockedSale->returns()->where('status', 'completed')->exists()) {
+                throw new InvalidSalePaymentException('No es posible anular esta factura porque tiene devoluciones o notas crédito registradas.');
+            }
+
             $lockedSale->load('details.product');
 
             $business = Business::withoutGlobalScopes()->find($lockedSale->business_id);

@@ -85,8 +85,18 @@
                 : 'Gestión de inventario y precios para ' . $currentBusiness->name . '.' }}
         </p>
     </div>
-    @can('create', App\Models\Product::class)
-        <div class="d-flex align-items-center gap-2 flex-wrap">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        @if (! $isRestaurant)
+            <a href="{{ route('products.labels.index') }}"
+               id="btnPrintBatchLabels"
+               class="btn btn-outline-secondary rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2 shadow-sm"
+               title="Generar e imprimir etiquetas de código de barras SKU">
+                <i class="bi bi-upc-scan"></i>
+                <span>Imprimir Etiquetas</span>
+                <span class="badge bg-primary rounded-pill d-none" id="selectedLabelsCountBadge">0</span>
+            </a>
+        @endif
+        @can('create', App\Models\Product::class)
             <button type="button"
                     class="btn btn-outline-primary btn-import-excel rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2 shadow-sm"
                     data-bs-toggle="modal"
@@ -98,8 +108,8 @@
             <a href="{{ route('products.create') }}" class="btn btn-primary rounded-pill px-4 fw-semibold">
                 <i class="bi bi-plus-circle-fill me-1"></i> {{ $isRestaurant ? 'Nuevo Plato / Producto' : 'Registrar Producto' }}
             </a>
-        </div>
-    @endcan
+        @endcan
+    </div>
 </div>
 
 @if ($isRestaurant)
@@ -199,7 +209,12 @@
         <table class="table table-hover align-middle mb-0">
             <thead class="table-light">
                 <tr class="small text-uppercase text-muted">
-                    <th class="ps-4">{{ $isRestaurant ? 'Código / SKU' : 'SKU' }}</th>
+                    @if (! $isRestaurant)
+                        <th class="ps-4" style="width: 38px;">
+                            <input type="checkbox" class="form-check-input" id="selectAllLabelProducts" title="Seleccionar todos para etiquetas">
+                        </th>
+                    @endif
+                    <th class="{{ $isRestaurant ? 'ps-4' : '' }}">{{ $isRestaurant ? 'Código / SKU' : 'SKU' }}</th>
                     <th>{{ $isRestaurant ? 'Plato / Mercancía' : 'Producto' }}</th>
                     @if ($isRestaurant)
                         <th>Tipo</th>
@@ -218,7 +233,12 @@
                         $isLowStock = $product->stock <= $product->min_stock;
                     @endphp
                     <tr>
-                        <td class="ps-4">
+                        @if (! $isRestaurant)
+                            <td class="ps-4">
+                                <input type="checkbox" class="form-check-input label-product-check" value="{{ $product->id }}" aria-label="Seleccionar {{ $product->name }} para etiqueta">
+                            </td>
+                        @endif
+                        <td class="{{ $isRestaurant ? 'ps-4' : '' }}">
                             <span class="badge bg-light text-dark font-monospace border px-2.5 py-1.5">
                                 {{ $product->sku }}
                             </span>
@@ -332,6 +352,12 @@
                                     <i class="bi bi-eye"></i>
                                 </a>
 
+                                @if (! $isRestaurant)
+                                    <a href="{{ route('products.labels.single', $product) }}" target="_blank" class="btn btn-outline-dark btn-sm rounded-pill px-2.5" title="Imprimir etiqueta SKU">
+                                        <i class="bi bi-upc-scan"></i>
+                                    </a>
+                                @endif
+
                                 @can('update', $product)
                                     <a href="{{ route('products.edit', $product) }}" class="btn btn-outline-secondary btn-sm rounded-pill px-2.5" title="Editar">
                                         <i class="bi bi-pencil"></i>
@@ -355,7 +381,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="{{ $isRestaurant ? '9' : '8' }}" class="text-center py-5 text-muted">
+                        <td colspan="{{ $isRestaurant ? '9' : '9' }}" class="text-center py-5 text-muted">
                             <i class="bi bi-box-seam display-4 d-block mb-2 text-secondary opacity-50"></i>
                             No se encontraron {{ $isRestaurant ? 'platos o productos en el menú' : 'productos' }} con los filtros seleccionados.
                         </td>
@@ -493,24 +519,58 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const deleteModal = document.getElementById('deleteProductModal');
-    if (!deleteModal) return;
+    if (deleteModal) {
+        deleteModal.addEventListener('show.bs.modal', function (event) {
+            const button = event.relatedTarget;
+            if (!button) return;
 
-    deleteModal.addEventListener('show.bs.modal', function (event) {
-        const button = event.relatedTarget;
-        if (!button) return;
+            const actionUrl = button.getAttribute('data-action-url');
+            const productName = button.getAttribute('data-product-name');
+            const productSku = button.getAttribute('data-product-sku');
 
-        const actionUrl = button.getAttribute('data-action-url');
-        const productName = button.getAttribute('data-product-name');
-        const productSku = button.getAttribute('data-product-sku');
+            const form = document.getElementById('deleteProductForm');
+            const nameEl = document.getElementById('deleteProductName');
+            const skuEl = document.getElementById('deleteProductSku');
 
-        const form = document.getElementById('deleteProductForm');
-        const nameEl = document.getElementById('deleteProductName');
-        const skuEl = document.getElementById('deleteProductSku');
+            if (form) form.action = actionUrl;
+            if (nameEl) nameEl.textContent = productName || '-';
+            if (skuEl) skuEl.textContent = productSku || 'N/A';
+        });
+    }
 
-        if (form) form.action = actionUrl;
-        if (nameEl) nameEl.textContent = productName || '-';
-        if (skuEl) skuEl.textContent = productSku || 'N/A';
-    });
+    const selectAll = document.getElementById('selectAllLabelProducts');
+    const checks = Array.from(document.querySelectorAll('.label-product-check'));
+    const batchBtn = document.getElementById('btnPrintBatchLabels');
+    const countBadge = document.getElementById('selectedLabelsCountBadge');
+
+    if (batchBtn && checks.length > 0) {
+        const baseHref = @json(!$isRestaurant ? route('products.labels.index') : '');
+        const syncBatchLink = () => {
+            const selected = checks.filter(c => c.checked).map(c => c.value);
+            if (selected.length > 0) {
+                const params = new URLSearchParams();
+                selected.forEach(id => params.append('product_ids[]', id));
+                batchBtn.href = baseHref + '?' + params.toString();
+                if (countBadge) {
+                    countBadge.textContent = selected.length;
+                    countBadge.classList.remove('d-none');
+                }
+            } else {
+                batchBtn.href = baseHref;
+                if (countBadge) {
+                    countBadge.classList.add('d-none');
+                }
+            }
+        };
+
+        if (selectAll) {
+            selectAll.addEventListener('change', function () {
+                checks.forEach(c => { c.checked = selectAll.checked; });
+                syncBatchLink();
+            });
+        }
+        checks.forEach(c => c.addEventListener('change', syncBatchLink));
+    }
 });
 </script>
 @endsection

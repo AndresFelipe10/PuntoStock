@@ -85,6 +85,15 @@ class FakeAiProvider implements AiProviderInterface
             return new AiQueryIntent(AiIntent::RECEIVABLES_SUMMARY);
         }
 
+        if (str_contains($query, 'cotizaci') || str_contains($query, 'proforma')) {
+            return new AiQueryIntent(AiIntent::QUOTATIONS_SUMMARY);
+        }
+
+        if (str_contains($query, 'devoluci') || str_contains($query, 'nota credito') || str_contains($query, 'nota crédito') || str_contains($query, 'notas credito') || str_contains($query, 'notas crédito')) {
+            $period = str_contains($query, 'ayer') ? 'yesterday' : (str_contains($query, 'hoy') ? 'today' : 'month');
+            return new AiQueryIntent(AiIntent::RETURNS_SUMMARY, ['period' => $period]);
+        }
+
         if (str_contains($query, 'iva') || str_contains($query, 'base gravable')) {
             $period = str_contains($query, 'ayer') ? 'yesterday' : (str_contains($query, 'hoy') ? 'today' : 'month');
             return new AiQueryIntent(AiIntent::TAX_SUMMARY, ['period' => $period]);
