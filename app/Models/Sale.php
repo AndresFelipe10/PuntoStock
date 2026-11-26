@@ -34,6 +34,11 @@ class Sale extends Model
         'tax_included',
         'total',
         'payment_method',
+        'is_credit',
+        'payment_status',
+        'due_date',
+        'paid_amount',
+        'balance',
         'status',
         'notes',
     ];
@@ -42,6 +47,7 @@ class Sale extends Model
     {
         return [
             'sale_date' => 'datetime',
+            'due_date' => 'date',
             'subtotal' => 'decimal:2',
             'discount' => 'decimal:2',
             'discount_percentage' => 'decimal:2',
@@ -51,6 +57,9 @@ class Sale extends Model
             'tax_base' => 'decimal:2',
             'tax_iva' => 'decimal:2',
             'tax_included' => 'boolean',
+            'is_credit' => 'boolean',
+            'paid_amount' => 'decimal:2',
+            'balance' => 'decimal:2',
             'total' => 'decimal:2',
         ];
     }
@@ -78,6 +87,11 @@ class Sale extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(SalePayment::class);
+    }
+
+    public function creditPayments(): HasMany
+    {
+        return $this->hasMany(CreditPayment::class);
     }
 
     public function inventoryMovements(): HasMany
@@ -162,6 +176,9 @@ class Sale extends Model
     {
         if ($this->payment_method === 'mixed') {
             return 'Pago mixto';
+        }
+        if ($this->payment_method === 'credit') {
+            return 'Crédito';
         }
 
         return \App\Enums\PaymentMethod::tryFrom((string) $this->payment_method)?->label() ?? (string) $this->payment_method;
@@ -251,5 +268,55 @@ class Sale extends Model
         uksort($grouped, fn ($a, $b) => (float) $b <=> (float) $a);
 
         return array_values($grouped);
+    }
+
+    /**
+     * Indica si la factura a crédito está vencida (fecha de vencimiento estrictamente anterior a hoy en Colombia).
+     */
+    public function isOverdue(): bool
+    {
+        if ($this->status !== 'completed' || !$this->is_credit || (float) ($this->balance ?? 0) <= 0 || $this->due_date === null) {
+            return false;
+        }
+
+        $today = now('America/Bogota')->startOfDay();
+        $due = $this->due_date->copy()->startOfDay();
+
+        return $due->lt($today);
+    }
+
+    /**
+     * Indica si la factura a crédito vence hoy o dentro de los próximos $days días.
+     */
+    public function isDueSoon(int $days = 7): bool
+    {
+        if ($this->status !== 'completed' || !$this->is_credit || (float) ($this->balance ?? 0) <= 0 || $this->due_date === null) {
+            return false;
+        }
+
+        $today = now('America/Bogota')->startOfDay();
+        $due = $this->due_date->copy()->startOfDay();
+
+        return $due->gte($today) && $due->lte($today->copy()->addDays($days));
+    }
+
+    /**
+     * Estado visual semántico de la factura a crédito.
+     */
+    public function creditBadgeStatus(): string
+    {
+        if ((float) ($this->balance ?? 0) <= 0 || $this->payment_status === 'paid') {
+            return 'paid';
+        }
+
+        if ($this->isOverdue()) {
+            return 'overdue';
+        }
+
+        if ($this->isDueSoon()) {
+            return 'due_soon';
+        }
+
+        return 'current';
     }
 }

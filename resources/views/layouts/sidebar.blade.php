@@ -56,6 +56,15 @@
             </a>
         </li>
 
+        {{-- 4.5 Cartera / Cuentas por Cobrar (Solo Retail, Admin y Empleados) --}}
+        @if (! app(\App\Services\Tenant\TenantManager::class)->get()?->isRestaurant())
+            <li class="nav-item">
+                <a class="nav-link fw-semibold {{ request()->routeIs('receivables.*') ? 'active text-primary' : 'text-secondary' }}" href="{{ route('receivables.index') }}">
+                    <i class="bi bi-journal-text me-2"></i> Cartera
+                </a>
+            </li>
+        @endif
+
         {{-- 5. Asistente IA (Para Administrador y Empleados) --}}
         <li class="nav-item">
             <a class="nav-link fw-semibold {{ request()->routeIs('ai.*') ? 'active text-primary' : 'text-secondary' }}" href="{{ route('ai.index') }}">

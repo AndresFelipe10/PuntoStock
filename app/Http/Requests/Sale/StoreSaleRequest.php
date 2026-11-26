@@ -36,7 +36,9 @@ class StoreSaleRequest extends FormRequest
                 Rule::exists('customers', 'id')->where('business_id', $businessId),
             ],
             'discount_percentage' => ['required', 'numeric', 'between:0,100'],
-            'payment_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other', 'mixed'])],
+            'payment_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other', 'mixed', 'credit'])],
+            'is_credit' => ['nullable', 'boolean'],
+            'due_date' => ['nullable', 'date', 'after_or_equal:today'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => [
@@ -46,10 +48,10 @@ class StoreSaleRequest extends FormRequest
             'items.*.quantity' => ['required', 'numeric', 'min:0.001', 'max:99999'],
             'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
 
-            // Validación de pagos mixtos
-            'payments' => ['nullable', 'array', 'min:1', 'max:5'],
-            'payments.*.method' => ['required_with:payments', Rule::in(\App\Enums\PaymentMethod::values())],
-            'payments.*.amount' => ['required_with:payments', 'numeric', 'gt:0'],
+            // Validación de pagos mixtos (o abono inicial opcional en crédito)
+            'payments' => ['nullable', 'array', 'max:5'],
+            'payments.*.method' => ['required_with:payments.*', Rule::in(\App\Enums\PaymentMethod::values())],
+            'payments.*.amount' => ['required_with:payments.*', 'numeric', 'gt:0'],
             'payments.*.reference' => ['nullable', 'string', 'max:60'],
             'payments.*.cash_received' => ['nullable', 'numeric', 'min:0'],
             'payments.*.change_given' => ['nullable', 'numeric', 'min:0'],
@@ -116,6 +118,14 @@ class StoreSaleRequest extends FormRequest
             }
         }
 
+        // Forzar is_credit = false para negocios tipo restaurante
+        $business = app(\App\Services\Tenant\TenantManager::class)->get();
+        if ($business && $business->isRestaurant()) {
+            $this->merge(['is_credit' => false, 'due_date' => null]);
+        }
+
+        $isCredit = filter_var($this->input('is_credit'), FILTER_VALIDATE_BOOLEAN);
+
         // Sanitizar referencias y montos en payments si existen
         if ($this->has('payments') && is_array($this->input('payments'))) {
             $cleanedPayments = [];
@@ -142,6 +152,12 @@ class StoreSaleRequest extends FormRequest
                     $ref = strip_tags(trim((string) $p['reference']));
                     $p['reference'] = mb_substr($ref, 0, 60);
                 }
+
+                // En ventas a crédito, omitir filas vacías o de monto 0 (abono inicial $0)
+                if ($isCredit && (($p['amount'] ?? 0) <= 0)) {
+                    continue;
+                }
+
                 $cleanedPayments[] = $p;
             }
             $this->merge(['payments' => $cleanedPayments]);
@@ -171,6 +187,28 @@ class StoreSaleRequest extends FormRequest
                 }
             }
 
+            $isCredit = $this->boolean('is_credit');
+            $businessId = session('current_business_id');
+
+            if ($isCredit) {
+                $customerId = $this->input('customer_id');
+                if (empty($customerId)) {
+                    $validator->errors()->add('customer_id', 'Las ventas a crédito requieren seleccionar un cliente registrado (prohibido fiar a Consumidor Final).');
+                } else {
+                    $cust = Customer::withoutGlobalScopes()
+                        ->where('business_id', $businessId)
+                        ->find($customerId);
+                    $doc = $cust?->document ?? $cust?->identification_number;
+                    if (! $cust || ! $cust->is_active || $doc === '222222222222' || strtoupper(trim((string) $cust->name)) === 'CONSUMIDOR FINAL') {
+                        $validator->errors()->add('customer_id', 'Debe seleccionar un cliente activo real (no Consumidor Final) para ventas a crédito.');
+                    }
+                }
+
+                if (! $this->filled('due_date')) {
+                    $validator->errors()->add('due_date', 'La fecha de vencimiento es obligatoria para ventas a crédito.');
+                }
+            }
+
             $payments = $this->input('payments');
 
             if (is_array($payments) && count($payments) > 0) {
@@ -194,7 +232,7 @@ class StoreSaleRequest extends FormRequest
                 if ($cashCount > 1) {
                     $validator->errors()->add('payments', 'Solo se permite una línea de pago con método Efectivo.');
                 }
-            } elseif (!$this->has('payment_method')) {
+            } elseif (! $isCredit && ! $this->filled('payment_method')) {
                 $validator->errors()->add('payment_method', 'Debe especificar el método de pago o la lista de pagos.');
             }
         });
@@ -235,6 +273,7 @@ class StoreSaleRequest extends FormRequest
             'delivery_fee.min' => 'El costo de envío no puede ser negativo.',
             'service_fee.min' => 'El valor del servicio o propina no puede ser negativo.',
             'tax_inc.min' => 'El valor del Impuesto al Consumo (INC) no puede ser negativo.',
+            'due_date.after_or_equal' => 'La fecha de vencimiento debe ser hoy o una fecha posterior.',
         ];
     }
 }

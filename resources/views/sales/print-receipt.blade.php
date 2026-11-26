@@ -251,10 +251,17 @@
                     @case('transfer') Transferencia @break
                     @case('card') Tarjeta @break
                     @case('mixed') Mixto @break
+                    @case('credit') CRÉDITO @break
                     @default Otro
                 @endswitch
             </span>
         </div>
+        @if($sale->is_credit)
+            <div class="row">
+                <span>Vence:</span>
+                <span><strong>{{ $sale->due_date ? $sale->due_date->format('d/m/Y') : 'N/A' }}</strong></span>
+            </div>
+        @endif
         @if(!empty($sale->clean_notes))
             <div class="row" style="align-items: flex-start; margin-top: 3px; border-top: 1px dotted #ccc; padding-top: 3px;">
                 <span style="font-weight: bold;">Obs / Notas:</span>
@@ -360,7 +367,9 @@
     {{-- Formas de pago aplicadas --}}
     @if($sale->payments->isNotEmpty())
         <div class="totals" style="border-top: 1.5px dashed #000; margin-top: 6px; padding-top: 4px; color: #000000 !important;">
-            <div style="font-weight: 900; font-size: 12px; margin-bottom: 3px; text-transform: uppercase; color: #000000 !important;">Formas de pago:</div>
+            <div style="font-weight: 900; font-size: 12px; margin-bottom: 3px; text-transform: uppercase; color: #000000 !important;">
+                {{ $sale->is_credit ? 'Abono Inicial Aplicado:' : 'Formas de pago:' }}
+            </div>
             @foreach($sale->payments as $payment)
                 <div class="row" style="color: #000000 !important; font-weight: 600;">
                     <span>{{ $payment->method_label }}{{ $payment->reference ? ' (' . $payment->reference . ')' : '' }}:</span>
@@ -379,6 +388,32 @@
                     @endif
                 @endif
             @endforeach
+        </div>
+    @endif
+
+    {{-- Bloque de Crédito / Saldo Pendiente (80 mm) --}}
+    @if($sale->is_credit)
+        <div class="totals" style="border-top: 1.5px dashed #000; margin-top: 6px; padding-top: 6px; color: #000000 !important;">
+            <div class="row" style="font-weight: 900;">
+                <span>CONDICIÓN:</span>
+                <span>CRÉDITO</span>
+            </div>
+            <div class="row">
+                <span>VENCE:</span>
+                <span>{{ $sale->due_date ? $sale->due_date->format('d/m/Y') : 'N/A' }}</span>
+            </div>
+            <div class="row">
+                <span>TOTAL ABONADO:</span>
+                <span>${{ $fmtCop($sale->paid_amount ?? 0) }}</span>
+            </div>
+            <div class="row total-row" style="font-size: 15px;">
+                <span>SALDO PENDIENTE:</span>
+                <span>${{ $fmtCop($sale->balance ?? 0) }}</span>
+            </div>
+            <div style="margin-top: 22px; text-align: center;">
+                <div style="border-top: 1px solid #000; width: 80%; margin: 0 auto 3px auto;"></div>
+                <div style="font-size: 11px; font-weight: 700;">Firma Cliente / Aceptación</div>
+            </div>
         </div>
     @endif
 

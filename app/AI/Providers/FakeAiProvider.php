@@ -77,6 +77,19 @@ class FakeAiProvider implements AiProviderInterface
             ]);
         }
 
+        if (str_contains($query, 'deben') || str_contains($query, 'moros') || str_contains($query, 'deudor')) {
+            return new AiQueryIntent(AiIntent::TOP_DEBTORS, ['limit' => 10]);
+        }
+
+        if (str_contains($query, 'cartera') || str_contains($query, 'cuentas por cobrar') || str_contains($query, 'fiado')) {
+            return new AiQueryIntent(AiIntent::RECEIVABLES_SUMMARY);
+        }
+
+        if (str_contains($query, 'iva') || str_contains($query, 'base gravable')) {
+            $period = str_contains($query, 'ayer') ? 'yesterday' : (str_contains($query, 'hoy') ? 'today' : 'month');
+            return new AiQueryIntent(AiIntent::TAX_SUMMARY, ['period' => $period]);
+        }
+
         if (str_contains($query, 'cliente')) {
             return new AiQueryIntent(AiIntent::LIST_CUSTOMERS);
         }

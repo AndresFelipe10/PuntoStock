@@ -3,6 +3,7 @@
 namespace App\Services\Reports;
 
 use App\Models\Category;
+use App\Models\CreditPayment;
 use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\Product;
@@ -46,6 +47,14 @@ class ReportService
 
         if (!empty($filters['customer_id'])) {
             $query->where('customer_id', $filters['customer_id']);
+        }
+
+        if (!empty($filters['sale_mode'])) {
+            if ($filters['sale_mode'] === 'credit') {
+                $query->where('is_credit', true);
+            } elseif ($filters['sale_mode'] === 'cash_sale') {
+                $query->where('is_credit', false);
+            }
         }
 
         $sales = $query->orderByDesc('sale_date')->get();
@@ -137,6 +146,7 @@ class ReportService
             'date_to' => $dateTo->format('Y-m-d'),
             'selected_payment_method' => $filters['payment_method'] ?? '',
             'selected_customer_id' => $filters['customer_id'] ?? '',
+            'selected_sale_mode' => $filters['sale_mode'] ?? '',
         ];
     }
 
@@ -321,12 +331,14 @@ class ReportService
             'Fecha',
             'Cliente',
             'Vendedor',
+            'Modalidad',
             'Metodo de Pago',
             'Subtotal',
             'Descuento',
             'Base Gravable',
             'IVA',
             'Total',
+            'Saldo Pendiente',
         ]);
 
         foreach ($data['sales'] as $sale) {
@@ -335,12 +347,14 @@ class ReportService
                 $sale->sale_date->format('Y-m-d H:i'),
                 $sale->customer_name ?? ($sale->customer ? $sale->customer->name : config('sales.default_customer_name', 'CONSUMIDOR FINAL')),
                 $sale->user ? $sale->user->name : 'N/A',
+                $sale->is_credit ? 'Credito' : 'Contado',
                 $sale->payment_method_label ?? $sale->payment_method,
                 $sale->subtotal,
                 $sale->discount,
                 $sale->tax_base ?? 0,
                 $sale->tax_iva ?? 0,
                 $sale->total,
+                $sale->is_credit ? ($sale->balance ?? 0) : 0,
             ];
             fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], $row));
         }
@@ -486,8 +500,12 @@ class ReportService
             ],
         ];
 
+        $salesCashCollected = 0.00;
+        $creditPendingSales = 0.00;
+
         foreach ($sales as $sale) {
             if ($sale->payments->isNotEmpty()) {
+                $initialPaidForSale = 0.00;
                 foreach ($sale->payments as $payment) {
                     $m = $payment->method instanceof \App\Enums\PaymentMethod ? $payment->method->value : (string) $payment->method;
                     if (!isset($byMethod[$m])) {
@@ -502,6 +520,8 @@ class ReportService
                     $amt = (float) $payment->amount;
                     $byMethod[$m]['amount'] += $amt;
                     $byMethod[$m]['transactions_count']++;
+                    $initialPaidForSale = round($initialPaidForSale + $amt, 2);
+                    $salesCashCollected = round($salesCashCollected + $amt, 2);
 
                     if ($m === 'cash') {
                         $rec = $payment->cash_received !== null ? (float) $payment->cash_received : $amt;
@@ -510,6 +530,12 @@ class ReportService
                         $byMethod['cash']['change_given'] += $chg;
                     }
                 }
+                if ($sale->is_credit) {
+                    $creditPendingSales = round($creditPendingSales + max(0.00, (float) $sale->total - $initialPaidForSale), 2);
+                }
+            } elseif ($sale->is_credit) {
+                // Venta a crédito con abono inicial $0: NO suma al flujo de caja del turno
+                $creditPendingSales = round($creditPendingSales + (float) $sale->total, 2);
             } else {
                 $m = (string) $sale->payment_method;
                 if (!isset($byMethod[$m])) {
@@ -524,11 +550,49 @@ class ReportService
                 $amt = (float) $sale->total;
                 $byMethod[$m]['amount'] += $amt;
                 $byMethod[$m]['transactions_count']++;
+                $salesCashCollected = round($salesCashCollected + $amt, 2);
 
                 if ($m === 'cash') {
                     $byMethod['cash']['nominal_received'] += $amt;
                     $byMethod['cash']['change_given'] += 0.0;
                 }
+            }
+        }
+
+        // Abonos de Cartera recaudados en el mismo rango y cajero
+        $creditPaymentQuery = CreditPayment::where('business_id', $businessId)
+            ->where('status', 'completed')
+            ->whereBetween('payment_date', [$dateFrom, $dateTo])
+            ->with(['sale', 'customer', 'user']);
+
+        if (!empty($filters['user_id'])) {
+            $creditPaymentQuery->where('user_id', (int) $filters['user_id']);
+        }
+
+        $creditPayments = $creditPaymentQuery->orderBy('payment_date', 'asc')->get();
+        $creditPaymentsTotal = 0.00;
+
+        foreach ($creditPayments as $cp) {
+            $m = $cp->method instanceof \App\Enums\PaymentMethod ? $cp->method->value : (string) $cp->method;
+            if (!isset($byMethod[$m])) {
+                $byMethod[$m] = [
+                    'name' => ucfirst($m),
+                    'icon' => 'bi-credit-card-2-front',
+                    'color' => 'secondary',
+                    'amount' => 0.00,
+                    'transactions_count' => 0,
+                ];
+            }
+            $amt = (float) $cp->amount;
+            $byMethod[$m]['amount'] += $amt;
+            $byMethod[$m]['transactions_count']++;
+            $creditPaymentsTotal = round($creditPaymentsTotal + $amt, 2);
+
+            if ($m === 'cash') {
+                $rec = $cp->cash_received !== null ? (float) $cp->cash_received : $amt;
+                $chg = $cp->change_given !== null ? (float) $cp->change_given : 0.0;
+                $byMethod['cash']['nominal_received'] += $rec;
+                $byMethod['cash']['change_given'] += $chg;
             }
         }
 
@@ -641,17 +705,18 @@ class ReportService
         $totalExpenses = round($cashExpenses + $digitalExpenses, 2);
 
         // Conciliación de Efectivo Físico (Caja Menor) y Cuentas Digitales (Caja General)
-        $cashSales = (float) ($byMethod['cash']['amount'] ?? 0.00);
-        $digitalSales = round(
+        $cashCollected = round((float) ($byMethod['cash']['amount'] ?? 0.00), 2);
+        $digitalCollected = round(
             (float) ($byMethod['transfer']['amount'] ?? 0.00) +
             (float) ($byMethod['card']['amount'] ?? 0.00) +
             (float) ($byMethod['other']['amount'] ?? 0.00),
             2
         );
+        $totalCollected = round($cashCollected + $digitalCollected, 2);
 
-        $netCashInDrawer = round($cashSales - $cashExpenses, 2);
-        $netDigitalMoney = round($digitalSales - $digitalExpenses, 2);
-        $netTurnBalance = round($totalRevenue - $totalExpenses, 2);
+        $netCashInDrawer = round($cashCollected - $cashExpenses, 2);
+        $netDigitalMoney = round($digitalCollected - $digitalExpenses, 2);
+        $netTurnBalance = round($totalCollected - $totalExpenses, 2);
 
         // Trazabilidad de Propinas (Bolsa de Servicio para Personal) e Impuestos
         $totalTips = round((float) $sales->sum('service_fee'), 2);
@@ -698,6 +763,11 @@ class ReportService
 
         return [
             'sales' => $sales,
+            'credit_payments' => $creditPayments,
+            'credit_payments_total' => $creditPaymentsTotal,
+            'credit_payments_count' => $creditPayments->count(),
+            'credit_pending_sales' => $creditPendingSales,
+            'sales_cash_collected' => $salesCashCollected,
             'expenses' => $expenses,
             'cashiers' => $cashiers,
             'by_method' => $byMethod,
@@ -709,8 +779,11 @@ class ReportService
             'total_taxes' => $totalTaxes,
             'total_tax_inc' => $totalTaxInc,
             'total_tax_iva' => $totalTaxIva,
-            'cash_in_drawer' => $cashSales,
-            'digital_money' => $digitalSales,
+            'cash_in_drawer' => $cashCollected,
+            'cash_collected' => $cashCollected,
+            'digital_money' => $digitalCollected,
+            'digital_collected' => $digitalCollected,
+            'total_collected' => $totalCollected,
             'cash_expenses' => $cashExpenses,
             'digital_expenses' => $digitalExpenses,
             'total_expenses' => $totalExpenses,
@@ -756,7 +829,10 @@ class ReportService
         // Resumen de Cabecera
         $periodLabel = $data['period_type'] === 'monthly' ? 'Mensual (' . $data['selected_month'] . ')' : 'Diario (' . $data['selected_date'] . ')';
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['CUADRE DE CAJA - ' . $periodLabel]));
-        fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Total Recaudado (Ventas)', $data['total_revenue']]));
+        fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Total Facturado en Ventas', $data['total_revenue']]));
+        fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Total Recaudado en Caja (Contado + Abonos)', $data['total_collected']]));
+        fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Abonos de Cartera Recaudados', $data['credit_payments_total']]));
+        fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Ventas a Credito (Saldo Fiado - No ingresa a caja)', $data['credit_pending_sales']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Total Egresos (Gastos Operativos)', $data['total_expenses']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Balance Neto Consolidado', $data['net_turn_balance']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Caja Menor (Efectivo Neto Esperado)', $data['net_cash_in_drawer']]));
@@ -835,6 +911,35 @@ class ReportService
         }
 
         fputcsv($handle, []);
+
+        // Detalle de Abonos de Cartera Recaudados
+        if (!empty($data['credit_payments']) && count($data['credit_payments']) > 0) {
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['DETALLE DE ABONOS DE CARTERA RECAUDADOS']));
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], [
+                'Recibo',
+                'Fecha y Hora',
+                'Factura',
+                'Cliente',
+                'Metodo de Pago',
+                'Cajero',
+                'Monto Abonado',
+            ]));
+
+            foreach ($data['credit_payments'] as $cp) {
+                $row = [
+                    $cp->receipt_number,
+                    $cp->payment_date->format('Y-m-d H:i'),
+                    $cp->sale?->invoice_number ?? 'N/A',
+                    $cp->customer?->name ?? $cp->sale?->display_customer_name ?? 'N/A',
+                    $cp->method_label,
+                    $cp->user?->name ?? 'N/A',
+                    $cp->amount,
+                ];
+                fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], $row));
+            }
+
+            fputcsv($handle, []);
+        }
 
         // Detalle de Gastos
         if (!empty($data['expenses']) && count($data['expenses']) > 0) {

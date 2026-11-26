@@ -21,6 +21,7 @@ class Customer extends Model
         'phone',
         'address',
         'is_active',
+        'credit_limit',
     ];
 
     protected static function booted(): void
@@ -73,11 +74,65 @@ class Customer extends Model
     {
         return [
             'is_active' => 'boolean',
+            'credit_limit' => 'decimal:2',
         ];
     }
 
     public function sales(): HasMany
     {
         return $this->hasMany(Sale::class);
+    }
+
+    public function creditPayments(): HasMany
+    {
+        return $this->hasMany(CreditPayment::class);
+    }
+
+    /**
+     * Deuda activa total del cliente por facturas a crédito vigentes.
+     */
+    public function activeDebt(): float
+    {
+        return round((float) $this->sales()
+            ->where('status', 'completed')
+            ->where('is_credit', true)
+            ->where('balance', '>', 0)
+            ->sum('balance'), 2);
+    }
+
+    /**
+     * Normaliza el teléfono al formato internacional WhatsApp (57 + 10 dígitos para Colombia).
+     */
+    public function whatsappPhone(): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) ($this->phone ?? ''));
+
+        if ($digits === '' || strlen($digits) < 10) {
+            return null;
+        }
+
+        if (strlen($digits) === 10) {
+            return '57' . $digits;
+        }
+
+        if (strlen($digits) === 12 && str_starts_with($digits, '57')) {
+            return $digits;
+        }
+
+        return $digits;
+    }
+
+    /**
+     * Construye el enlace seguro wa.me con el mensaje codificado.
+     */
+    public function whatsappReminderUrl(string $message): ?string
+    {
+        $wa = $this->whatsappPhone();
+
+        if ($wa === null) {
+            return null;
+        }
+
+        return 'https://wa.me/' . $wa . '?text=' . rawurlencode($message);
     }
 }

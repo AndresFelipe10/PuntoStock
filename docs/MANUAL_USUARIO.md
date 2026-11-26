@@ -44,6 +44,12 @@ Después de registrar una venta (o desde el detalle de cualquier venta completad
 2. Usa los filtros (fecha, método de pago, estado, búsqueda) para encontrar ventas específicas.
 3. Haz clic en **"Ver"** para acceder al detalle y los botones de impresión.
 
+## Ventas a Crédito y Cartera (solo comercios Retail)
+
+1. En **Nueva Venta**, selecciona un cliente registrado (obligatorio para crédito; no se permite fiar a Consumidor Final) y cambia la modalidad a **Crédito / Fiado**.
+2. Define la **Fecha de Vencimiento** (puedes usar los atajos `+8 días`, `+15 días` o `+30 días`) y opcionalmente registra un **Abono Inicial** parcial o déjalo en `$0`.
+3. Desde el menú **Cartera** en el sidebar puedes filtrar facturas pendientes, vencidas o por vencer, consultar el estado de cuenta de cada cliente, **Registrar Abonos** (imprimiendo su recibo térmico 80 mm `ABN-...`), enviar **recordatorios de cobro por WhatsApp**, y (como administrador) definir un **Cupo Máximo de Crédito** en la ficha del cliente o anular un abono erróneo.
+
 ## Mi Negocio (solo administradores)
 
 1. En el sidebar, haz clic en **Mi negocio**.

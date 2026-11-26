@@ -43,7 +43,18 @@ class CustomerController extends Controller
             END", ["{$escaped}%", "{$escaped}%"])
             ->orderBy('name')
             ->limit(10)
-            ->get(['id', 'name', 'document', 'phone', 'address']);
+            ->get(['id', 'name', 'document', 'phone', 'address', 'credit_limit'])
+            ->map(function (Customer $c) {
+                return [
+                    'id' => $c->id,
+                    'name' => $c->name,
+                    'document' => $c->document,
+                    'phone' => $c->phone,
+                    'address' => $c->address,
+                    'credit_limit' => $c->credit_limit !== null ? (float) $c->credit_limit : null,
+                    'active_debt' => $c->activeDebt(),
+                ];
+            });
 
         return response()->json($customers);
     }
@@ -96,7 +107,13 @@ class CustomerController extends Controller
      */
     public function store(StoreCustomerRequest $request): RedirectResponse|JsonResponse
     {
-        $customer = Customer::create($request->validated());
+        $validated = $request->validated();
+        $business = app(\App\Services\Tenant\TenantManager::class)->get();
+        if (! $request->user()->isCurrentAdmin() || ($business && $business->isRestaurant())) {
+            unset($validated['credit_limit']);
+        }
+
+        $customer = Customer::create($validated);
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -105,6 +122,8 @@ class CustomerController extends Controller
                 'document' => $customer->document,
                 'phone' => $customer->phone,
                 'address' => $customer->address,
+                'credit_limit' => $customer->credit_limit !== null ? (float) $customer->credit_limit : null,
+                'active_debt' => 0.0,
                 'message' => "Cliente '{$customer->name}' registrado exitosamente.",
             ], 201);
         }
@@ -124,8 +143,36 @@ class CustomerController extends Controller
             $q->latest('sale_date')->take(10);
         }]);
 
+        $business = app(\App\Services\Tenant\TenantManager::class)->get();
+        $isRetail = $business && ! $business->isRestaurant();
+
+        $creditSummary = null;
+        if ($isRetail) {
+            $pendingSales = \App\Models\Sale::where('customer_id', $customer->id)
+                ->where('status', 'completed')
+                ->where('is_credit', true)
+                ->where('balance', '>', 0)
+                ->orderBy('due_date')
+                ->get();
+
+            $activeDebt = round((float) $pendingSales->sum('balance'), 2);
+            $whatsappUrl = null;
+            if ($pendingSales->isNotEmpty()) {
+                $msg = app(\App\Services\Sales\CreditService::class)->buildWhatsAppReminderMessageForCustomer($customer, $pendingSales, $business);
+                $whatsappUrl = $customer->whatsappReminderUrl($msg);
+            }
+
+            $creditSummary = [
+                'active_debt' => $activeDebt,
+                'pending_count' => $pendingSales->count(),
+                'overdue_count' => $pendingSales->filter(fn ($s) => $s->isOverdue())->count(),
+                'whatsapp_url' => $whatsappUrl,
+            ];
+        }
+
         return view('customers.show', [
             'customer' => $customer,
+            'creditSummary' => $creditSummary,
         ]);
     }
 
@@ -146,7 +193,13 @@ class CustomerController extends Controller
      */
     public function update(UpdateCustomerRequest $request, Customer $customer): RedirectResponse
     {
-        $customer->update($request->validated());
+        $validated = $request->validated();
+        $business = app(\App\Services\Tenant\TenantManager::class)->get();
+        if (! $request->user()->isCurrentAdmin() || ($business && $business->isRestaurant())) {
+            unset($validated['credit_limit']);
+        }
+
+        $customer->update($validated);
 
         return redirect()->route('customers.index')
             ->with('status', "Cliente '{$customer->name}' actualizado correctamente.");

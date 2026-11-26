@@ -2,11 +2,13 @@
 
 namespace App\Services\Dashboard;
 
+use App\Models\CreditPayment;
 use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleDetail;
+use App\Services\Sales\CreditService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -168,6 +170,30 @@ class DashboardService
             $monthExpensesPending = (float) ($expenseAggregates->pending_amount ?? 0);
             $estimatedNetProfit = round(($monthSalesTotal - $monthIvaTotal) - $monthExpensesTotal, 2);
 
+            $todayCreditPendingTotal = 0.00;
+            $todayCreditPaymentsTotal = 0.00;
+            $receivablesSummary = [
+                'total_active_balance' => 0.00,
+                'overdue_balance' => 0.00,
+                'overdue_count' => 0,
+            ];
+
+            if (! $isRestaurant) {
+                $todayCreditPendingTotal = round((float) Sale::where('business_id', $businessId)
+                    ->where('status', 'completed')
+                    ->where('is_credit', true)
+                    ->whereDate('sale_date', $today->toDateString())
+                    ->selectRaw('COALESCE(SUM(GREATEST(total - paid_amount, 0)), 0) as fiado')
+                    ->value('fiado'), 2);
+
+                $todayCreditPaymentsTotal = round((float) CreditPayment::where('business_id', $businessId)
+                    ->where('status', 'completed')
+                    ->whereDate('payment_date', $today->toDateString())
+                    ->sum('amount'), 2);
+
+                $receivablesSummary = app(CreditService::class)->getPortfolioSummary($businessId);
+            }
+
             return array_merge($baseMetrics, [
                 'today_sales_total' => $todaySalesTotal,
                 'month_sales_total' => $monthSalesTotal,
@@ -175,6 +201,11 @@ class DashboardService
                 'month_expenses_total' => $monthExpensesTotal,
                 'month_expenses_pending' => $monthExpensesPending,
                 'estimated_net_profit' => $estimatedNetProfit,
+                'today_credit_pending_total' => $todayCreditPendingTotal,
+                'today_credit_payments_total' => $todayCreditPaymentsTotal,
+                'receivables_total_balance' => $receivablesSummary['total_active_balance'],
+                'receivables_overdue_balance' => $receivablesSummary['overdue_balance'],
+                'receivables_overdue_count' => $receivablesSummary['overdue_count'],
             ]);
         }
 

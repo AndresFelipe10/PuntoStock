@@ -133,10 +133,13 @@
                 @endif
             </div>
             <div class="invoice-meta">
-                <h2>Comprobante de venta</h2>
+                <h2>{{ $sale->is_credit ? 'Factura a Crédito' : 'Comprobante de venta' }}</h2>
                 <p class="invoice-number">{{ $sale->invoice_number }}</p>
                 <p>Fecha: {{ $sale->sale_date->format('d/m/Y') }}</p>
                 <p>Hora: {{ $sale->sale_date->format('H:i') }}</p>
+                @if($sale->is_credit && $sale->due_date)
+                    <p><strong>Vence:</strong> {{ $sale->due_date->format('d/m/Y') }}</p>
+                @endif
             </div>
         </div>
 
@@ -159,9 +162,13 @@
                         @case('transfer') Transferencia @break
                         @case('card') Tarjeta @break
                         @case('mixed') Pago mixto @break
+                        @case('credit') Crédito @break
                         @default Otro
                     @endswitch
                 </p>
+                @if($sale->is_credit)
+                    <p><strong>Estado cartera:</strong> {{ (float) ($sale->balance ?? 0) <= 0 ? 'Saldada' : ($sale->isOverdue() ? 'Vencida' : ($sale->payment_status === 'partial' ? 'Abono Parcial' : 'Pendiente')) }}</p>
+                @endif
                 @if(!empty($sale->clean_notes))
                     <p><strong>Notas:</strong> {{ $sale->clean_notes }}</p>
                 @endif
@@ -279,6 +286,16 @@
                     <span>{{ $showVatBreakdown ? 'Total a Pagar' : 'Total' }}</span>
                     <span>${{ $fmtCop($sale->total) }}</span>
                 </div>
+                @if($sale->is_credit)
+                    <div class="totals-row">
+                        <span>Total Abonado</span>
+                        <span>${{ $fmtCop($sale->paid_amount ?? 0) }}</span>
+                    </div>
+                    <div class="totals-row" style="font-weight: 700; color: #b91c1c;">
+                        <span>SALDO PENDIENTE</span>
+                        <span>${{ $fmtCop($sale->balance ?? 0) }}</span>
+                    </div>
+                @endif
                 @if($showVatBreakdown)
                     @php $ivaBreakdown = $sale->ivaBreakdownByRate(); @endphp
                     @if(!empty($ivaBreakdown))

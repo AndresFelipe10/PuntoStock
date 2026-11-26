@@ -35,6 +35,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'superadmin' => \App\Http\Middleware\EnsureUserIsSuperadmin::class,
             'must_change_password' => \App\Http\Middleware\EnsurePasswordIsChanged::class,
             'restaurant' => \App\Http\Middleware\EnsureBusinessIsRestaurant::class,
+            'retail' => \App\Http\Middleware\EnsureBusinessIsRetail::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

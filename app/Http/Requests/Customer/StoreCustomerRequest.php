@@ -2,12 +2,14 @@
 
 namespace App\Http\Requests\Customer;
 
+use App\Http\Requests\Concerns\NormalizesCopMonetaryFields;
 use App\Models\Customer;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class StoreCustomerRequest extends FormRequest
 {
+    use NormalizesCopMonetaryFields;
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -53,6 +55,7 @@ class StoreCustomerRequest extends FormRequest
                 'regex:/^(?!.*(.)\1{5,})[a-zA-Z0-9áéíóúÁÉÍÓÚñÑüÜ\s#\-\.,\/°]+$/u',
             ],
             'is_active' => ['nullable', 'boolean'],
+            'credit_limit' => ['nullable', 'numeric', 'min:0', 'max:999999999.99'],
         ];
     }
 
@@ -119,11 +122,20 @@ class StoreCustomerRequest extends FormRequest
             $email = null;
         }
 
+        $creditLimit = $this->input('credit_limit');
+        if ($creditLimit !== null && trim((string) $creditLimit) !== '') {
+            $normLimit = $this->normalizeCopMoney($creditLimit);
+            $creditLimit = is_numeric($normLimit) ? (float) $normLimit : $creditLimit;
+        } else {
+            $creditLimit = null;
+        }
+
         $this->merge([
             'phone' => $phone,
             'address' => $address,
             'email' => $email,
             'is_active' => $this->boolean('is_active', true),
+            'credit_limit' => $creditLimit,
         ]);
     }
 }

@@ -35,9 +35,11 @@ Resultado → respuesta formateada y amigable
 ```
 
 ## Intenciones permitidas (whitelist — únicas soportadas en esta versión)
-`list_customers`, `count_customers`, `list_products`, `low_stock_products`, `out_of_stock_products`, `top_selling_products`, `sales_summary`, `sales_by_period`, `inventory_summary`, `list_suppliers`, `expenses_summary`, `restaurant_tables_status`, `restaurant_orders_open`, `restaurant_deliveries_today`, `restaurant_tips_collected`, `sales_comparison`, `product_margins`, `raw_material_costs`, `recipe_costs`, `tax_summary`.
+`list_customers`, `count_customers`, `list_products`, `low_stock_products`, `out_of_stock_products`, `top_selling_products`, `sales_summary`, `sales_by_period`, `inventory_summary`, `list_suppliers`, `expenses_summary`, `restaurant_tables_status`, `restaurant_orders_open`, `restaurant_deliveries_today`, `restaurant_tips_collected`, `sales_comparison`, `product_margins`, `raw_material_costs`, `recipe_costs`, `tax_summary`, `receivables_summary`, `top_debtors`.
 
 - **`tax_summary`**: Consulta de solo lectura sobre `sales` y `sale_details` (aislada por `business_id`) que calcula la base gravable total, el IVA recaudado discriminado por tarifa (`19%`, `5%`, `0%`), el INC recaudado (si aplica en restaurantes) y los ingresos brutos en el periodo solicitado (`today`, `yesterday`, `week`, `month` o `date_from`/`date_to`).
+- **`receivables_summary`**: Consulta de solo lectura sobre `sales` (`is_credit = true`) y `credit_payments` (aislada por `business_id`) que informa la cartera activa total, cartera vencida, por vencer en 7 días y total recaudado en abonos en el mes.
+- **`top_debtors`**: Ranking de solo lectura aislado por `business_id` que lista los clientes con mayor saldo pendiente en cartera, teléfono de contacto, cantidad de facturas pendientes y estado de vencimiento.
 
 Cualquier intención fuera de esta lista se rechaza en código, sin excepción, aunque el modelo la devuelva.
 

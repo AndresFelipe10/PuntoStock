@@ -119,13 +119,26 @@ class SaleController extends Controller
             ];
         })->values();
 
+        $selectedCustomerPayload = null;
+        if ($selectedCustomer) {
+            $selectedCustomerPayload = [
+                'id' => $selectedCustomer->id,
+                'name' => $selectedCustomer->name,
+                'document' => $selectedCustomer->document ?? $selectedCustomer->identification_number,
+                'credit_limit' => $selectedCustomer->credit_limit !== null ? (float) $selectedCustomer->credit_limit : null,
+                'active_debt' => $selectedCustomer->activeDebt(),
+            ];
+        }
+
         return view('sales.create', [
             'defaultCustomerName' => config('sales.default_customer_name', 'Consumidor Final'),
             'defaultCustomerDocument' => config('sales.default_customer_document', '222222222222'),
             'selectedCustomer' => $selectedCustomer,
+            'selectedCustomerPayload' => $selectedCustomerPayload,
             'paymentMethods' => PaymentMethod::cases(),
             'products' => $products,
             'catalogProducts' => $catalogProducts,
+            'isRestaurantBusiness' => $business?->isRestaurant() ?? false,
             'businessTaxEnabled' => $business?->isVatResponsible() ?? false,
             'businessDefaultTaxRate' => (float) ($business->default_tax_rate ?? 19.0),
             'businessTaxIncluded' => (bool) ($business->tax_included ?? true),
@@ -169,7 +182,7 @@ class SaleController extends Controller
     {
         Gate::authorize('view', $sale);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder', 'business']);
+        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'restaurantOrder', 'business']);
 
         return view('sales.show', [
             'sale' => $sale,
@@ -184,7 +197,7 @@ class SaleController extends Controller
         Gate::authorize('view', $sale);
         abort_if($sale->business_id !== (int) session('current_business_id'), 403);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder', 'business']);
+        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'restaurantOrder', 'business']);
         $business = Business::findOrFail(session('current_business_id'));
 
         return view('sales.print-invoice', [
@@ -201,7 +214,7 @@ class SaleController extends Controller
         Gate::authorize('view', $sale);
         abort_if($sale->business_id !== (int) session('current_business_id'), 403);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'restaurantOrder', 'business']);
+        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'restaurantOrder', 'business']);
         $business = Business::findOrFail(session('current_business_id'));
 
         return view('sales.print-receipt', [
@@ -222,7 +235,12 @@ class SaleController extends Controller
                 ->with('info', "La venta {$sale->invoice_number} ya se encuentra anulada.");
         }
 
-        $this->saleService->cancelSale($sale, (int) auth()->id());
+        try {
+            $this->saleService->cancelSale($sale, (int) auth()->id());
+        } catch (InvalidSalePaymentException $e) {
+            return redirect()->back()
+                ->with('error', $e->getMessage());
+        }
 
         return redirect()->route('sales.index')
             ->with('status', "Venta {$sale->invoice_number} anulada correctamente. Stock restaurado.");

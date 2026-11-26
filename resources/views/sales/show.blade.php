@@ -17,6 +17,19 @@
         <div>
             <h3 class="fw-bold mb-0">Comprobante de Venta</h3>
             <span class="font-monospace text-primary fw-bold">{{ $sale->invoice_number }}</span>
+            @if($sale->is_credit)
+                @php $cBadge = $sale->creditBadgeStatus(); @endphp
+                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-2">
+                    <i class="bi bi-journal-check me-1"></i>VENTA A CRÉDITO
+                </span>
+                <span class="badge {{ $cBadge === 'paid' ? 'bg-success-subtle text-success border-success-subtle' : ($cBadge === 'overdue' ? 'bg-danger-subtle text-danger border-danger-subtle' : ($cBadge === 'due_soon' ? 'bg-warning-subtle text-warning-emphasis border-warning-subtle' : 'bg-info-subtle text-info-emphasis border-info-subtle')) }} border ms-1">
+                    @if($cBadge === 'paid') Saldada
+                    @elseif($cBadge === 'overdue') Vencida
+                    @elseif($sale->payment_status === 'partial') Abono Parcial
+                    @else Pendiente
+                    @endif
+                </span>
+            @endif
             @if($sale->order_type && $sale->order_type !== 'retail')
                 <span class="badge bg-light text-dark border ms-2">
                     <i class="bi bi-egg-fried me-1 text-warning"></i>
@@ -26,8 +39,33 @@
         </div>
     </div>
 
-    <div class="d-flex align-items-center gap-2">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
         @if ($sale->status === 'completed')
+            @if ($sale->is_credit && (float) ($sale->balance ?? 0) > 0)
+                @php
+                    $waSaleMsg = app(\App\Services\Sales\CreditService::class)->buildWhatsAppReminderMessageForSale($sale, $sale->business);
+                    $waSaleUrl = $sale->customer?->whatsappReminderUrl($waSaleMsg);
+                @endphp
+                <button type="button"
+                        class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold btn-open-abono"
+                        data-bs-toggle="modal"
+                        data-bs-target="#registerAbonoModal"
+                        data-action="{{ route('receivables.payments.store', $sale) }}"
+                        data-invoice="{{ $sale->invoice_number }}"
+                        data-customer="{{ $sale->display_customer_name }}"
+                        data-balance="{{ (float) $sale->balance }}">
+                    <i class="bi bi-cash-coin me-1"></i> Registrar Abono
+                </button>
+                @if ($waSaleUrl)
+                    <a href="{{ $waSaleUrl }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-success btn-sm rounded-pill px-3" title="Enviar recordatorio por WhatsApp">
+                        <i class="bi bi-whatsapp me-1"></i> WhatsApp
+                    </a>
+                @else
+                    <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 opacity-50" disabled title="Agrega un teléfono válido al cliente para enviar por WhatsApp">
+                        <i class="bi bi-whatsapp me-1"></i> WhatsApp
+                    </button>
+                @endif
+            @endif
             <a href="{{ route('sales.print.invoice', $sale) }}" target="_blank"
                class="btn btn-outline-primary btn-sm rounded-pill px-3" title="Imprimir comprobante tamaño carta/A4">
                 <i class="bi bi-printer me-1"></i> Imprimir comprobante (carta)
@@ -89,9 +127,13 @@
                             @case('transfer') <i class="bi bi-bank text-info me-1"></i> Transferencia @break
                             @case('card') <i class="bi bi-credit-card text-primary me-1"></i> Tarjeta @break
                             @case('mixed') <i class="bi bi-wallet2 text-warning me-1"></i> Pago Mixto @break
+                            @case('credit') <i class="bi bi-journal-check text-warning me-1"></i> Crédito @break
                             @default <i class="bi bi-three-dots text-secondary me-1"></i> Otro
                         @endswitch
                     </span>
+                    @if ($sale->is_credit && $sale->due_date)
+                        <span class="text-muted small d-block">Vence: <strong>{{ $sale->due_date->format('d/m/Y') }}</strong></span>
+                    @endif
                 </div>
             </div>
 
@@ -147,10 +189,22 @@
             </div>
         </div>
 
+        @if (session('last_credit_payment_id'))
+            <div class="alert alert-info border border-info-subtle d-flex justify-content-between align-items-center flex-wrap gap-2 rounded-3 mb-4">
+                <div>
+                    <i class="bi bi-printer-fill me-2"></i>
+                    Abono registrado. Puedes imprimir el recibo térmico ahora:
+                </div>
+                <a href="{{ route('receivables.payments.print-receipt', session('last_credit_payment_id')) }}" target="_blank" class="btn btn-info btn-sm text-white fw-semibold rounded-pill px-3">
+                    <i class="bi bi-receipt me-1"></i> Imprimir Recibo (80 mm)
+                </a>
+            </div>
+        @endif
+
         {{-- Métodos de Pago Aplicados --}}
         @if ($sale->payments->isNotEmpty())
             <div class="card card-custom p-4 mb-4">
-                <h6 class="fw-bold mb-3"><i class="bi bi-wallet2 text-primary me-2"></i>Distribución de Pagos</h6>
+                <h6 class="fw-bold mb-3"><i class="bi bi-wallet2 text-primary me-2"></i>{{ $sale->is_credit ? 'Abono Inicial Aplicado' : 'Distribución de Pagos' }}</h6>
                 <div class="table-responsive">
                     <table class="table table-sm align-middle mb-0">
                         <thead class="bg-light">
@@ -252,6 +306,18 @@
                         <span class="fw-bold fs-5">{{ $showVatBreakdown ? 'Total a Pagar' : 'Total' }}</span>
                         <span class="fw-bold fs-5 text-primary">${{ $fmtCop($sale->total) }}</span>
                     </div>
+                    @if ($sale->is_credit)
+                        <div class="mt-2 pt-2 border-top">
+                            <div class="d-flex justify-content-between mb-1">
+                                <span class="text-muted">Total Abonado</span>
+                                <span class="fw-semibold text-success font-monospace">${{ $fmtCop($sale->paid_amount ?? 0) }}</span>
+                            </div>
+                            <div class="d-flex justify-content-between">
+                                <span class="fw-bold text-dark">Saldo Pendiente</span>
+                                <span class="fw-bold font-monospace fs-5 {{ (float) ($sale->balance ?? 0) > 0 ? 'text-danger' : 'text-success' }}">${{ $fmtCop($sale->balance ?? 0) }}</span>
+                            </div>
+                        </div>
+                    @endif
                     @if ($showVatBreakdown)
                         @php $ivaBreakdown = $sale->ivaBreakdownByRate(); @endphp
                         @if (!empty($ivaBreakdown))
@@ -281,8 +347,92 @@
                 </div>
             </div>
         </div>
+
+        @if ($sale->is_credit)
+            {{-- Historial de Abonos de la Factura --}}
+            <div class="card card-custom p-4 mt-4">
+                <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-journal-check text-success me-2"></i>Historial de Abonos de esta Factura</h6>
+                    @if ($sale->customer)
+                        <a href="{{ route('receivables.customer', $sale->customer) }}" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                            Ver Cartera del Cliente
+                        </a>
+                    @endif
+                </div>
+                @if ($sale->creditPayments->isNotEmpty())
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="bg-light">
+                                <tr>
+                                    <th class="ps-3">Recibo</th>
+                                    <th>Fecha</th>
+                                    <th>Método</th>
+                                    <th>Cajero</th>
+                                    <th class="text-end">Valor</th>
+                                    <th class="text-center">Estado</th>
+                                    <th class="text-end pe-3">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($sale->creditPayments as $cp)
+                                    <tr>
+                                        <td class="ps-3 font-monospace fw-semibold">{{ $cp->receipt_number }}</td>
+                                        <td class="small">{{ $cp->payment_date->format('d/m/Y H:i') }}</td>
+                                        <td class="small">
+                                            {{ $cp->method_label }}
+                                            @if ($cp->reference)
+                                                <span class="text-muted">({{ $cp->reference }})</span>
+                                            @endif
+                                        </td>
+                                        <td class="small">{{ $cp->user?->name ?? 'N/A' }}</td>
+                                        <td class="text-end font-monospace fw-bold {{ $cp->status === 'cancelled' ? 'text-muted text-decoration-line-through' : 'text-success' }}">
+                                            ${{ number_format($cp->amount, 0, ',', '.') }}
+                                        </td>
+                                        <td class="text-center">
+                                            @if ($cp->status === 'completed')
+                                                <span class="badge bg-success-subtle text-success rounded-pill">Aplicado</span>
+                                            @else
+                                                <span class="badge bg-danger-subtle text-danger rounded-pill">Anulado</span>
+                                            @endif
+                                        </td>
+                                        <td class="text-end pe-3">
+                                            <div class="d-inline-flex gap-1">
+                                                <a href="{{ route('receivables.payments.print-receipt', $cp) }}" target="_blank" class="btn btn-sm btn-outline-secondary rounded-pill" title="Imprimir recibo 80 mm">
+                                                    <i class="bi bi-printer"></i>
+                                                </a>
+                                                @if ($cp->status === 'completed' && auth()->user()->isCurrentAdmin())
+                                                    <button type="button"
+                                                            class="btn btn-sm btn-outline-danger rounded-pill btn-open-cancel-abono"
+                                                            data-bs-toggle="modal"
+                                                            data-bs-target="#cancelAbonoModal"
+                                                            data-action="{{ route('receivables.payments.destroy', $cp) }}"
+                                                            data-receipt="{{ $cp->receipt_number }}"
+                                                            data-amount="${{ number_format($cp->amount, 0, ',', '.') }}"
+                                                            title="Anular abono">
+                                                        <i class="bi bi-x-circle"></i>
+                                                    </button>
+                                                @endif
+                                            </div>
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @else
+                    <p class="text-muted small mb-0">No se han registrado abonos posteriores a la creación de esta factura.</p>
+                @endif
+            </div>
+        @endif
     </div>
 </div>
+
+@if ($sale->is_credit && $sale->status === 'completed' && (float) ($sale->balance ?? 0) > 0)
+    @include('receivables.partials.abono-modal')
+@endif
+@if ($sale->is_credit && auth()->user()?->isCurrentAdmin())
+    @include('receivables.partials.cancel-abono-modal')
+@endif
 
 @can('delete', $sale)
 {{-- Modal Corporativo de Anulación de Venta --}}

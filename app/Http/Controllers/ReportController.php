@@ -39,7 +39,7 @@ class ReportController extends Controller
     {
         $businessId = (int) (session('current_business_id') ?? $request->user()->current_business_id);
 
-        $filters = $request->only(['date_from', 'date_to', 'payment_method', 'customer_id']);
+        $filters = $request->only(['date_from', 'date_to', 'payment_method', 'customer_id', 'sale_mode']);
 
         if ($request->query('export') === 'csv') {
             $csv = $this->reportService->exportSalesCsv($businessId, $filters);

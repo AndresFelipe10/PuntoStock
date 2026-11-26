@@ -123,6 +123,27 @@ class DeterministicAiResolver
             );
         }
 
+        // 8.6 Cartera y Deudores (TOP_DEBTORS evaluado antes que RECEIVABLES_SUMMARY)
+        if ($this->isTopDebtors($clean)) {
+            $limit = $this->extractLimit($clean, 10);
+
+            return new AiQueryIntent(
+                intent: AiIntent::TOP_DEBTORS,
+                filters: ['limit' => $limit],
+                confidence: 1.0,
+                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'top_debtors', 'limit' => $limit])
+            );
+        }
+
+        if ($this->isReceivablesSummary($clean)) {
+            return new AiQueryIntent(
+                intent: AiIntent::RECEIVABLES_SUMMARY,
+                filters: [],
+                confidence: 1.0,
+                rawResponse: json_encode(['resolver' => 'deterministic', 'type' => 'receivables_summary'])
+            );
+        }
+
         // 9. Resumen de Ventas (SALES_SUMMARY)
         if ($this->isSalesSummary($clean)) {
             $period = 'today';
@@ -386,6 +407,16 @@ class DeterministicAiResolver
     protected function isTaxSummary(string $text): bool
     {
         return (bool) preg_match('/\b(iva|impuestos?|base\s+gravable|tributari[oa]s?|recaud[oó]\s+de\s+iva)\b/u', $text);
+    }
+
+    protected function isTopDebtors(string $text): bool
+    {
+        return (bool) preg_match('/\b(moros[oa]s?|deudor(?:es)?|qui[eé]n(?:es)?\s+me\s+debe[n]?|clientes?\s+(?:que\s+)?(?:me\s+)?deben(?:\s+m[aá]s)?|me\s+deben\s+m[aá]s)\b/u', $text);
+    }
+
+    protected function isReceivablesSummary(string $text): bool
+    {
+        return (bool) preg_match('/\b(cartera(?:\s+vencida)?|cuentas?\s+por\s+cobrar|cu[aá]nto\s+(?:me\s+)?deben|fiados?|saldos?\s+pendientes?|abonos?\s+(?:recaudados?|del\s+mes))\b/u', $text);
     }
 
     protected function containsRestaurantKeywords(string $text): bool

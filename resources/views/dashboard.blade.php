@@ -108,6 +108,16 @@
                             ${{ number_format($today_sales_total ?? 0, 0, ',', '.') }}
                         </h3>
                         <small class="text-muted">{{ $today_sales_count }} {{ $today_sales_count === 1 ? 'venta realizada' : 'ventas realizadas' }}</small>
+                        @if (empty($is_restaurant) && (($today_credit_pending_total ?? 0) > 0 || ($today_credit_payments_total ?? 0) > 0))
+                            <div class="small text-muted mt-1" style="font-size: 0.72rem;">
+                                @if (($today_credit_payments_total ?? 0) > 0)
+                                    Abonos hoy: <strong class="text-primary">${{ number_format($today_credit_payments_total, 0, ',', '.') }}</strong>
+                                @endif
+                                @if (($today_credit_pending_total ?? 0) > 0)
+                                    {{ ($today_credit_payments_total ?? 0) > 0 ? '·' : '' }} Fiado: <strong class="text-warning-emphasis">${{ number_format($today_credit_pending_total, 0, ',', '.') }}</strong>
+                                @endif
+                            </div>
+                        @endif
                     </div>
                     <div class="bg-success-subtle text-success p-3 rounded-circle d-flex align-items-center justify-content-center" style="width: 52px; height: 52px;">
                         <i class="bi bi-cash-stack fs-4"></i>
@@ -166,6 +176,36 @@
                 </div>
             </div>
         </div>
+
+        @if(empty($is_restaurant) && (($receivables_total_balance ?? 0) > 0 || ($receivables_overdue_count ?? 0) > 0))
+            <div class="col-12">
+                <div class="card card-custom p-3 bg-white border-0 shadow-sm border-start border-4 {{ ($receivables_overdue_count ?? 0) > 0 ? 'border-danger' : 'border-primary' }}">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="bg-primary-subtle text-primary p-3 rounded-circle d-flex align-items-center justify-content-center" style="width: 48px; height: 48px;">
+                                <i class="bi bi-journal-text fs-4"></i>
+                            </div>
+                            <div>
+                                <span class="text-muted small fw-semibold text-uppercase">Cartera (Cuentas por Cobrar)</span>
+                                <div class="d-flex align-items-baseline gap-3 flex-wrap">
+                                    <h4 class="fw-bold mb-0 text-primary">${{ number_format($receivables_total_balance ?? 0, 0, ',', '.') }}</h4>
+                                    @if(($receivables_overdue_count ?? 0) > 0)
+                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill">
+                                            {{ $receivables_overdue_count }} vencida(s): ${{ number_format($receivables_overdue_balance ?? 0, 0, ',', '.') }}
+                                        </span>
+                                    @else
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Al día</span>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+                        <a href="{{ route('receivables.index') }}" class="btn btn-sm btn-outline-primary rounded-pill px-4 fw-semibold">
+                            <i class="bi bi-arrow-right-circle me-1"></i> Gestionar Cartera
+                        </a>
+                    </div>
+                </div>
+            </div>
+        @endif
 
         @if(empty($is_restaurant))
             <div class="col-sm-6">

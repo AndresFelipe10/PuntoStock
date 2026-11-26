@@ -244,6 +244,46 @@
                             <div id="customer_search_results" class="list-group position-absolute shadow w-100 mt-1 d-none" style="z-index: 1060; max-height: 220px; overflow-y: auto;"></div>
                         </div>
                     </div>
+
+                    @if (empty($isRestaurantBusiness))
+                        <div class="mt-3 pt-3 border-top">
+                            <label class="form-label small fw-semibold text-muted d-block mb-2">
+                                <i class="bi bi-calendar2-check me-1"></i>Modalidad de Cobro
+                            </label>
+                            <input type="hidden" name="is_credit" id="is_credit_input" value="{{ old('is_credit', '0') }}">
+                            <div class="btn-group w-100" role="group" aria-label="Modalidad de cobro">
+                                <button type="button" class="btn btn-sm py-2 fw-semibold {{ old('is_credit', '0') == '1' ? 'btn-outline-primary' : 'btn-primary' }}" id="btnModeCash">
+                                    <i class="bi bi-cash-coin me-1"></i> Contado
+                                </button>
+                                <button type="button" class="btn btn-sm py-2 fw-semibold {{ old('is_credit', '0') == '1' ? 'btn-warning text-dark' : 'btn-outline-warning text-dark' }}" id="btnModeCredit">
+                                    <i class="bi bi-journal-check me-1"></i> Crédito / Fiado
+                                </button>
+                            </div>
+
+                            <div id="creditCustomerNotice" class="alert alert-warning py-2 px-3 small mt-2 mb-0 d-none">
+                                <i class="bi bi-person-exclamation me-1"></i>
+                                Selecciona o crea un cliente para registrar la venta a crédito.
+                            </div>
+                            <div id="creditLimitBadge" class="small mt-2 d-none"></div>
+
+                            <div id="creditConditionsBox" class="mt-3 p-3 rounded-3 border bg-warning-subtle bg-opacity-25 d-none">
+                                <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-2">
+                                    <label for="due_date" class="form-label small fw-semibold text-dark mb-0">
+                                        Vencimiento <span class="text-danger">*</span>
+                                    </label>
+                                    <div class="d-flex gap-1">
+                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 rounded-pill due-date-chip" data-days="8" style="font-size: 0.72rem;">+8 días</button>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 rounded-pill due-date-chip" data-days="15" style="font-size: 0.72rem;">+15 días</button>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 rounded-pill due-date-chip" data-days="30" style="font-size: 0.72rem;">+30 días</button>
+                                    </div>
+                                </div>
+                                <input type="date" id="due_date" name="due_date"
+                                       class="form-control form-control-sm"
+                                       min="{{ now('America/Bogota')->format('Y-m-d') }}"
+                                       value="{{ old('due_date', now('America/Bogota')->addDays(15)->format('Y-m-d')) }}">
+                            </div>
+                        </div>
+                    @endif
                 </div>
 
                 {{-- SECCIÓN 2: LIQUIDACIÓN Y RESUMEN DE TOTALES --}}
@@ -300,7 +340,7 @@
                 {{-- SECCIÓN 3: RECEPCIÓN Y MÉTODOS DE PAGO --}}
                 <div class="border-bottom pb-3 mb-3">
                     <div class="d-flex justify-content-between align-items-center mb-2">
-                        <label class="form-label small fw-semibold text-muted mb-0">
+                        <label class="form-label small fw-semibold text-muted mb-0" id="paymentSectionLabel">
                             <i class="bi bi-wallet2 me-1"></i>Métodos de Pago
                         </label>
                         <button type="button" class="btn btn-sm btn-outline-primary rounded-pill py-0 px-2" id="btnAddPaymentLine" title="Agregar método de pago">
@@ -310,6 +350,22 @@
 
                     {{-- Contenedor dinámico de líneas de pago --}}
                     <div id="payment_lines_container" class="d-flex flex-column gap-2 mb-2"></div>
+
+                    {{-- Resumen vivo cuando la venta es a crédito --}}
+                    <div id="creditSummaryBox" class="p-2 px-3 rounded-3 border bg-light small mb-2 d-none">
+                        <div class="d-flex justify-content-between mb-1">
+                            <span class="text-muted">Total Venta:</span>
+                            <span class="fw-semibold font-monospace" id="creditSummaryTotal">$0</span>
+                        </div>
+                        <div class="d-flex justify-content-between mb-1">
+                            <span class="text-muted">Abono Inicial:</span>
+                            <span class="fw-semibold text-success font-monospace" id="creditSummaryInitial">$0</span>
+                        </div>
+                        <div class="d-flex justify-content-between border-top pt-1">
+                            <span class="fw-bold text-dark">Saldo a Cartera:</span>
+                            <span class="fw-bold text-danger font-monospace" id="creditSummaryBalance">$0</span>
+                        </div>
+                    </div>
 
                     {{-- Indicador dinámico de saldo / balance --}}
                     <div id="payment_balance_feedback" class="small p-2 rounded-3 text-center fw-semibold mb-2"></div>
@@ -1059,18 +1115,30 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // ── Estado y Manejo de Pagos Mixtos y Vueltos ──
+    // ── Estado y Manejo de Pagos Mixtos, Crédito y Vueltos ──
+    let isCreditMode = @json(empty($isRestaurantBusiness) && old('is_credit', '0') == '1');
+    let selectedCustomerMeta = @json($selectedCustomerPayload ?? null);
     let payments = [
         { method: 'cash', amount: 0, reference: '', cash_received: null, change_given: 0 }
     ];
     let userModifiedPayments = false;
+
+    const isCreditInput = document.getElementById('is_credit_input');
+    const btnModeCash = document.getElementById('btnModeCash');
+    const btnModeCredit = document.getElementById('btnModeCredit');
+    const creditCustomerNotice = document.getElementById('creditCustomerNotice');
+    const creditLimitBadge = document.getElementById('creditLimitBadge');
+    const creditConditionsBox = document.getElementById('creditConditionsBox');
+    const creditSummaryBox = document.getElementById('creditSummaryBox');
+    const paymentSectionLabel = document.getElementById('paymentSectionLabel');
+    const dueDateInput = document.getElementById('due_date');
 
     function getCurrentTotal() {
         return computeSaleSummary().total;
     }
 
     function syncSinglePayment(total) {
-        if (payments.length === 1) {
+        if (!isCreditMode && payments.length === 1) {
             payments[0].amount = total;
             if (payments[0].method === 'cash') {
                 if (payments[0].cash_received !== null && payments[0].cash_received !== undefined && payments[0].cash_received !== '') {
@@ -1174,7 +1242,7 @@ document.addEventListener('DOMContentLoaded', function () {
             inputAmount.className = 'form-control text-end fw-semibold font-monospace';
             inputAmount.min = '0';
             inputAmount.step = 'any';
-            inputAmount.value = p.amount > 0 ? p.amount : (payments.length === 1 && total > 0 ? total : '');
+            inputAmount.value = p.amount > 0 ? p.amount : (!isCreditMode && payments.length === 1 && total > 0 ? total : '');
             inputAmount.placeholder = '0';
 
             inputAmount.addEventListener('input', function() {
@@ -1410,6 +1478,99 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    function updateCreditUiState() {
+        if (!isCreditInput) return;
+
+        const hasCustomer = Boolean(customerIdInput && customerIdInput.value);
+        if (creditCustomerNotice) {
+            if (isCreditMode && !hasCustomer) {
+                creditCustomerNotice.classList.remove('d-none');
+            } else {
+                creditCustomerNotice.classList.add('d-none');
+            }
+        }
+
+        if (creditLimitBadge) {
+            if (isCreditMode && hasCustomer && selectedCustomerMeta && selectedCustomerMeta.credit_limit !== null) {
+                const total = getCurrentTotal();
+                const initialPaid = payments.reduce((acc, p) => acc + (p.amount || 0), 0);
+                const newBalance = Math.max(0, round2(total - initialPaid));
+                const limit = parseFloat(selectedCustomerMeta.credit_limit) || 0;
+                const activeDebt = parseFloat(selectedCustomerMeta.active_debt) || 0;
+                const avail = Math.max(0, round2(limit - activeDebt));
+                const ok = round2(activeDebt + newBalance) <= round2(limit) + 0.01;
+
+                creditLimitBadge.className = `small mt-2 px-2 py-1 rounded-2 border ${ok ? 'bg-info-subtle text-info-emphasis border-info-subtle' : 'bg-danger-subtle text-danger border-danger-subtle fw-semibold'}`;
+                creditLimitBadge.innerHTML = `<i class="bi bi-shield-check me-1"></i>Cupo: $${formatNumber(limit)} · Deuda: $${formatNumber(activeDebt)} · Disp: <strong>$${formatNumber(avail)}</strong>`;
+                creditLimitBadge.classList.remove('d-none');
+            } else {
+                creditLimitBadge.classList.add('d-none');
+                creditLimitBadge.textContent = '';
+            }
+        }
+    }
+
+    function setCreditMode(enabled) {
+        if (!isCreditInput) return;
+        isCreditMode = Boolean(enabled);
+        isCreditInput.value = isCreditMode ? '1' : '0';
+
+        if (btnModeCash && btnModeCredit) {
+            if (isCreditMode) {
+                btnModeCash.className = 'btn btn-sm py-2 fw-semibold btn-outline-primary';
+                btnModeCredit.className = 'btn btn-sm py-2 fw-semibold btn-warning text-dark';
+            } else {
+                btnModeCash.className = 'btn btn-sm py-2 fw-semibold btn-primary';
+                btnModeCredit.className = 'btn btn-sm py-2 fw-semibold btn-outline-warning text-dark';
+            }
+        }
+
+        if (creditConditionsBox) {
+            creditConditionsBox.classList.toggle('d-none', !isCreditMode);
+        }
+        if (creditSummaryBox) {
+            creditSummaryBox.classList.toggle('d-none', !isCreditMode);
+        }
+        if (paymentSectionLabel) {
+            paymentSectionLabel.innerHTML = isCreditMode
+                ? '<i class="bi bi-wallet2 me-1"></i>Abono Inicial <span class="text-muted fw-normal">(Opcional)</span>'
+                : '<i class="bi bi-wallet2 me-1"></i>Métodos de Pago';
+        }
+
+        const total = getCurrentTotal();
+        payments = [
+            { method: 'cash', amount: isCreditMode ? 0 : total, reference: '', cash_received: null, change_given: 0 }
+        ];
+
+        updateCreditUiState();
+        renderPaymentLines();
+        updatePaymentsFeedback();
+    }
+
+    if (btnModeCash) {
+        btnModeCash.addEventListener('click', () => setCreditMode(false));
+    }
+    if (btnModeCredit) {
+        btnModeCredit.addEventListener('click', () => setCreditMode(true));
+    }
+    if (dueDateInput) {
+        dueDateInput.addEventListener('change', () => updatePaymentsFeedback());
+    }
+    document.querySelectorAll('.due-date-chip').forEach(chip => {
+        chip.addEventListener('click', function () {
+            const days = parseInt(this.dataset.days, 10) || 15;
+            const d = new Date();
+            d.setDate(d.getDate() + days);
+            const yyyy = d.getFullYear();
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            if (dueDateInput) {
+                dueDateInput.value = `${yyyy}-${mm}-${dd}`;
+            }
+            updatePaymentsFeedback();
+        });
+    });
+
     function updatePaymentsFeedback() {
         const feedback = document.getElementById('payment_balance_feedback');
         if (!feedback) return;
@@ -1418,14 +1579,72 @@ document.addEventListener('DOMContentLoaded', function () {
         let cashValid = true;
 
         payments.forEach(p => {
-            sum += (p.amount || 0);
-            if (p.method === 'cash') {
-                const rec = p.cash_received !== undefined && p.cash_received !== null ? p.cash_received : p.amount;
-                if (rec < p.amount) {
+            const amt = p.amount || 0;
+            sum += amt;
+            if (p.method === 'cash' && amt > 0) {
+                const rec = p.cash_received !== undefined && p.cash_received !== null ? p.cash_received : amt;
+                if (rec < amt) {
                     cashValid = false;
                 }
             }
         });
+        sum = round2(sum);
+
+        if (isCreditMode) {
+            updateCreditUiState();
+
+            const initialPaid = sum;
+            const balance = Math.max(0, round2(total - initialPaid));
+
+            const cTotalEl = document.getElementById('creditSummaryTotal');
+            const cInitEl = document.getElementById('creditSummaryInitial');
+            const cBalEl = document.getElementById('creditSummaryBalance');
+            if (cTotalEl) cTotalEl.textContent = '$' + formatTaxNumber(total);
+            if (cInitEl) cInitEl.textContent = '$' + formatTaxNumber(initialPaid);
+            if (cBalEl) cBalEl.textContent = '$' + formatTaxNumber(balance);
+
+            const hasCustomer = Boolean(customerIdInput && customerIdInput.value);
+            const hasDueDate = Boolean(dueDateInput && dueDateInput.value);
+            const initialValid = total > 0 && initialPaid >= 0 && initialPaid < total;
+
+            let creditLimitOk = true;
+            if (hasCustomer && selectedCustomerMeta && selectedCustomerMeta.credit_limit !== null) {
+                const limit = parseFloat(selectedCustomerMeta.credit_limit) || 0;
+                const activeDebt = parseFloat(selectedCustomerMeta.active_debt) || 0;
+                if (round2(activeDebt + balance) > round2(limit) + 0.01) {
+                    creditLimitOk = false;
+                }
+            }
+
+            if (total <= 0) {
+                feedback.className = 'small p-2 rounded-3 text-center fw-semibold bg-light text-muted';
+                feedback.textContent = 'Agrega productos para calcular el saldo a crédito';
+            } else if (!hasCustomer) {
+                feedback.className = 'small p-2 rounded-3 text-center fw-semibold bg-warning-subtle text-warning-emphasis border border-warning-subtle';
+                feedback.innerHTML = '<i class="bi bi-person-exclamation me-1"></i>Selecciona un cliente para continuar';
+            } else if (!hasDueDate) {
+                feedback.className = 'small p-2 rounded-3 text-center fw-semibold bg-warning-subtle text-warning-emphasis border border-warning-subtle';
+                feedback.innerHTML = '<i class="bi bi-calendar-event me-1"></i>Indica la fecha de vencimiento del crédito';
+            } else if (!initialValid) {
+                feedback.className = 'small p-2 rounded-3 text-center fw-semibold bg-danger-subtle text-danger border border-danger-subtle';
+                feedback.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i>El abono inicial debe ser menor al total; para pago completo usa modalidad Contado';
+            } else if (!creditLimitOk) {
+                feedback.className = 'small p-2 rounded-3 text-center fw-semibold bg-danger-subtle text-danger border border-danger-subtle';
+                feedback.innerHTML = '<i class="bi bi-shield-x me-1"></i>El saldo fiado excede el cupo máximo de crédito del cliente';
+            } else if (!cashValid) {
+                feedback.className = 'small p-2 rounded-3 text-center fw-semibold bg-danger-subtle text-danger border border-danger-subtle';
+                feedback.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i>El efectivo recibido del abono es menor al monto asignado';
+            } else {
+                feedback.className = 'small p-2 rounded-3 text-center fw-semibold bg-info-subtle text-info-emphasis border border-info-subtle';
+                feedback.innerHTML = initialPaid > 0
+                    ? `<i class="bi bi-check-circle-fill me-1"></i>Abono $${formatTaxNumber(initialPaid)} · Saldo a Cartera $${formatTaxNumber(balance)}`
+                    : `<i class="bi bi-journal-check me-1"></i>Crédito 100% a cartera ($${formatTaxNumber(balance)})`;
+            }
+
+            btnSubmit.disabled = !(cart.length > 0 && hasCustomer && hasDueDate && initialValid && creditLimitOk && cashValid);
+            syncHiddenPaymentInputs();
+            return;
+        }
 
         const diff = Math.round(total * 100) - Math.round(sum * 100);
 
@@ -1516,22 +1735,30 @@ document.addEventListener('DOMContentLoaded', function () {
 
         const hiddenPaymentMethod = document.getElementById('hidden_payment_method');
         if (hiddenPaymentMethod) {
-            hiddenPaymentMethod.value = payments.length === 1 ? payments[0].method : 'mixed';
+            hiddenPaymentMethod.value = isCreditMode
+                ? 'credit'
+                : (payments.length === 1 ? payments[0].method : 'mixed');
         }
 
-        payments.forEach((p, idx) => {
+        let outIdx = 0;
+        payments.forEach((p) => {
+            const amt = parseFloat(p.amount) || 0;
+            if (isCreditMode && amt <= 0) {
+                return;
+            }
             const isCash = p.method === 'cash';
             const hasExplicitRec = p.cash_received !== undefined && p.cash_received !== null && p.cash_received !== '';
-            const cashRec = isCash ? (hasExplicitRec ? p.cash_received : p.amount) : '';
-            const change = isCash ? Math.max(0, (hasExplicitRec ? p.cash_received : p.amount) - p.amount) : '';
+            const cashRec = isCash ? (hasExplicitRec ? p.cash_received : amt) : '';
+            const change = isCash ? Math.max(0, (hasExplicitRec ? p.cash_received : amt) - amt) : '';
 
             hiddenContainer.innerHTML += `
-                <input type="hidden" name="payments[${idx}][method]" value="${escapeHtml(p.method)}">
-                <input type="hidden" name="payments[${idx}][amount]" value="${p.amount}">
-                <input type="hidden" name="payments[${idx}][reference]" value="${escapeHtml(p.reference || '')}">
-                <input type="hidden" name="payments[${idx}][cash_received]" value="${cashRec}">
-                <input type="hidden" name="payments[${idx}][change_given]" value="${change}">
+                <input type="hidden" name="payments[${outIdx}][method]" value="${escapeHtml(p.method)}">
+                <input type="hidden" name="payments[${outIdx}][amount]" value="${amt}">
+                <input type="hidden" name="payments[${outIdx}][reference]" value="${escapeHtml(p.reference || '')}">
+                <input type="hidden" name="payments[${outIdx}][cash_received]" value="${cashRec}">
+                <input type="hidden" name="payments[${outIdx}][change_given]" value="${change}">
             `;
+            outIdx++;
         });
     }
 
@@ -1584,15 +1811,23 @@ document.addEventListener('DOMContentLoaded', function () {
 
     let highlightedCustomerIndex = -1;
 
-    function selectCustomer(id, name, doc) {
+    function selectCustomer(id, name, doc, creditLimit = null, activeDebt = 0) {
         if (id) {
             customerIdInput.value = id;
+            selectedCustomerMeta = {
+                id: id,
+                name: name,
+                document: doc || '',
+                credit_limit: creditLimit !== undefined && creditLimit !== null ? parseFloat(creditLimit) : null,
+                active_debt: parseFloat(activeDebt) || 0
+            };
             customerChipName.textContent = name;
             customerChipDoc.textContent = doc ? `Doc: ${doc}` : '';
             customerChipIcon.className = 'bi bi-person-check-fill text-success fs-5 me-2 flex-shrink-0';
             btnRemoveCustomer.classList.remove('d-none');
         } else {
             customerIdInput.value = '';
+            selectedCustomerMeta = null;
             customerChipName.textContent = defaultCustomerName;
             customerChipDoc.textContent = defaultCustomerDoc;
             customerChipIcon.className = 'bi bi-person text-secondary fs-5 me-2 flex-shrink-0';
@@ -1603,11 +1838,20 @@ document.addEventListener('DOMContentLoaded', function () {
         customerSearchResults.innerHTML = '';
         highlightedCustomerIndex = -1;
 
-        // Pasar el foco al siguiente campo lógico (búsqueda de productos)
-        const productSearch = document.getElementById('productSearch');
-        if (productSearch) {
-            productSearch.focus();
+        updateCreditUiState();
+        updatePaymentsFeedback();
+
+        // Pasar el foco a productos solo si aún está vacío
+        if (cart.length === 0) {
+            const productSearch = document.getElementById('productSearch');
+            if (productSearch) {
+                productSearch.focus();
+            }
         }
+    }
+
+    if (isCreditMode) {
+        setCreditMode(true);
     }
 
     btnRemoveCustomer.addEventListener('click', function() {
@@ -1766,7 +2010,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
                 btn.addEventListener('click', function(e) {
                     e.preventDefault();
-                    selectCustomer(cust.id, cust.name, cust.document);
+                    selectCustomer(cust.id, cust.name, cust.document, cust.credit_limit, cust.active_debt);
                 });
 
                 customerSearchResults.appendChild(btn);
@@ -1845,7 +2089,7 @@ document.addEventListener('DOMContentLoaded', function () {
             }
 
             // Éxito: seleccionar el cliente creado
-            selectCustomer(data.id, data.name, data.document);
+            selectCustomer(data.id, data.name, data.document, data.credit_limit, data.active_debt || 0);
 
             // Limpiar inputs del modal
             document.getElementById('quick_customer_document').value = '';

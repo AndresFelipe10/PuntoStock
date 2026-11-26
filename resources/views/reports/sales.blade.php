@@ -151,6 +151,14 @@
             <input type="date" id="date_to" name="date_to" class="form-control" value="{{ $date_to }}">
         </div>
         <div class="col-md-2">
+            <label for="sale_mode" class="form-label small text-muted mb-1">Modalidad</label>
+            <select id="sale_mode" name="sale_mode" class="form-select">
+                <option value="">Todas</option>
+                <option value="cash_sale" {{ ($selected_sale_mode ?? '') === 'cash_sale' ? 'selected' : '' }}>Contado</option>
+                <option value="credit" {{ ($selected_sale_mode ?? '') === 'credit' ? 'selected' : '' }}>Crédito</option>
+            </select>
+        </div>
+        <div class="col-md-2">
             <label for="payment_method" class="form-label small text-muted mb-1">Método</label>
             <select id="payment_method" name="payment_method" class="form-select">
                 <option value="">Todos</option>
@@ -159,6 +167,7 @@
                 <option value="card" {{ $selected_payment_method === 'card' ? 'selected' : '' }}>Tarjeta</option>
                 <option value="other" {{ $selected_payment_method === 'other' ? 'selected' : '' }}>Otro</option>
                 <option value="mixed" {{ $selected_payment_method === 'mixed' ? 'selected' : '' }}>Mixto</option>
+                <option value="credit" {{ $selected_payment_method === 'credit' ? 'selected' : '' }}>Crédito</option>
             </select>
         </div>
         <div class="col-md-2">
@@ -172,11 +181,11 @@
                 @endforeach
             </select>
         </div>
-        <div class="col-md-2 d-flex align-items-end gap-2 pt-4">
+        <div class="col-md-12 col-lg-2 d-flex align-items-end gap-2 pt-3">
             <button type="submit" class="btn btn-primary rounded-pill flex-grow-1 fw-semibold">
                 <i class="bi bi-funnel me-1"></i> Filtrar
             </button>
-            @if(request()->has('date_from') || request()->has('payment_method') || request()->has('customer_id'))
+            @if(request()->has('date_from') || request()->has('payment_method') || request()->has('customer_id') || request()->has('sale_mode'))
                 <a href="{{ route('reports.sales') }}" class="btn btn-light rounded-pill text-secondary" title="Limpiar"><i class="bi bi-x-lg"></i></a>
             @endif
         </div>
@@ -196,6 +205,7 @@
                     <th class="text-center">Método</th>
                     <th class="text-end">Subtotal</th>
                     <th class="text-end">Descuento</th>
+                    <th class="text-end">Saldo Pend.</th>
                     <th class="text-end pe-4">Total</th>
                 </tr>
             </thead>
@@ -206,6 +216,14 @@
                             <a href="{{ route('sales.show', $sale) }}" class="text-decoration-none text-primary">
                                 {{ $sale->invoice_number }}
                             </a>
+                            @if($sale->is_credit)
+                                @php $cBadge = $sale->creditBadgeStatus(); @endphp
+                                <div class="mt-1">
+                                    <span class="badge {{ $cBadge === 'paid' ? 'bg-success-subtle text-success' : ($cBadge === 'overdue' ? 'bg-danger-subtle text-danger' : 'bg-warning-subtle text-warning-emphasis') }} border" style="font-size: 0.7rem;">
+                                        Crédito · {{ $cBadge === 'paid' ? 'Saldada' : ($cBadge === 'overdue' ? 'Vencida' : ($sale->payment_status === 'partial' ? 'Parcial' : 'Pendiente')) }}
+                                    </span>
+                                </div>
+                            @endif
                         </td>
                         <td class="text-muted small">
                             {{ $sale->sale_date->format('d/m/Y H:i') }}
@@ -220,7 +238,7 @@
                         <td class="text-muted small">{{ $sale->user ? $sale->user->name : 'N/A' }}</td>
                         <td class="text-center">
                             @php
-                                $methods = ['cash' => 'Efectivo', 'transfer' => 'Transf.', 'card' => 'Tarjeta', 'other' => 'Otro', 'mixed' => 'Mixto'];
+                                $methods = ['cash' => 'Efectivo', 'transfer' => 'Transf.', 'card' => 'Tarjeta', 'other' => 'Otro', 'mixed' => 'Mixto', 'credit' => 'Crédito'];
                             @endphp
                             <span class="badge bg-light text-dark border">
                                 {{ $methods[$sale->payment_method] ?? $sale->payment_method }}
@@ -234,11 +252,14 @@
                                 $0
                             @endif
                         </td>
+                        <td class="text-end font-monospace {{ ($sale->is_credit && (float) ($sale->balance ?? 0) > 0) ? 'text-danger fw-semibold' : 'text-muted' }}">
+                            ${{ number_format($sale->is_credit ? ($sale->balance ?? 0) : 0, 0, ',', '.') }}
+                        </td>
                         <td class="text-end pe-4 fw-bold text-dark">${{ number_format($sale->total, 0, ',', '.') }}</td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="8" class="text-center py-5 text-muted">
+                        <td colspan="9" class="text-center py-5 text-muted">
                             <i class="bi bi-cart-x fs-1 d-block mb-2 text-secondary opacity-50"></i>
                             No se encontraron ventas para el período o filtros seleccionados.
                         </td>

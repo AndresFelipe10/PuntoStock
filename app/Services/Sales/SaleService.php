@@ -196,6 +196,11 @@ class SaleService
             // Generate unique invoice number for this business
             $invoiceNumber = $this->generateInvoiceNumber($businessId);
 
+            $isCredit = ! empty($data['is_credit']);
+            if ($isCredit && ($business && $business->isRestaurant())) {
+                throw new InvalidSalePaymentException('Las ventas a crédito están disponibles únicamente para comercios Retail.');
+            }
+
             // Resolve customer snapshot (or fallback to Consumidor Final)
             $defaultName = config('sales.default_customer_name', 'CONSUMIDOR FINAL');
             $defaultDoc = config('sales.default_customer_document', '222222222222');
@@ -203,11 +208,15 @@ class SaleService
             $customerId = $data['customer_id'] ?? null;
             $customerName = null;
             $customerDocument = null;
+            $lockedCustomer = null;
 
             if ($customerId !== null) {
-                $customer = \App\Models\Customer::withoutGlobalScopes()
-                    ->where('business_id', $businessId)
-                    ->find($customerId);
+                $customerQuery = \App\Models\Customer::withoutGlobalScopes()
+                    ->where('business_id', $businessId);
+                if ($isCredit) {
+                    $customerQuery->lockForUpdate();
+                }
+                $customer = $customerQuery->find($customerId);
 
                 if ($customer) {
                     $rawDoc = $customer->document ?? $customer->identification_number;
@@ -217,6 +226,7 @@ class SaleService
                         $customerName = $defaultName;
                         $customerDocument = $defaultDoc;
                     } else {
+                        $lockedCustomer = $customer;
                         $customerId = $customer->id;
                         $customerName = $customer->name;
                         $customerDocument = $rawDoc ?? $defaultDoc;
@@ -224,6 +234,10 @@ class SaleService
                 } else {
                     $customerId = null;
                 }
+            }
+
+            if ($isCredit && (! $lockedCustomer || ! $lockedCustomer->is_active)) {
+                throw new InvalidSalePaymentException('Las ventas a crédito requieren seleccionar un cliente registrado activo (prohibido fiar a Consumidor Final).');
             }
 
             if (! $customerName) {
@@ -258,9 +272,9 @@ class SaleService
 
             // Normalize payments (support both 'payments' array and legacy 'payment_method')
             $payments = [];
-            if (!empty($data['payments']) && is_array($data['payments'])) {
+            if (! empty($data['payments']) && is_array($data['payments'])) {
                 $payments = array_values($data['payments']);
-            } elseif (!empty($data['payment_method'])) {
+            } elseif (! $isCredit && ! empty($data['payment_method']) && $data['payment_method'] !== 'credit') {
                 $payments = [
                     [
                         'method' => $data['payment_method'],
@@ -270,7 +284,7 @@ class SaleService
                         'change_given' => $data['payment_method'] === 'cash' ? 0.00 : null,
                     ],
                 ];
-            } else {
+            } elseif (! $isCredit) {
                 $payments = [
                     [
                         'method' => 'cash',
@@ -294,10 +308,17 @@ class SaleService
             }
             unset($p);
 
-            // Authoritative payments validation when total > 0
-            if ($total > 0) {
-                if (count($payments) < 1 || count($payments) > 5) {
-                    throw new InvalidSalePaymentException('Debe especificar entre 1 y 5 líneas de pago.');
+            if ($isCredit) {
+                if ($total <= 0) {
+                    throw new InvalidSalePaymentException('No es posible registrar una venta a crédito con total en cero.');
+                }
+
+                if (empty($data['due_date'])) {
+                    throw new InvalidSalePaymentException('La fecha de vencimiento es obligatoria para ventas a crédito.');
+                }
+
+                if (count($payments) > 5) {
+                    throw new InvalidSalePaymentException('Se permiten máximo 5 líneas para el abono inicial.');
                 }
 
                 $cashLines = array_filter($payments, fn($p) => ($p['method'] ?? '') === 'cash');
@@ -305,27 +326,22 @@ class SaleService
                     throw new InvalidSalePaymentException('Solo se permite una línea de pago en efectivo.');
                 }
 
-                $totalEsperado = round((float) $total, 2);
-                $totalRecibido = 0.0;
-
+                $initialPaid = 0.00;
                 foreach ($payments as $p) {
-                    $amt = $this->parseAmount($p['amount'] ?? 0);
+                    $amt = round($this->parseAmount($p['amount'] ?? 0), 2);
                     if ($amt <= 0) {
-                        throw new InvalidSalePaymentException('Cada línea de pago debe tener un monto mayor a cero.');
+                        throw new InvalidSalePaymentException('Cada línea del abono inicial debe tener un monto mayor a cero.');
                     }
-                    if (!in_array($p['method'] ?? '', ['cash', 'card', 'transfer', 'other'])) {
+                    if (! in_array($p['method'] ?? '', ['cash', 'card', 'transfer', 'other'], true)) {
                         throw new InvalidSalePaymentException("El método de pago '{$p['method']}' es inválido.");
                     }
-                    $totalRecibido += $amt;
+                    $initialPaid = round($initialPaid + $amt, 2);
                 }
 
-                $totalRecibido = round($totalRecibido, 2);
-
-                if (abs($totalRecibido - $totalEsperado) > 0.01) {
-                    throw new InvalidSalePaymentException('La suma de los métodos de pago no coincide con el total de la venta.');
+                if ($initialPaid >= round((float) $total, 2) - 0.01) {
+                    throw new InvalidSalePaymentException('El abono inicial debe ser menor al total de la venta; para pago completo use modalidad Contado.');
                 }
 
-                // Validar efectivo recibido con tolerancia decimal
                 foreach ($cashLines as $cashP) {
                     $cashAmt = $this->parseAmount($cashP['amount'] ?? 0);
                     if (isset($cashP['cash_received']) && $cashP['cash_received'] !== '' && $cashP['cash_received'] !== null) {
@@ -335,13 +351,76 @@ class SaleService
                         }
                     }
                 }
-            }
 
-            // Derivar payment_method para la cabecera de la venta
-            if (count($payments) === 1) {
-                $derivedPaymentMethod = $payments[0]['method'];
+                $balance = round($total - $initialPaid, 2);
+
+                // Validación autoritativa de cupo de crédito (si está configurado en el cliente)
+                if ($lockedCustomer->credit_limit !== null) {
+                    $creditLimit = round((float) $lockedCustomer->credit_limit, 2);
+                    $currentDebt = $lockedCustomer->activeDebt();
+                    if (round($currentDebt + $balance, 2) > $creditLimit + 0.01) {
+                        $availableCredit = max(0.0, round($creditLimit - $currentDebt, 2));
+                        throw new InvalidSalePaymentException(
+                            'El saldo fiado ($' . number_format($balance, 0, ',', '.') . ') supera el cupo de crédito disponible ($' .
+                            number_format($availableCredit, 0, ',', '.') . '). Deuda actual: $' .
+                            number_format($currentDebt, 0, ',', '.') . '.'
+                        );
+                    }
+                }
+
+                $derivedPaymentMethod = 'credit';
+                $paymentStatus = $initialPaid > 0 ? 'partial' : 'pending';
+                $paidAmount = $initialPaid;
+                $dueDate = $data['due_date'];
             } else {
-                $derivedPaymentMethod = 'mixed';
+                // Authoritative payments validation when total > 0 (Contado)
+                if ($total > 0) {
+                    if (count($payments) < 1 || count($payments) > 5) {
+                        throw new InvalidSalePaymentException('Debe especificar entre 1 y 5 líneas de pago.');
+                    }
+
+                    $cashLines = array_filter($payments, fn($p) => ($p['method'] ?? '') === 'cash');
+                    if (count($cashLines) > 1) {
+                        throw new InvalidSalePaymentException('Solo se permite una línea de pago en efectivo.');
+                    }
+
+                    $totalEsperado = round((float) $total, 2);
+                    $totalRecibido = 0.0;
+
+                    foreach ($payments as $p) {
+                        $amt = $this->parseAmount($p['amount'] ?? 0);
+                        if ($amt <= 0) {
+                            throw new InvalidSalePaymentException('Cada línea de pago debe tener un monto mayor a cero.');
+                        }
+                        if (!in_array($p['method'] ?? '', ['cash', 'card', 'transfer', 'other'])) {
+                            throw new InvalidSalePaymentException("El método de pago '{$p['method']}' es inválido.");
+                        }
+                        $totalRecibido += $amt;
+                    }
+
+                    $totalRecibido = round($totalRecibido, 2);
+
+                    if (abs($totalRecibido - $totalEsperado) > 0.01) {
+                        throw new InvalidSalePaymentException('La suma de los métodos de pago no coincide con el total de la venta.');
+                    }
+
+                    // Validar efectivo recibido con tolerancia decimal
+                    foreach ($cashLines as $cashP) {
+                        $cashAmt = $this->parseAmount($cashP['amount'] ?? 0);
+                        if (isset($cashP['cash_received']) && $cashP['cash_received'] !== '' && $cashP['cash_received'] !== null) {
+                            $cashRec = $this->parseAmount($cashP['cash_received']);
+                            if (($cashAmt - $cashRec) > 0.01) {
+                                throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al monto asignado en efectivo.');
+                            }
+                        }
+                    }
+                }
+
+                $derivedPaymentMethod = count($payments) === 1 ? $payments[0]['method'] : 'mixed';
+                $paymentStatus = 'paid';
+                $paidAmount = round((float) $total, 2);
+                $balance = 0.00;
+                $dueDate = null;
             }
 
             // Create sale header
@@ -366,12 +445,17 @@ class SaleService
                 'tax_included' => $taxIncluded,
                 'total' => $total,
                 'payment_method' => $derivedPaymentMethod,
+                'is_credit' => $isCredit,
+                'payment_status' => $paymentStatus,
+                'due_date' => $dueDate,
+                'paid_amount' => $paidAmount,
+                'balance' => $balance,
                 'status' => 'completed',
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            // Create sale_payments rows
-            if ($total > 0) {
+            // Create sale_payments rows (contado o abono inicial en crédito)
+            if ($total > 0 && ! empty($payments)) {
                 foreach ($payments as $p) {
                     $method = $p['method'];
                     $amount = round($this->parseAmount($p['amount'] ?? 0), 2);
@@ -480,6 +564,10 @@ class SaleService
                 return $lockedSale->load(['details.product', 'customer', 'user']);
             }
 
+            if ($lockedSale->is_credit && $lockedSale->creditPayments()->where('status', 'completed')->exists()) {
+                throw new InvalidSalePaymentException('No es posible anular esta factura a crédito porque tiene abonos registrados. Anule primero los abonos asociados desde el módulo de Cartera.');
+            }
+
             $lockedSale->load('details.product');
 
             $business = Business::withoutGlobalScopes()->find($lockedSale->business_id);
@@ -501,7 +589,11 @@ class SaleService
                 }
             }
 
-            $lockedSale->update(['status' => 'cancelled']);
+            $lockedSale->update([
+                'status' => 'cancelled',
+                'balance' => 0.00,
+                'paid_amount' => 0.00,
+            ]);
 
             return $lockedSale->fresh(['details.product', 'customer', 'user']);
         });

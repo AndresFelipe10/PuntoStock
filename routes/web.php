@@ -14,6 +14,7 @@ use App\Http\Controllers\InventoryAlertController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\LegalController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\ReceivableController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\Restaurant\RestaurantOrderController;
 use App\Http\Controllers\Restaurant\RestaurantTableController;
@@ -171,6 +172,17 @@ Route::middleware('auth')->group(function () {
 
         // Cuadre de Caja (Lectura para Administrador y Empleado)
         Route::get('/cash-register', [ReportController::class, 'cashRegister'])->name('reports.cash-register');
+
+        // Cartera y Ventas a Crédito (Solo comercios tipo Retail)
+        Route::middleware('retail')->prefix('receivables')->name('receivables.')->group(function () {
+            Route::get('/', [ReceivableController::class, 'index'])->name('index');
+            Route::get('/customers/{customer}', [ReceivableController::class, 'customer'])->name('customer');
+            Route::post('/{sale}/payments', [ReceivableController::class, 'storePayment'])->name('payments.store');
+            Route::get('/payments/{creditPayment}/print-receipt', [ReceivableController::class, 'printReceipt'])->name('payments.print-receipt');
+            Route::delete('/payments/{creditPayment}', [ReceivableController::class, 'destroyPayment'])
+                ->middleware('role:admin')
+                ->name('payments.destroy');
+        });
 
         // API interna para búsqueda de productos (POS autocomplete)
         Route::get('/api/products/search', ProductSearchController::class)->middleware('throttle:60,1')->name('api.products.search');

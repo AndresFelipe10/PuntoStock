@@ -268,6 +268,35 @@
             </table>
         @endif
 
+        {{-- Estado de Cartera (solo comercios Retail con cartera/abonos) --}}
+        @if (!empty($summary['receivables_summary']))
+            <h3 class="section-title">Estado de Cartera (Cuentas por Cobrar)</h3>
+            <table class="data-table" cellpadding="0" cellspacing="0">
+                <thead>
+                    <tr>
+                        <th>Concepto</th>
+                        <th style="text-align: right;">Valor</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Abonos Recaudados Hoy</strong></td>
+                        <td style="text-align: right; font-weight: 600; color: #15803d;">{{ $summary['receivables_summary']['collected_today_formatted'] }}</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Cartera Pendiente Total</strong></td>
+                        <td style="text-align: right; font-weight: 600; color: #2563eb;">{{ $summary['receivables_summary']['total_active_balance_formatted'] }}</td>
+                    </tr>
+                    @if ($summary['receivables_summary']['overdue_balance'] > 0)
+                        <tr>
+                            <td><strong>Cartera Vencida ({{ $summary['receivables_summary']['overdue_count'] }} fact.)</strong></td>
+                            <td style="text-align: right; font-weight: 600; color: #dc2626;">{{ $summary['receivables_summary']['overdue_balance_formatted'] }}</td>
+                        </tr>
+                    @endif
+                </tbody>
+            </table>
+        @endif
+
         {{-- Conclusión Inteligente del Asistente IA --}}
         <div class="ai-box">
             <div class="ai-box-title">Conclusión Ejecutiva del Asistente IA</div>

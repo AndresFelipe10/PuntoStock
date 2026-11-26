@@ -485,9 +485,14 @@
 <div class="row g-3 mb-4 print-kpi-grid">
     <div class="col-sm-6 col-xl-3">
         <div class="card card-custom p-3 bg-white h-100 border-0 shadow-sm border-start border-4 border-primary">
-            <span class="text-muted small fw-semibold text-uppercase">Total Recaudado (Ventas)</span>
-            <h3 class="fw-bold mb-0 mt-1 text-primary">${{ number_format($total_revenue, 0, ',', '.') }}</h3>
-            <small class="text-muted">{{ $sales_count }} transacciones cobradas</small>
+            <span class="text-muted small fw-semibold text-uppercase">Total Recaudado (Caja)</span>
+            <h3 class="fw-bold mb-0 mt-1 text-primary">${{ number_format($total_collected ?? $total_revenue, 0, ',', '.') }}</h3>
+            <small class="text-muted">
+                {{ $sales_count }} ventas
+                @if(($credit_payments_count ?? 0) > 0)
+                    + {{ $credit_payments_count }} abono(s) (${{ number_format($credit_payments_total ?? 0, 0, ',', '.') }})
+                @endif
+            </small>
         </div>
     </div>
     <div class="col-sm-6 col-xl-3">
@@ -516,6 +521,35 @@
         </div>
     </div>
 </div>
+
+@if(($credit_payments_total ?? 0) > 0 || ($credit_pending_sales ?? 0) > 0)
+    <div class="row g-3 mb-4">
+        <div class="col-md-6">
+            <div class="card card-custom p-3 bg-white h-100 border-0 shadow-sm border-start border-4 border-success">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <span class="text-muted small fw-semibold text-uppercase">Abonos de Cartera Recaudados</span>
+                        <h4 class="fw-bold mb-0 mt-1 text-success">${{ number_format($credit_payments_total ?? 0, 0, ',', '.') }}</h4>
+                        <small class="text-muted">{{ $credit_payments_count ?? 0 }} recibo(s) ABN ingresados en caja</small>
+                    </div>
+                    <i class="bi bi-journal-arrow-down text-success fs-3"></i>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card card-custom p-3 bg-white h-100 border-0 shadow-sm border-start border-4 border-warning">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <span class="text-muted small fw-semibold text-uppercase">Ventas a Crédito (Saldo Fiado)</span>
+                        <h4 class="fw-bold mb-0 mt-1 text-warning-emphasis">${{ number_format($credit_pending_sales ?? 0, 0, ',', '.') }}</h4>
+                        <small class="text-muted"><strong>No suma al efectivo de caja</strong> — enviado a Cartera por cobrar</small>
+                    </div>
+                    <i class="bi bi-hourglass-split text-warning fs-3"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+@endif
 
 @if(($total_tax_iva ?? 0) > 0 || ($total_tax_inc ?? 0) > 0 || $currentBusiness->isVatResponsible())
     @php
@@ -676,9 +710,12 @@
                 </tr>
             </thead>
             <tbody>
+                @php
+                    $collectedDenominator = ($total_collected ?? $total_revenue);
+                @endphp
                 @foreach($by_method as $key => $method)
                     @php
-                        $percentage = $total_revenue > 0 ? round(($method['amount'] / $total_revenue) * 100, 1) : 0;
+                        $percentage = $collectedDenominator > 0 ? round(($method['amount'] / $collectedDenominator) * 100, 1) : 0;
                     @endphp
                     <tr>
                         <td>
@@ -745,14 +782,14 @@
             <tfoot class="table-light">
                 <tr class="fw-bold">
                     <td>TOTAL CUADRE GENERAL</td>
-                    <td class="text-center font-monospace print-nowrap">{{ $sales_count }}</td>
+                    <td class="text-center font-monospace print-nowrap">{{ $sales_count + ($credit_payments_count ?? 0) }}</td>
                     <td class="text-end print-nowrap">100%</td>
                     <td class="text-end font-monospace text-primary fs-5 print-nowrap">
-                        ${{ number_format($total_revenue, 0, ',', '.') }}
+                        ${{ number_format($total_collected ?? $total_revenue, 0, ',', '.') }}
                     </td>
                     <td>
                         <span class="badge bg-success-subtle text-success border border-success-subtle">
-                            <i class="bi bi-check-circle-fill me-1"></i> Balance cuadrado con ventas completadas
+                            <i class="bi bi-check-circle-fill me-1"></i> Recaudo real (contado + abonos)
                         </span>
                     </td>
                 </tr>
@@ -845,8 +882,8 @@
             <p class="small text-muted mb-3">Consolidación de Caja Menor y Caja General (Total Ventas - Total Gastos).</p>
             <div class="list-group list-group-flush mb-3">
                 <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                    <span class="text-dark small"><i class="bi bi-plus-circle text-primary me-1"></i>Total Ventas Recaudadas</span>
-                    <span class="fw-bold font-monospace text-primary fs-6">${{ number_format($total_revenue, 0, ',', '.') }}</span>
+                    <span class="text-dark small"><i class="bi bi-plus-circle text-primary me-1"></i>Total Recaudado en Caja</span>
+                    <span class="fw-bold font-monospace text-primary fs-6">${{ number_format($total_collected ?? $total_revenue, 0, ',', '.') }}</span>
                 </div>
                 <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
                     <span class="text-dark small"><i class="bi bi-dash-circle text-danger me-1"></i>Total Gastos Operativos</span>
@@ -952,6 +989,53 @@
     </div>
 @endif
 
+{{-- Detalle de Abonos de Cartera Recaudados --}}
+@if(isset($credit_payments) && $credit_payments->isNotEmpty())
+    <div class="card card-custom p-4 bg-white border-0 shadow-sm mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div>
+                <h5 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-journal-check text-success me-2"></i>Abonos de Cartera Recaudados
+                </h5>
+                <small class="text-muted">Ingresos recibidos en este período por pagos a facturas a crédito</small>
+            </div>
+            <span class="badge bg-success-subtle text-success font-monospace">
+                {{ $credit_payments->count() }} abono(s) · ${{ number_format($credit_payments_total ?? 0, 0, ',', '.') }}
+            </span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th class="print-nowrap">Recibo</th>
+                        <th class="print-nowrap">Fecha</th>
+                        <th class="print-nowrap">Factura</th>
+                        <th>Cliente</th>
+                        <th class="print-nowrap">Método</th>
+                        <th class="print-nowrap">Cajero</th>
+                        <th class="text-end print-nowrap">Valor</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($credit_payments as $cp)
+                        <tr>
+                            <td class="font-monospace fw-bold print-nowrap">{{ $cp->receipt_number }}</td>
+                            <td class="small print-nowrap">{{ $cp->payment_date->format('d/m/Y H:i') }}</td>
+                            <td class="font-monospace print-nowrap">
+                                <a href="{{ route('sales.show', $cp->sale_id) }}" class="text-decoration-none">{{ $cp->sale?->invoice_number }}</a>
+                            </td>
+                            <td class="small">{{ $cp->customer?->name ?? $cp->sale?->display_customer_name ?? 'N/A' }}</td>
+                            <td class="small print-nowrap">{{ $cp->method_label }}</td>
+                            <td class="small print-nowrap">{{ $cp->user?->name ?? 'N/A' }}</td>
+                            <td class="text-end font-monospace fw-bold text-success print-nowrap">${{ number_format($cp->amount, 0, ',', '.') }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </div>
+@endif
+
 {{-- Detalle Individual de Ventas del Período --}}
 <div class="card card-custom p-4 bg-white border-0 shadow-sm">
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
@@ -1030,7 +1114,11 @@
                                     </div>
                                 @else
                                     <span class="badge bg-light text-dark border font-monospace print-nowrap" style="font-size: 0.78rem;">
-                                        {{ $sale->payment_method_label ?? $sale->payment_method }}: ${{ number_format($sale->total, 0, ',', '.') }}
+                                        @if($sale->is_credit)
+                                            Crédito (Fiado: ${{ number_format($sale->total, 0, ',', '.') }})
+                                        @else
+                                            {{ $sale->payment_method_label ?? $sale->payment_method }}: ${{ number_format($sale->total, 0, ',', '.') }}
+                                        @endif
                                     </span>
                                 @endif
                             </td>

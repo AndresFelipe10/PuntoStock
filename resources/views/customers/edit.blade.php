@@ -103,6 +103,26 @@
                            maxlength="150">
                 </div>
 
+                @if (! ($currentBusiness?->isRestaurant()) && auth()->user()?->isCurrentAdmin())
+                    <div class="mb-3">
+                        <label for="credit_limit" class="form-label small fw-semibold text-secondary">Cupo Máximo de Crédito (COP)</label>
+                        <div class="input-group">
+                            <span class="input-group-text">$</span>
+                            <input type="text"
+                                   class="form-control font-monospace @error('credit_limit') is-invalid @enderror"
+                                   id="credit_limit"
+                                   name="credit_limit"
+                                   data-cop-money="true"
+                                   value="{{ old('credit_limit', $customer->credit_limit !== null ? number_format((float) $customer->credit_limit, 0, ',', '.') : '') }}"
+                                   placeholder="Sin límite">
+                        </div>
+                        <div class="form-text small">Déjalo vacío si no deseas limitar el crédito de este cliente.</div>
+                        @error('credit_limit')
+                            <div class="invalid-feedback d-block">{{ $message }}</div>
+                        @enderror
+                    </div>
+                @endif
+
                 <div class="mb-4 form-check form-switch">
                     <input class="form-check-input" type="checkbox" role="switch" id="is_active" name="is_active" value="1" {{ old('is_active', $customer->is_active ? '1' : '0') == '1' ? 'checked' : '' }}>
                     <label class="form-check-label small fw-semibold text-secondary" for="is_active">Cliente activo</label>

@@ -658,4 +658,163 @@ class AiAssistantAndSummaryTest extends TestCase
         $this->assertSame('tax_summary', $malformedRes->intent);
         $this->assertSame(19500.0, $malformedRes->meta['total_tax_iva']);
     }
+
+    public function test_ai_assistant_answers_receivables_summary_and_top_debtors_with_strict_tenant_isolation(): void
+    {
+        $tz = 'America/Bogota';
+        $today = Carbon::now($tz);
+
+        $retailA = Business::create([
+            'name' => 'Retail Cartera A',
+            'business_type' => 'retail',
+            'is_active' => true,
+        ]);
+        $retailAdminA = User::factory()->create(['email' => 'admin-cartera-a@example.com']);
+        $retailA->users()->attach($retailAdminA->id, [
+            'role_id' => $this->adminRole->id,
+            'is_active' => true,
+        ]);
+
+        $retailB = Business::create([
+            'name' => 'Retail Cartera B',
+            'business_type' => 'retail',
+            'is_active' => true,
+        ]);
+        $retailAdminB = User::factory()->create(['email' => 'admin-cartera-b@example.com']);
+        $retailB->users()->attach($retailAdminB->id, [
+            'role_id' => $this->adminRole->id,
+            'is_active' => true,
+        ]);
+
+        $cust1 = \App\Models\Customer::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'name' => 'Deudor Mayor',
+            'document' => '1144000001',
+            'phone' => '3151112233',
+            'is_active' => true,
+        ]);
+
+        $cust2 = \App\Models\Customer::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'name' => 'Deudor Menor',
+            'document' => '1144000002',
+            'phone' => '3164445566',
+            'is_active' => true,
+        ]);
+
+        $custOther = \App\Models\Customer::withoutGlobalScopes()->create([
+            'business_id' => $retailB->id,
+            'name' => 'Deudor Secreto Otro Tenant',
+            'document' => '1144999999',
+            'is_active' => true,
+        ]);
+
+        // Factura vencida en A: $180.000
+        Sale::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'user_id' => $retailAdminA->id,
+            'customer_id' => $cust1->id,
+            'customer_name' => $cust1->name,
+            'customer_document' => $cust1->document,
+            'invoice_number' => 'VTA-CAR-001',
+            'status' => 'completed',
+            'is_credit' => true,
+            'payment_method' => 'credit',
+            'payment_status' => 'pending',
+            'due_date' => $today->copy()->subDays(3)->toDateString(),
+            'total' => 180000,
+            'paid_amount' => 0,
+            'balance' => 180000,
+            'sale_date' => $today->copy()->subDays(18),
+        ]);
+
+        // Factura vigente en A: $70.000 + abono $30.000
+        $sale2 = Sale::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'user_id' => $retailAdminA->id,
+            'customer_id' => $cust2->id,
+            'customer_name' => $cust2->name,
+            'customer_document' => $cust2->document,
+            'invoice_number' => 'VTA-CAR-002',
+            'status' => 'completed',
+            'is_credit' => true,
+            'payment_method' => 'credit',
+            'payment_status' => 'partial',
+            'due_date' => $today->copy()->addDays(10)->toDateString(),
+            'total' => 100000,
+            'paid_amount' => 30000,
+            'balance' => 70000,
+            'sale_date' => $today->copy()->subDays(2),
+        ]);
+
+        \App\Models\CreditPayment::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'sale_id' => $sale2->id,
+            'customer_id' => $cust2->id,
+            'user_id' => $retailAdminA->id,
+            'receipt_number' => 'ABN-202611-0001',
+            'method' => 'cash',
+            'amount' => 30000,
+            'payment_date' => $today,
+            'status' => 'completed',
+        ]);
+
+        // Venta a crédito millonaria en Tenant B (no debe filtrarse a Tenant A)
+        Sale::withoutGlobalScopes()->create([
+            'business_id' => $retailB->id,
+            'user_id' => $retailAdminB->id,
+            'customer_id' => $custOther->id,
+            'customer_name' => $custOther->name,
+            'customer_document' => $custOther->document,
+            'invoice_number' => 'VTA-OTRO-999',
+            'status' => 'completed',
+            'is_credit' => true,
+            'payment_method' => 'credit',
+            'payment_status' => 'pending',
+            'due_date' => $today->copy()->subDays(5)->toDateString(),
+            'total' => 5000000,
+            'paid_amount' => 0,
+            'balance' => 5000000,
+            'sale_date' => $today->copy()->subDays(10),
+        ]);
+
+        // 1. Consulta de resumen de cartera
+        $resSummary = $this->actingAs($retailAdminA)
+            ->withSession(['current_business_id' => $retailA->id])
+            ->postJson(route('ai.ask'), [
+                'query' => '¿Cuánto tengo en cartera vencida?',
+            ]);
+
+        $resSummary->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('intent', AiIntent::RECEIVABLES_SUMMARY)
+            ->assertJsonPath('meta.total_active_balance', 250000)
+            ->assertJsonPath('meta.overdue_balance', 180000)
+            ->assertJsonPath('meta.collected_this_month', 30000);
+        $this->assertStringNotContainsString('5.000.000', $resSummary->json('summary'));
+
+        // 2. Consulta de mayores deudores
+        $resDebtors = $this->actingAs($retailAdminA)
+            ->withSession(['current_business_id' => $retailA->id])
+            ->postJson(route('ai.ask'), [
+                'query' => '¿Qué clientes me deben más dinero?',
+            ]);
+
+        $resDebtors->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('intent', AiIntent::TOP_DEBTORS)
+            ->assertJsonPath('meta.debtors_count', 2);
+
+        $data = $resDebtors->json('data');
+        $this->assertSame('Deudor Mayor', $data[0]['CLIENTE']);
+        $this->assertSame('Vencida', $data[0]['ESTADO']);
+        $this->assertSame('Deudor Menor', $data[1]['CLIENTE']);
+        $this->assertStringNotContainsString('Deudor Secreto Otro Tenant', $resDebtors->json('summary'));
+
+        // 3. Resiliencia ante filtros malformados en ReceivableAiTools
+        $tools = app(\App\AI\Tools\ReceivableAiTools::class);
+        $malformed = $tools->topDebtors($retailA->id, ['limit' => 'not-an-int']);
+        $this->assertSame('top_debtors', $malformed->intent);
+        $this->assertSame(2, $malformed->meta['debtors_count']);
+    }
 }

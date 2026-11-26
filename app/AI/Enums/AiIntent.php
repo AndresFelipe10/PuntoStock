@@ -24,6 +24,8 @@ class AiIntent
     public const RAW_MATERIAL_COSTS = 'raw_material_costs';
     public const RECIPE_COSTS = 'recipe_costs';
     public const TAX_SUMMARY = 'tax_summary';
+    public const RECEIVABLES_SUMMARY = 'receivables_summary';
+    public const TOP_DEBTORS = 'top_debtors';
 
     /**
      * Complete immutable whitelist of authorized intents.
@@ -49,6 +51,8 @@ class AiIntent
         self::RAW_MATERIAL_COSTS,
         self::RECIPE_COSTS,
         self::TAX_SUMMARY,
+        self::RECEIVABLES_SUMMARY,
+        self::TOP_DEBTORS,
     ];
 
     /**
@@ -295,6 +299,27 @@ class AiIntent
                         'date_to' => [
                             'type' => 'STRING',
                             'description' => 'Fecha final opcional YYYY-MM-DD',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'name' => self::RECEIVABLES_SUMMARY,
+                'description' => 'Consultar el resumen de cartera (cuentas por cobrar): saldo activo total, cartera vencida, facturas por vencer en 7 días y abonos recaudados este mes.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => (object) [],
+                ],
+            ],
+            [
+                'name' => self::TOP_DEBTORS,
+                'description' => 'Listar los clientes con mayor saldo pendiente en cartera, teléfono, facturas pendientes y estado de vencimiento.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'limit' => [
+                            'type' => 'INTEGER',
+                            'description' => 'Cantidad máxima de clientes deudores a listar (por defecto 10)',
                         ],
                     ],
                 ],

@@ -67,6 +67,7 @@
                     <option value="card" {{ ($selectedPaymentMethod ?? '') === 'card' ? 'selected' : '' }}>Tarjeta</option>
                     <option value="other" {{ ($selectedPaymentMethod ?? '') === 'other' ? 'selected' : '' }}>Otro</option>
                     <option value="mixed" {{ ($selectedPaymentMethod ?? '') === 'mixed' ? 'selected' : '' }}>Mixto</option>
+                    <option value="credit" {{ ($selectedPaymentMethod ?? '') === 'credit' ? 'selected' : '' }}>Crédito</option>
                 </select>
             </div>
             <div class="col-md-1">
@@ -207,6 +208,11 @@
                                         <i class="bi bi-wallet2 me-1"></i> Mixto
                                     </span>
                                     @break
+                                @case('credit')
+                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill">
+                                        <i class="bi bi-journal-check me-1"></i> Crédito
+                                    </span>
+                                    @break
                                 @default
                                     <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill">
                                         <i class="bi bi-three-dots me-1"></i> Otro
@@ -301,6 +307,11 @@
                             @case('mixed')
                                 <span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill">
                                     <i class="bi bi-wallet2 me-1"></i> Mixto
+                                </span>
+                                @break
+                            @case('credit')
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill">
+                                    <i class="bi bi-journal-check me-1"></i> Crédito
                                 </span>
                                 @break
                             @default

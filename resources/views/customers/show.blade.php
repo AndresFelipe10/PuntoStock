@@ -60,6 +60,54 @@
                 </li>
             </ul>
         </div>
+
+        @if (!empty($creditSummary))
+            <div class="card card-custom p-4 bg-white mb-4 border-start border-4 {{ $creditSummary['active_debt'] > 0 ? 'border-warning' : 'border-success' }}">
+                <h6 class="fw-bold mb-3 border-bottom pb-2">
+                    <i class="bi bi-journal-text text-primary me-1"></i> Resumen de Cartera del Cliente
+                </h6>
+                <div class="d-flex justify-content-between mb-2">
+                    <span class="text-muted small">Saldo Pendiente Total</span>
+                    <span class="fw-bold font-monospace {{ $creditSummary['active_debt'] > 0 ? 'text-danger' : 'text-success' }}">
+                        ${{ number_format($creditSummary['active_debt'], 0, ',', '.') }}
+                    </span>
+                </div>
+                <div class="d-flex justify-content-between mb-2">
+                    <span class="text-muted small">Facturas Pendientes</span>
+                    <span class="fw-semibold">
+                        {{ $creditSummary['pending_count'] }}
+                        @if ($creditSummary['overdue_count'] > 0)
+                            <span class="badge bg-danger-subtle text-danger rounded-pill ms-1">{{ $creditSummary['overdue_count'] }} vencida(s)</span>
+                        @endif
+                    </span>
+                </div>
+                <div class="d-flex justify-content-between mb-3">
+                    <span class="text-muted small">Cupo Disponible</span>
+                    <span class="fw-semibold font-monospace">
+                        @if ($customer->credit_limit !== null)
+                            ${{ number_format(max(0, (float) $customer->credit_limit - $creditSummary['active_debt']), 0, ',', '.') }}
+                            <small class="text-muted">/ ${{ number_format($customer->credit_limit, 0, ',', '.') }}</small>
+                        @else
+                            Sin límite
+                        @endif
+                    </span>
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <a href="{{ route('receivables.customer', $customer) }}" class="btn btn-sm btn-primary rounded-pill flex-grow-1 fw-semibold">
+                        <i class="bi bi-wallet2 me-1"></i> Estado de Cuenta / Abonar
+                    </a>
+                    @if ($creditSummary['whatsapp_url'])
+                        <a href="{{ $creditSummary['whatsapp_url'] }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-success rounded-pill" title="Recordatorio por WhatsApp">
+                            <i class="bi bi-whatsapp"></i>
+                        </a>
+                    @elseif ($creditSummary['active_debt'] > 0)
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill opacity-50" disabled title="Agrega un teléfono válido al cliente para enviar por WhatsApp">
+                            <i class="bi bi-whatsapp"></i>
+                        </button>
+                    @endif
+                </div>
+            </div>
+        @endif
     </div>
 
     <!-- Historial de Compras -->

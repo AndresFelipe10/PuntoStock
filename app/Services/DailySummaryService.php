@@ -4,10 +4,12 @@ namespace App\Services;
 
 use App\Enums\PaymentMethod;
 use App\Models\Business;
+use App\Models\CreditPayment;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleDetail;
 use App\Models\SalePayment;
+use App\Services\Sales\CreditService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -151,6 +153,29 @@ class DailySummaryService
             })
             ->toArray();
 
+        // 6.5 Resumen de Cartera (solo comercios Retail con cartera activa o abonos del día)
+        $receivablesSummary = null;
+        if (! $business->isRestaurant()) {
+            $creditCollectedToday = round((float) CreditPayment::withoutGlobalScopes()
+                ->where('business_id', $business->id)
+                ->where('status', 'completed')
+                ->whereBetween('payment_date', [$targetStart, $targetEnd])
+                ->sum('amount'), 2);
+
+            $portfolio = app(CreditService::class)->getPortfolioSummary($business->id);
+            if ($creditCollectedToday > 0 || $portfolio['total_active_balance'] > 0) {
+                $receivablesSummary = [
+                    'collected_today' => $creditCollectedToday,
+                    'collected_today_formatted' => '$' . number_format($creditCollectedToday, 0, ',', '.'),
+                    'total_active_balance' => $portfolio['total_active_balance'],
+                    'total_active_balance_formatted' => '$' . number_format($portfolio['total_active_balance'], 0, ',', '.'),
+                    'overdue_balance' => $portfolio['overdue_balance'],
+                    'overdue_balance_formatted' => '$' . number_format($portfolio['overdue_balance'], 0, ',', '.'),
+                    'overdue_count' => $portfolio['overdue_count'],
+                ];
+            }
+        }
+
         // 7. Conclusión Ejecutiva del Asistente IA
         $aiConclusion = $this->generateAiConclusion(
             businessName: $business->name,
@@ -181,6 +206,7 @@ class DailySummaryService
             'top_products' => $topProducts,
             'critical_stock' => $criticalStock,
             'critical_stock_count' => count($criticalStock),
+            'receivables_summary' => $receivablesSummary,
             'ai_conclusion' => $aiConclusion,
         ];
     }
