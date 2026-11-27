@@ -189,6 +189,7 @@ class SaleController extends Controller
             'user',
             'payments',
             'creditPayments.user',
+            'creditPayments.lines',
             'returns.items.product',
             'returns.exchangeItems.product',
             'returns.payments',
@@ -215,7 +216,7 @@ class SaleController extends Controller
         Gate::authorize('view', $sale);
         abort_if($sale->business_id !== (int) session('current_business_id'), 403);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'restaurantOrder', 'business']);
+        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'creditPayments.lines', 'restaurantOrder', 'business']);
         $business = Business::findOrFail(session('current_business_id'));
 
         return view('sales.print-invoice', [
@@ -232,7 +233,7 @@ class SaleController extends Controller
         Gate::authorize('view', $sale);
         abort_if($sale->business_id !== (int) session('current_business_id'), 403);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'restaurantOrder', 'business']);
+        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'creditPayments.lines', 'restaurantOrder', 'business']);
         $business = Business::findOrFail(session('current_business_id'));
 
         return view('sales.print-receipt', [

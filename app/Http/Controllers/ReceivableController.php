@@ -10,6 +10,7 @@ use App\Models\Customer;
 use App\Models\Sale;
 use App\Services\Sales\CreditService;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -37,7 +38,7 @@ class ReceivableController extends Controller
 
         $summary = $this->creditService->getPortfolioSummary($businessId);
 
-        $query = Sale::with(['customer', 'user', 'creditPayments' => fn ($q) => $q->where('status', 'completed')->latest('payment_date')])
+        $query = Sale::with(['customer', 'user', 'creditPayments' => fn ($q) => $q->where('status', 'completed')->with('lines')->latest('payment_date')])
             ->where('status', 'completed')
             ->where('is_credit', true);
 
@@ -141,7 +142,7 @@ class ReceivableController extends Controller
 
         $business = Business::findOrFail($businessId);
 
-        $creditSales = Sale::with(['user', 'creditPayments.user'])
+        $creditSales = Sale::with(['user', 'creditPayments.user', 'creditPayments.lines'])
             ->where('customer_id', $customer->id)
             ->where('status', 'completed')
             ->where('is_credit', true)
@@ -152,7 +153,7 @@ class ReceivableController extends Controller
         $totalBalance = round((float) $pendingSales->sum('balance'), 2);
         $overdueBalance = round((float) $pendingSales->filter(fn ($s) => $s->isOverdue())->sum('balance'), 2);
 
-        $creditPayments = CreditPayment::with(['sale', 'user'])
+        $creditPayments = CreditPayment::with(['sale', 'user', 'lines'])
             ->where('customer_id', $customer->id)
             ->orderByDesc('payment_date')
             ->orderByDesc('id')
@@ -184,7 +185,7 @@ class ReceivableController extends Controller
     /**
      * Registra un nuevo abono sobre una factura a crédito.
      */
-    public function storePayment(StoreCreditPaymentRequest $request, Sale $sale): RedirectResponse
+    public function storePayment(StoreCreditPaymentRequest $request, Sale $sale): RedirectResponse|JsonResponse
     {
         $businessId = (int) session('current_business_id');
         abort_if($sale->business_id !== $businessId, 403);
@@ -192,6 +193,13 @@ class ReceivableController extends Controller
         try {
             $payment = $this->creditService->registerPayment($sale, $request->validated(), $request->user());
         } catch (InvalidSalePaymentException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['amount' => [$e->getMessage()]],
+                ], 422);
+            }
+
             return redirect()->back()
                 ->withInput()
                 ->with('error', $e->getMessage());
@@ -201,6 +209,15 @@ class ReceivableController extends Controller
         $msg = (float) $sale->balance <= 0
             ? "Abono {$payment->receipt_number} registrado por $" . number_format($payment->amount, 0, ',', '.') . ". Factura {$sale->invoice_number} saldada."
             : "Abono {$payment->receipt_number} registrado por $" . number_format($payment->amount, 0, ',', '.') . ". Saldo restante: $" . number_format($sale->balance, 0, ',', '.') . '.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => $msg,
+                'credit_payment_id' => $payment->id,
+                'receipt_number' => $payment->receipt_number,
+                'balance' => (float) $sale->balance,
+            ]);
+        }
 
         return redirect()->back()
             ->with('status', $msg)
@@ -215,7 +232,7 @@ class ReceivableController extends Controller
         $businessId = (int) session('current_business_id');
         abort_if($creditPayment->business_id !== $businessId, 403);
 
-        $creditPayment->load(['sale.customer', 'sale.business', 'customer', 'user']);
+        $creditPayment->load(['sale.customer', 'sale.business', 'customer', 'user', 'lines']);
         $business = Business::findOrFail($businessId);
 
         // Calcular saldo previo antes de este abono si el abono está activo

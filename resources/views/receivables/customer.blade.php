@@ -184,11 +184,8 @@
                         <td class="font-monospace">
                             <a href="{{ route('sales.show', $cp->sale_id) }}" class="text-decoration-none">{{ $cp->sale?->invoice_number }}</a>
                         </td>
-                        <td>
-                            {{ $cp->method_label }}
-                            @if ($cp->reference)
-                                <small class="text-muted d-block">{{ $cp->reference }}</small>
-                            @endif
+                        <td class="small">
+                            {{ $cp->paymentSummaryLabel() }}
                         </td>
                         <td class="small">{{ $cp->user?->name ?? 'N/A' }}</td>
                         <td class="text-end font-monospace fw-bold {{ $cp->status === 'cancelled' ? 'text-muted text-decoration-line-through' : 'text-success' }}">

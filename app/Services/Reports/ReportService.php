@@ -659,7 +659,7 @@ class ReportService
         $creditPaymentQuery = CreditPayment::where('business_id', $businessId)
             ->where('status', 'completed')
             ->whereBetween('payment_date', [$dateFrom, $dateTo])
-            ->with(['sale', 'customer', 'user']);
+            ->with(['sale', 'customer', 'user', 'lines']);
 
         if (!empty($filters['user_id'])) {
             $creditPaymentQuery->where('user_id', (int) $filters['user_id']);
@@ -669,26 +669,53 @@ class ReportService
         $creditPaymentsTotal = 0.00;
 
         foreach ($creditPayments as $cp) {
-            $m = $cp->method instanceof \App\Enums\PaymentMethod ? $cp->method->value : (string) $cp->method;
-            if (!isset($byMethod[$m])) {
-                $byMethod[$m] = [
-                    'name' => ucfirst($m),
-                    'icon' => 'bi-credit-card-2-front',
-                    'color' => 'secondary',
-                    'amount' => 0.00,
-                    'transactions_count' => 0,
-                ];
-            }
-            $amt = (float) $cp->amount;
-            $byMethod[$m]['amount'] += $amt;
-            $byMethod[$m]['transactions_count']++;
-            $creditPaymentsTotal = round($creditPaymentsTotal + $amt, 2);
+            $creditPaymentsTotal = round($creditPaymentsTotal + (float) $cp->amount, 2);
 
-            if ($m === 'cash') {
-                $rec = $cp->cash_received !== null ? (float) $cp->cash_received : $amt;
-                $chg = $cp->change_given !== null ? (float) $cp->change_given : 0.0;
-                $byMethod['cash']['nominal_received'] += $rec;
-                $byMethod['cash']['change_given'] += $chg;
+            if ($cp->lines->isNotEmpty()) {
+                foreach ($cp->lines as $line) {
+                    $m = $line->method instanceof \App\Enums\PaymentMethod ? $line->method->value : (string) $line->method;
+                    if (!isset($byMethod[$m])) {
+                        $byMethod[$m] = [
+                            'name' => ucfirst($m),
+                            'icon' => 'bi-credit-card-2-front',
+                            'color' => 'secondary',
+                            'amount' => 0.00,
+                            'transactions_count' => 0,
+                        ];
+                    }
+                    $lineAmt = (float) $line->amount;
+                    $byMethod[$m]['amount'] += $lineAmt;
+                    $byMethod[$m]['transactions_count']++;
+
+                    if ($m === 'cash') {
+                        $rec = $line->cash_received !== null ? (float) $line->cash_received : $lineAmt;
+                        $chg = $line->change_given !== null ? (float) $line->change_given : 0.0;
+                        $byMethod['cash']['nominal_received'] += $rec;
+                        $byMethod['cash']['change_given'] += $chg;
+                    }
+                }
+            } else {
+                // Fallback retroactivo para abonos históricos sin filas en credit_payment_lines
+                $m = $cp->method instanceof \App\Enums\PaymentMethod ? $cp->method->value : (string) $cp->method;
+                if (!isset($byMethod[$m])) {
+                    $byMethod[$m] = [
+                        'name' => ucfirst($m),
+                        'icon' => 'bi-credit-card-2-front',
+                        'color' => 'secondary',
+                        'amount' => 0.00,
+                        'transactions_count' => 0,
+                    ];
+                }
+                $amt = (float) $cp->amount;
+                $byMethod[$m]['amount'] += $amt;
+                $byMethod[$m]['transactions_count']++;
+
+                if ($m === 'cash') {
+                    $rec = $cp->cash_received !== null ? (float) $cp->cash_received : $amt;
+                    $chg = $cp->change_given !== null ? (float) $cp->change_given : 0.0;
+                    $byMethod['cash']['nominal_received'] += $rec;
+                    $byMethod['cash']['change_given'] += $chg;
+                }
             }
         }
 
@@ -1133,7 +1160,7 @@ class ReportService
                     $cp->payment_date->format('Y-m-d H:i'),
                     $cp->sale?->invoice_number ?? 'N/A',
                     $cp->customer?->name ?? $cp->sale?->display_customer_name ?? 'N/A',
-                    $cp->method_label,
+                    $cp->paymentSummaryLabel(),
                     $cp->user?->name ?? 'N/A',
                     $cp->amount,
                 ];

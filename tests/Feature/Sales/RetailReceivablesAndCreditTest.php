@@ -5,6 +5,7 @@ namespace Tests\Feature\Sales;
 use App\Mail\DailyBusinessSummaryMail;
 use App\Models\Business;
 use App\Models\CreditPayment;
+use App\Models\CreditPaymentLine;
 use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\Product;
@@ -225,7 +226,7 @@ class RetailReceivablesAndCreditTest extends TestCase
         $cp1 = CreditPayment::withoutGlobalScopes()->orderBy('id')->firstOrFail();
         $this->assertStringStartsWith('ABN-', $cp1->receipt_number);
         $this->assertStringEndsWith('-0001', $cp1->receipt_number);
-        $this->assertSame('transfer', $cp1->method->value);
+        $this->assertSame('transfer', $cp1->method);
         $this->assertSame('Nequi', $cp1->reference);
         $this->assertEquals(110000.0, (float) $sale->paid_amount);
         $this->assertEquals(90000.0, (float) $sale->balance);
@@ -672,5 +673,280 @@ class RetailReceivablesAndCreditTest extends TestCase
         $cfSale = Sale::withoutGlobalScopes()->whereNull('customer_id')->latest('id')->firstOrFail();
         $this->assertSame('CONSUMIDOR FINAL', $cfSale->getRawOriginal('customer_name'));
         $this->assertSame('222222222222', $cfSale->getRawOriginal('customer_document'));
+    }
+
+    public function test_credit_payment_with_mixed_methods_persists_lines_updates_balance_cash_register_and_renders_80mm_receipt(): void
+    {
+        $this->retailBusiness->update(['tax_enabled' => false]);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Taladro Percutor',
+            'sku' => 'TAL-100',
+            'sale_price' => 100000,
+            'cost_price' => 55000,
+            'stock' => 10,
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Carlos Méndez',
+            'document' => '1130654321',
+            'is_active' => true,
+        ]);
+
+        $saleDate = Carbon::now('America/Bogota')->subDays(3);
+        $sale = app(\App\Services\Sales\SaleService::class)->processSale([
+            'sale_date' => $saleDate->format('Y-m-d H:i:s'),
+            'customer_id' => $customer->id,
+            'discount_percentage' => 0,
+            'is_credit' => true,
+            'due_date' => Carbon::now('America/Bogota')->addDays(15)->toDateString(),
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+            'payments' => [['method' => 'cash', 'amount' => 50000, 'cash_received' => 50000]],
+        ], $this->retailBusiness->id, $this->retailAdmin->id);
+
+        $this->assertEquals(50000.0, (float) $sale->balance);
+
+        // Registrar abono mixto hoy ($25.000 = $15.000 efectivo recibiendo $20.000 + $10.000 Nequi)
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('receivables.payments.store', $sale), [
+                'amount' => 25000,
+                'payments' => [
+                    ['method' => 'cash', 'amount' => 15000, 'cash_received' => 20000],
+                    ['method' => 'nequi', 'amount' => 10000],
+                ],
+                'notes' => 'Abono combinado efectivo y Nequi',
+            ])
+            ->assertRedirect();
+
+        $cp = CreditPayment::withoutGlobalScopes()->with('lines')->latest('id')->firstOrFail();
+        $this->assertEquals(25000.0, (float) $cp->amount);
+        $this->assertSame('mixed', $cp->method);
+        $this->assertEquals(20000.0, (float) $cp->cash_received);
+        $this->assertEquals(5000.0, (float) $cp->change_given);
+        $this->assertCount(2, $cp->lines);
+
+        $cashLine = $cp->lines->first(fn ($l) => $l->method->value === 'cash');
+        $transferLine = $cp->lines->first(fn ($l) => $l->method->value === 'transfer');
+        $this->assertNotNull($cashLine);
+        $this->assertNotNull($transferLine);
+        $this->assertEquals(15000.0, (float) $cashLine->amount);
+        $this->assertEquals(20000.0, (float) $cashLine->cash_received);
+        $this->assertEquals(5000.0, (float) $cashLine->change_given);
+        $this->assertEquals(10000.0, (float) $transferLine->amount);
+        $this->assertSame('Nequi', $transferLine->reference);
+        $this->assertNull($transferLine->cash_received);
+        $this->assertNull($transferLine->change_given);
+
+        $sale->refresh();
+        $this->assertEquals(75000.0, (float) $sale->paid_amount);
+        $this->assertEquals(25000.0, (float) $sale->balance);
+        $this->assertSame('partial', $sale->payment_status);
+
+        // Cuadre de Caja del día del abono: +$15.000 efectivo en gaveta, +$10.000 digital, $25.000 abonos
+        $todayStr = Carbon::now('America/Bogota')->toDateString();
+        $reportToday = app(ReportService::class)->getCashRegisterReport($this->retailBusiness->id, [
+            'period_type' => 'daily',
+            'date' => $todayStr,
+        ]);
+
+        $this->assertEquals(25000.0, (float) $reportToday['credit_payments_total']);
+        $this->assertEquals(15000.0, (float) $reportToday['net_cash_in_drawer']);
+        $this->assertEquals(10000.0, (float) $reportToday['net_digital_money']);
+        $this->assertEquals(15000.0, (float) $reportToday['by_method']['cash']['amount']);
+        $this->assertEquals(10000.0, (float) $reportToday['by_method']['transfer']['amount']);
+        $this->assertEquals(20000.0, (float) $reportToday['by_method']['cash']['nominal_received']);
+        $this->assertEquals(5000.0, (float) $reportToday['by_method']['cash']['change_given']);
+
+        // Comprobante 80mm, vista de venta, estado de cuenta de cliente y Cuadre de Caja muestran el desglose mixto
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('receivables.payments.print-receipt', $cp))
+            ->assertOk()
+            ->assertSee($cp->receipt_number)
+            ->assertSee('DETALLE DE PAGO (MIXTO)')
+            ->assertSee('Efectivo:')
+            ->assertSee('$15.000')
+            ->assertSee('Transferencia (Nequi):')
+            ->assertSee('$10.000')
+            ->assertSee('$20.000')
+            ->assertSee('$5.000');
+
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('sales.show', $sale))
+            ->assertOk()
+            ->assertSee('Mixto');
+
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('receivables.customer', $customer))
+            ->assertOk()
+            ->assertSee('Mixto');
+
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('reports.cash-register', ['date' => $todayStr]))
+            ->assertOk()
+            ->assertSee('Mixto');
+
+        // Al anular ese abono mixto como admin, el saldo regresa a $50.000 y ambas líneas desaparecen del Cuadre
+        $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->delete(route('receivables.payments.destroy', $cp))
+            ->assertRedirect();
+
+        $sale->refresh();
+        $this->assertEquals(50000.0, (float) $sale->balance);
+        $this->assertEquals(50000.0, (float) $sale->paid_amount);
+
+        $reportAfterCancel = app(ReportService::class)->getCashRegisterReport($this->retailBusiness->id, [
+            'period_type' => 'daily',
+            'date' => $todayStr,
+        ]);
+        $this->assertEquals(0.0, (float) $reportAfterCancel['credit_payments_total']);
+        $this->assertEquals(0.0, (float) $reportAfterCancel['net_cash_in_drawer']);
+        $this->assertEquals(0.0, (float) $reportAfterCancel['net_digital_money']);
+    }
+
+    public function test_mixed_credit_payment_rejects_mismatched_totals_duplicate_cash_lines_excess_balance_and_strips_cash_received_on_transfer(): void
+    {
+        $this->retailBusiness->update(['tax_enabled' => false]);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Pulidora Angular',
+            'sku' => 'PUL-200',
+            'sale_price' => 80000,
+            'cost_price' => 45000,
+            'stock' => 10,
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'María Fernanda',
+            'document' => '66889900',
+            'is_active' => true,
+        ]);
+
+        $sale = app(\App\Services\Sales\SaleService::class)->processSale([
+            'sale_date' => Carbon::now('America/Bogota')->format('Y-m-d H:i:s'),
+            'customer_id' => $customer->id,
+            'discount_percentage' => 0,
+            'is_credit' => true,
+            'due_date' => Carbon::now('America/Bogota')->addDays(10)->toDateString(),
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ], $this->retailBusiness->id, $this->retailAdmin->id);
+
+        // 1. Suma de payments no coincide con amount global
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->postJson(route('receivables.payments.store', $sale), [
+                'amount' => 50000,
+                'payments' => [
+                    ['method' => 'cash', 'amount' => 20000],
+                    ['method' => 'transfer', 'amount' => 10000],
+                ],
+            ])
+            ->assertStatus(422);
+
+        // 2. Más de una línea en efectivo
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->postJson(route('receivables.payments.store', $sale), [
+                'amount' => 40000,
+                'payments' => [
+                    ['method' => 'cash', 'amount' => 20000],
+                    ['method' => 'cash', 'amount' => 20000],
+                ],
+            ])
+            ->assertStatus(422);
+
+        // 3. Abono mixto supera el saldo pendiente ($80.000)
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->postJson(route('receivables.payments.store', $sale), [
+                'amount' => 90000,
+                'payments' => [
+                    ['method' => 'cash', 'amount' => 50000],
+                    ['method' => 'transfer', 'amount' => 40000],
+                ],
+            ])
+            ->assertStatus(422);
+
+        $this->assertSame(0, CreditPayment::withoutGlobalScopes()->count());
+
+        // 4. Transferencia con cash_received residual=5000 -> se acepta normalizada y limpia cash_received a null
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('receivables.payments.store', $sale), [
+                'amount' => 30000,
+                'payments' => [
+                    ['method' => 'daviplata', 'amount' => 30000, 'cash_received' => 5000],
+                ],
+            ])
+            ->assertRedirect();
+
+        $cp = CreditPayment::withoutGlobalScopes()->with('lines')->latest('id')->firstOrFail();
+        $this->assertSame('transfer', $cp->method);
+        $this->assertNull($cp->cash_received);
+        $this->assertNull($cp->change_given);
+        $line = $cp->lines->first();
+        $this->assertNotNull($line);
+        $this->assertSame('transfer', $line->method->value);
+        $this->assertSame('Daviplata', $line->reference);
+        $this->assertNull($line->cash_received);
+        $this->assertNull($line->change_given);
+    }
+
+    public function test_abono_modal_renders_mixed_payment_controls_in_receivables_and_sale_show(): void
+    {
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Lijadora Orbital',
+            'sku' => 'LIJ-300',
+            'sale_price' => 70000,
+            'cost_price' => 40000,
+            'stock' => 5,
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Andrés Felipe',
+            'document' => '1005554433',
+            'is_active' => true,
+        ]);
+
+        $sale = app(\App\Services\Sales\SaleService::class)->processSale([
+            'sale_date' => Carbon::now('America/Bogota')->format('Y-m-d H:i:s'),
+            'customer_id' => $customer->id,
+            'discount_percentage' => 0,
+            'is_credit' => true,
+            'due_date' => Carbon::now('America/Bogota')->addDays(7)->toDateString(),
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ], $this->retailBusiness->id, $this->retailAdmin->id);
+
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('receivables.index'))
+            ->assertOk()
+            ->assertSee('Medios de Pago del Abono')
+            ->assertSee('btnAddAbonoPayment')
+            ->assertSee('abonoPaymentLinesContainer')
+            ->assertSee('btnSaveAbono');
+
+        $this->actingAs($this->retailEmployee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('sales.show', $sale))
+            ->assertOk()
+            ->assertSee('Medios de Pago del Abono')
+            ->assertSee('btnAddAbonoPayment')
+            ->assertSee('abonoPaymentLinesContainer')
+            ->assertSee('btnSaveAbono');
     }
 }

@@ -5,6 +5,7 @@ namespace App\Services\Sales;
 use App\Exceptions\Sales\InvalidSalePaymentException;
 use App\Models\Business;
 use App\Models\CreditPayment;
+use App\Models\CreditPaymentLine;
 use App\Models\Customer;
 use App\Models\Sale;
 use App\Models\User;
@@ -64,14 +65,32 @@ class CreditService
                 throw new InvalidSalePaymentException('Esta factura a crédito ya se encuentra completamente saldada.');
             }
 
-            $amount = round($this->parseAmount($data['amount'] ?? 0), 2);
+            $normalizedLines = $this->normalizePaymentLines($data);
+            $amount = round((float) collect($normalizedLines)->sum('amount'), 2);
+
+            if (isset($data['amount']) && $data['amount'] !== '' && $data['amount'] !== null && ! empty($data['payments'])) {
+                $explicitAmount = round($this->parseAmount($data['amount']), 2);
+                if (abs($amount - $explicitAmount) > 0.01) {
+                    throw new InvalidSalePaymentException('La suma de los medios de pago no coincide con el valor total del abono.');
+                }
+            }
+
             if ($amount <= 0) {
                 throw new InvalidSalePaymentException('El monto del abono debe ser mayor a cero.');
             }
 
             if ($amount > $currentBalance) {
                 if (($amount - $currentBalance) <= 0.01) {
+                    $diff = round($amount - $currentBalance, 2);
                     $amount = $currentBalance;
+                    $lastIdx = count($normalizedLines) - 1;
+                    $normalizedLines[$lastIdx]['amount'] = max(0.01, round($normalizedLines[$lastIdx]['amount'] - $diff, 2));
+                    if ($normalizedLines[$lastIdx]['method'] === 'cash' && $normalizedLines[$lastIdx]['cash_received'] !== null) {
+                        $normalizedLines[$lastIdx]['change_given'] = round(
+                            max(0.00, $normalizedLines[$lastIdx]['cash_received'] - $normalizedLines[$lastIdx]['amount']),
+                            2
+                        );
+                    }
                 } else {
                     throw new InvalidSalePaymentException(
                         'El monto del abono ($' . number_format($amount, 0, ',', '.') . ') supera el saldo pendiente de la factura ($' .
@@ -80,8 +99,91 @@ class CreditService
                 }
             }
 
-            $rawMethod = strtolower(trim((string) ($data['method'] ?? 'cash')));
-            $reference = ! empty($data['reference']) ? strip_tags(trim((string) $data['reference'])) : null;
+            $cashLine = collect($normalizedLines)->firstWhere('method', 'cash');
+            $headerMethod = count($normalizedLines) === 1 ? $normalizedLines[0]['method'] : 'mixed';
+            $headerReference = count($normalizedLines) === 1 ? ($normalizedLines[0]['reference'] ?? null) : null;
+
+            $receiptNumber = $this->generateReceiptNumber($lockedSale->business_id);
+            $paymentDate = ! empty($data['payment_date'])
+                ? Carbon::parse($data['payment_date'], 'America/Bogota')
+                : now('America/Bogota');
+
+            $notes = ! empty($data['notes']) ? strip_tags(trim((string) $data['notes'])) : null;
+
+            $creditPayment = CreditPayment::create([
+                'business_id' => $lockedSale->business_id,
+                'sale_id' => $lockedSale->id,
+                'customer_id' => $lockedSale->customer_id,
+                'user_id' => $user->id,
+                'receipt_number' => $receiptNumber,
+                'method' => $headerMethod,
+                'amount' => $amount,
+                'cash_received' => $cashLine['cash_received'] ?? null,
+                'change_given' => $cashLine['change_given'] ?? null,
+                'reference' => $headerReference,
+                'payment_date' => $paymentDate,
+                'status' => 'completed',
+                'notes' => $notes,
+            ]);
+
+            foreach ($normalizedLines as $line) {
+                CreditPaymentLine::create([
+                    'business_id' => $lockedSale->business_id,
+                    'credit_payment_id' => $creditPayment->id,
+                    'method' => $line['method'],
+                    'amount' => $line['amount'],
+                    'reference' => $line['reference'],
+                    'cash_received' => $line['cash_received'],
+                    'change_given' => $line['change_given'],
+                ]);
+            }
+
+            $newPaid = round((float) $lockedSale->paid_amount + $amount, 2);
+            $newBalance = max(0.00, round((float) $lockedSale->total - $newPaid, 2));
+            $newPaymentStatus = $newBalance <= 0.00 ? 'paid' : 'partial';
+
+            $lockedSale->update([
+                'paid_amount' => $newPaid,
+                'balance' => $newBalance,
+                'payment_status' => $newPaymentStatus,
+            ]);
+
+            return $creditPayment->load(['sale.customer', 'sale.business', 'customer', 'user', 'lines']);
+        });
+    }
+
+    /**
+     * Normaliza y valida las líneas de pago de un abono (formato multi-línea o legado de 1 método).
+     *
+     * @return array<int, array{method: string, amount: float, reference: ?string, cash_received: ?float, change_given: ?float}>
+     *
+     * @throws InvalidSalePaymentException
+     */
+    protected function normalizePaymentLines(array $data): array
+    {
+        $rawLines = (! empty($data['payments']) && is_array($data['payments']))
+            ? $data['payments']
+            : [[
+                'method' => $data['method'] ?? 'cash',
+                'amount' => $data['amount'] ?? 0,
+                'reference' => $data['reference'] ?? null,
+                'cash_received' => $data['cash_received'] ?? null,
+            ]];
+
+        if (count($rawLines) < 1 || count($rawLines) > 5) {
+            throw new InvalidSalePaymentException('El abono debe tener entre 1 y 5 líneas de pago.');
+        }
+
+        $normalized = [];
+        $cashCount = 0;
+
+        foreach ($rawLines as $line) {
+            if (! is_array($line)) {
+                throw new InvalidSalePaymentException('Formato inválido en una de las líneas de pago.');
+            }
+
+            $rawMethod = strtolower(trim((string) ($line['method'] ?? 'cash')));
+            $reference = ! empty($line['reference']) ? strip_tags(trim((string) $line['reference'])) : null;
 
             if (in_array($rawMethod, ['nequi', 'daviplata'], true)) {
                 if (empty($reference)) {
@@ -98,56 +200,42 @@ class CreditService
                 $reference = mb_substr($reference, 0, 60);
             }
 
+            $lineAmount = round($this->parseAmount($line['amount'] ?? 0), 2);
+            if ($lineAmount <= 0) {
+                throw new InvalidSalePaymentException('Cada medio de pago debe tener un valor mayor a cero.');
+            }
+
             $cashReceived = null;
             $changeGiven = null;
+
             if ($rawMethod === 'cash') {
-                if (isset($data['cash_received']) && $data['cash_received'] !== '' && $data['cash_received'] !== null) {
-                    $cashReceived = round($this->parseAmount($data['cash_received']), 2);
-                    if (($amount - $cashReceived) > 0.01) {
-                        throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al monto del abono.');
+                $cashCount++;
+                if ($cashCount > 1) {
+                    throw new InvalidSalePaymentException('Solo se permite una línea en efectivo por abono.');
+                }
+
+                if (isset($line['cash_received']) && $line['cash_received'] !== '' && $line['cash_received'] !== null) {
+                    $cashReceived = round($this->parseAmount($line['cash_received']), 2);
+                    if (($lineAmount - $cashReceived) > 0.01) {
+                        throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al monto asignado.');
                     }
-                    $changeGiven = round(max(0.00, $cashReceived - $amount), 2);
+                    $changeGiven = round(max(0.00, $cashReceived - $lineAmount), 2);
                 } else {
-                    $cashReceived = $amount;
+                    $cashReceived = $lineAmount;
                     $changeGiven = 0.00;
                 }
             }
 
-            $receiptNumber = $this->generateReceiptNumber($lockedSale->business_id);
-            $paymentDate = ! empty($data['payment_date'])
-                ? Carbon::parse($data['payment_date'], 'America/Bogota')
-                : now('America/Bogota');
-
-            $notes = ! empty($data['notes']) ? strip_tags(trim((string) $data['notes'])) : null;
-
-            $creditPayment = CreditPayment::create([
-                'business_id' => $lockedSale->business_id,
-                'sale_id' => $lockedSale->id,
-                'customer_id' => $lockedSale->customer_id,
-                'user_id' => $user->id,
-                'receipt_number' => $receiptNumber,
+            $normalized[] = [
                 'method' => $rawMethod,
-                'amount' => $amount,
+                'amount' => $lineAmount,
+                'reference' => $reference,
                 'cash_received' => $cashReceived,
                 'change_given' => $changeGiven,
-                'reference' => $reference,
-                'payment_date' => $paymentDate,
-                'status' => 'completed',
-                'notes' => $notes,
-            ]);
+            ];
+        }
 
-            $newPaid = round((float) $lockedSale->paid_amount + $amount, 2);
-            $newBalance = max(0.00, round((float) $lockedSale->total - $newPaid, 2));
-            $newPaymentStatus = $newBalance <= 0.00 ? 'paid' : 'partial';
-
-            $lockedSale->update([
-                'paid_amount' => $newPaid,
-                'balance' => $newBalance,
-                'payment_status' => $newPaymentStatus,
-            ]);
-
-            return $creditPayment->load(['sale.customer', 'sale.business', 'customer', 'user']);
-        });
+        return $normalized;
     }
 
     /**

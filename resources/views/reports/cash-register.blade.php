@@ -1043,7 +1043,7 @@
                                 <a href="{{ route('sales.show', $cp->sale_id) }}" class="text-decoration-none">{{ $cp->sale?->invoice_number }}</a>
                             </td>
                             <td class="small">{{ $cp->customer?->name ?? $cp->sale?->display_customer_name ?? 'N/A' }}</td>
-                            <td class="small print-nowrap">{{ $cp->method_label }}</td>
+                            <td class="small">{{ $cp->paymentSummaryLabel() }}</td>
                             <td class="small print-nowrap">{{ $cp->user?->name ?? 'N/A' }}</td>
                             <td class="text-end font-monospace fw-bold text-success print-nowrap">${{ number_format($cp->amount, 0, ',', '.') }}</td>
                         </tr>

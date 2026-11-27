@@ -403,10 +403,7 @@
                                         <td class="ps-3 font-monospace fw-semibold">{{ $cp->receipt_number }}</td>
                                         <td class="small">{{ $cp->payment_date->format('d/m/Y H:i') }}</td>
                                         <td class="small">
-                                            {{ $cp->method_label }}
-                                            @if ($cp->reference)
-                                                <span class="text-muted">({{ $cp->reference }})</span>
-                                            @endif
+                                            {{ $cp->paymentSummaryLabel() }}
                                         </td>
                                         <td class="small">{{ $cp->user?->name ?? 'N/A' }}</td>
                                         <td class="text-end font-monospace fw-bold {{ $cp->status === 'cancelled' ? 'text-muted text-decoration-line-through' : 'text-success' }}">

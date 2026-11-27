@@ -180,19 +180,47 @@
             <span>VALOR ABONADO:</span>
             <span>${{ number_format($payment->amount, 0, ',', '.') }}</span>
         </div>
-        <div class="row">
-            <span>Método de Pago:</span>
-            <span>{{ $payment->method_label }}{{ $payment->reference ? ' (' . $payment->reference . ')' : '' }}</span>
-        </div>
-        @if(($payment->method instanceof \App\Enums\PaymentMethod ? $payment->method->value : $payment->method) === 'cash' && $payment->cash_received !== null)
-            <div class="row" style="font-size: 11px;">
-                <span>  Efectivo Recibido:</span>
-                <span>${{ number_format($payment->cash_received, 0, ',', '.') }}</span>
+        @if($payment->lines && $payment->lines->count() > 1)
+            <div class="row" style="font-weight: 900; margin-top: 2px;">
+                <span>DETALLE DE PAGO (MIXTO):</span>
+                <span></span>
             </div>
-            <div class="row" style="font-size: 11px;">
-                <span>  Cambio / Vuelto:</span>
-                <span>${{ number_format($payment->change_given ?? 0, 0, ',', '.') }}</span>
+            <div style="margin-top: 2px; font-size: 11px;">
+                @foreach($payment->lines as $line)
+                    @php
+                        $lineMethod = $line->method instanceof \App\Enums\PaymentMethod ? $line->method->value : (string) $line->method;
+                    @endphp
+                    <div class="row">
+                        <span>{{ $line->method_label }}{{ $line->reference ? ' (' . $line->reference . ')' : '' }}:</span>
+                        <span>${{ number_format($line->amount, 0, ',', '.') }}</span>
+                    </div>
+                    @if($lineMethod === 'cash' && $line->cash_received !== null)
+                        <div class="row" style="font-size: 10px;">
+                            <span>  Efectivo Recibido:</span>
+                            <span>${{ number_format($line->cash_received, 0, ',', '.') }}</span>
+                        </div>
+                        <div class="row" style="font-size: 10px;">
+                            <span>  Cambio / Vuelto:</span>
+                            <span>${{ number_format($line->change_given ?? 0, 0, ',', '.') }}</span>
+                        </div>
+                    @endif
+                @endforeach
             </div>
+        @else
+            <div class="row">
+                <span>Método de Pago:</span>
+                <span>{{ $payment->paymentSummaryLabel() }}</span>
+            </div>
+            @if(($payment->method instanceof \App\Enums\PaymentMethod ? $payment->method->value : $payment->method) === 'cash' && $payment->cash_received !== null)
+                <div class="row" style="font-size: 11px;">
+                    <span>  Efectivo Recibido:</span>
+                    <span>${{ number_format($payment->cash_received, 0, ',', '.') }}</span>
+                </div>
+                <div class="row" style="font-size: 11px;">
+                    <span>  Cambio / Vuelto:</span>
+                    <span>${{ number_format($payment->change_given ?? 0, 0, ',', '.') }}</span>
+                </div>
+            @endif
         @endif
         <div class="row" style="font-size: 14px; font-weight: 900; margin-top: 6px; padding-top: 4px; border-top: 1px dashed #000;">
             @if((float) $sale->balance <= 0)
