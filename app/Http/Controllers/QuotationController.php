@@ -14,6 +14,7 @@ use App\Models\Product;
 use App\Models\Quotation;
 use App\Services\Sales\QuotationService;
 use App\Services\Tenant\TenantManager;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -192,7 +193,7 @@ class QuotationController extends Controller
         ]);
     }
 
-    public function convert(ConvertQuotationRequest $request, Quotation $quotation): RedirectResponse
+    public function convert(ConvertQuotationRequest $request, Quotation $quotation): RedirectResponse|JsonResponse
     {
         try {
             $sale = $this->quotationService->convertToSale(
@@ -201,9 +202,24 @@ class QuotationController extends Controller
                 userId: (int) auth()->id()
             );
 
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => "Cotización {$quotation->quotation_number} convertida en la venta {$sale->invoice_number}.",
+                    'sale_id' => $sale->id,
+                    'invoice_number' => $sale->invoice_number,
+                ]);
+            }
+
             return redirect()->route('sales.show', $sale)
                 ->with('status', "Cotización {$quotation->quotation_number} convertida en la venta {$sale->invoice_number}.");
         } catch (InsufficientStockException | InvalidSaleItemException | InvalidSalePaymentException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['payments' => [$e->getMessage()]],
+                ], 422);
+            }
+
             return redirect()->back()
                 ->withInput()
                 ->with('error', $e->getMessage());

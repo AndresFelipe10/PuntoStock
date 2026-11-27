@@ -775,4 +775,250 @@ class RetailCommercialDifferentialsTest extends TestCase
             ->assertSee('Agregar método')
             ->assertSee('excessPaymentLinesContainer');
     }
+
+    public function test_quotation_converts_to_cash_sale_with_mixed_payments_and_conciliates_cash_register(): void
+    {
+        $this->retailBusiness->update(['tax_enabled' => false]);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Portátil Corporativo',
+            'sku' => 'LAP-1050',
+            'cost_price' => 700000,
+            'sale_price' => 1050000,
+            'stock' => 5,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->employee)->post(route('quotations.store'), [
+            'valid_until' => now('America/Bogota')->addDays(15)->toDateString(),
+            'discount_percentage' => 0,
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $quotation = Quotation::withoutGlobalScopes()->latest('id')->firstOrFail();
+        $this->assertEquals(1050000.0, (float) $quotation->total);
+
+        // Conversión a Contado con pago mixto: $600.000 cash ($650k recibido -> $50k cambio) + $450.000 Nequi
+        $this->actingAs($this->employee)->post(route('quotations.convert', $quotation), [
+            'is_credit' => false,
+            'payments' => [
+                ['method' => 'cash', 'amount' => 600000, 'cash_received' => 650000],
+                ['method' => 'nequi', 'amount' => 450000],
+            ],
+        ])->assertRedirect();
+
+        $quotation->refresh();
+        $sale = Sale::withoutGlobalScopes()->with('payments')->findOrFail($quotation->converted_sale_id);
+        $this->assertSame('converted', $quotation->status);
+        $this->assertSame('mixed', $sale->payment_method);
+        $this->assertCount(2, $sale->payments);
+
+        $cashPay = $sale->payments->first(fn ($p) => $p->method->value === 'cash');
+        $transferPay = $sale->payments->first(fn ($p) => $p->method->value === 'transfer');
+        $this->assertNotNull($cashPay);
+        $this->assertNotNull($transferPay);
+        $this->assertEquals(600000.0, (float) $cashPay->amount);
+        $this->assertEquals(650000.0, (float) $cashPay->cash_received);
+        $this->assertEquals(50000.0, (float) $cashPay->change_given);
+        $this->assertEquals(450000.0, (float) $transferPay->amount);
+        $this->assertSame('Nequi', $transferPay->reference);
+
+        $cashReport = app(ReportService::class)->getCashRegisterReport($this->retailBusiness->id, [
+            'period_type' => 'daily',
+            'date' => now('America/Bogota')->toDateString(),
+        ]);
+
+        $this->assertEquals(600000.0, (float) $cashReport['net_cash_in_drawer']);
+        $this->assertEquals(450000.0, (float) $cashReport['net_digital_money']);
+        $this->assertEquals(650000.0, (float) $cashReport['by_method']['cash']['nominal_received']);
+        $this->assertEquals(50000.0, (float) $cashReport['by_method']['cash']['change_given']);
+    }
+
+    public function test_quotation_converts_to_credit_sale_with_zero_down_payment_and_with_mixed_initial_payment(): void
+    {
+        $this->retailBusiness->update(['tax_enabled' => false]);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Monitor UltraWide 34',
+            'sku' => 'MON-1050',
+            'cost_price' => 650000,
+            'sale_price' => 1050000,
+            'stock' => 10,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Comercial Andina SAS',
+            'document' => '900888777',
+            'is_active' => true,
+        ]);
+
+        // Caso A: Crédito con abono inicial $0 y sin payments (fechada hace 2 días para aislar arqueo de hoy)
+        $this->actingAs($this->employee)->post(route('quotations.store'), [
+            'customer_id' => $customer->id,
+            'valid_until' => now('America/Bogota')->addDays(15)->toDateString(),
+            'discount_percentage' => 0,
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $cotA = Quotation::withoutGlobalScopes()->latest('id')->firstOrFail();
+
+        $this->actingAs($this->employee)->post(route('quotations.convert', $cotA), [
+            'sale_date' => now('America/Bogota')->subDays(2)->format('Y-m-d H:i:s'),
+            'is_credit' => true,
+            'customer_id' => $customer->id,
+            'due_date' => now('America/Bogota')->addDays(15)->toDateString(),
+            'initial_payment' => 0,
+        ])->assertRedirect();
+
+        $saleA = Sale::withoutGlobalScopes()->with('payments')->findOrFail($cotA->fresh()->converted_sale_id);
+        $this->assertTrue((bool) $saleA->is_credit);
+        $this->assertEquals(0.0, (float) $saleA->paid_amount);
+        $this->assertEquals(1050000.0, (float) $saleA->balance);
+        $this->assertSame('pending', $saleA->payment_status);
+        $this->assertCount(0, $saleA->payments);
+
+        // Caso B: Cotización $1.050.000 convertida hoy a Crédito con abono inicial mixto $300.000 ($150k cash + $150k Daviplata)
+        $this->actingAs($this->employee)->post(route('quotations.store'), [
+            'customer_id' => $customer->id,
+            'valid_until' => now('America/Bogota')->addDays(15)->toDateString(),
+            'discount_percentage' => 0,
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $cotB = Quotation::withoutGlobalScopes()->latest('id')->firstOrFail();
+
+        $this->actingAs($this->employee)->post(route('quotations.convert', $cotB), [
+            'is_credit' => true,
+            'customer_id' => $customer->id,
+            'due_date' => now('America/Bogota')->addDays(30)->toDateString(),
+            'initial_payment' => 300000,
+            'payments' => [
+                ['method' => 'cash', 'amount' => 150000, 'cash_received' => 200000],
+                ['method' => 'daviplata', 'amount' => 150000],
+            ],
+        ])->assertRedirect();
+
+        $saleB = Sale::withoutGlobalScopes()->with('payments')->findOrFail($cotB->fresh()->converted_sale_id);
+        $this->assertTrue((bool) $saleB->is_credit);
+        $this->assertEquals(300000.0, (float) $saleB->paid_amount);
+        $this->assertEquals(750000.0, (float) $saleB->balance);
+        $this->assertSame('partial', $saleB->payment_status);
+        $this->assertCount(2, $saleB->payments);
+
+        $cashLine = $saleB->payments->first(fn ($p) => $p->method->value === 'cash');
+        $transferLine = $saleB->payments->first(fn ($p) => $p->method->value === 'transfer');
+        $this->assertNotNull($cashLine);
+        $this->assertNotNull($transferLine);
+        $this->assertEquals(150000.0, (float) $cashLine->amount);
+        $this->assertEquals(200000.0, (float) $cashLine->cash_received);
+        $this->assertEquals(50000.0, (float) $cashLine->change_given);
+        $this->assertEquals(150000.0, (float) $transferLine->amount);
+        $this->assertSame('Daviplata', $transferLine->reference);
+
+        $cashReportToday = app(ReportService::class)->getCashRegisterReport($this->retailBusiness->id, [
+            'period_type' => 'daily',
+            'date' => now('America/Bogota')->toDateString(),
+        ]);
+
+        $this->assertEquals(150000.0, (float) $cashReportToday['net_cash_in_drawer']);
+        $this->assertEquals(150000.0, (float) $cashReportToday['net_digital_money']);
+        $this->assertEquals(750000.0, (float) $cashReportToday['credit_pending_sales']);
+    }
+
+    public function test_quotation_conversion_rejects_invalid_mixed_payments_strips_cash_received_on_transfer_and_renders_scrollable_modal(): void
+    {
+        $this->retailBusiness->update(['tax_enabled' => false]);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Escáner Láser 2D',
+            'sku' => 'ESC-400',
+            'cost_price' => 200000,
+            'sale_price' => 400000,
+            'stock' => 10,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Cliente Modal Cotización',
+            'document' => '1010202030',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->employee)->post(route('quotations.store'), [
+            'customer_id' => $customer->id,
+            'valid_until' => now('America/Bogota')->addDays(15)->toDateString(),
+            'discount_percentage' => 0,
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $quotation = Quotation::withoutGlobalScopes()->latest('id')->firstOrFail();
+
+        // Verificar estructura scrollable y controles de pago mixto en vista show
+        $this->actingAs($this->employee)->get(route('quotations.show', $quotation))
+            ->assertOk()
+            ->assertSee('id="convertQuotationForm" class="modal-content', false)
+            ->assertSee('overflow-y: auto;', false)
+            ->assertSee('flex-shrink: 0;', false)
+            ->assertSee('btnAddConvPayment')
+            ->assertSee('convPaymentLinesContainer')
+            ->assertSee('btnConfirmConvert')
+            ->assertSee('+8 días');
+
+        // 1. Suma descuadrada en Contado -> 422
+        $this->actingAs($this->employee)->postJson(route('quotations.convert', $quotation), [
+            'is_credit' => false,
+            'payments' => [
+                ['method' => 'cash', 'amount' => 100000],
+                ['method' => 'transfer', 'amount' => 200000],
+            ],
+        ])->assertStatus(422);
+
+        // 2. Más de una línea en efectivo -> 422
+        $this->actingAs($this->employee)->postJson(route('quotations.convert', $quotation), [
+            'is_credit' => false,
+            'payments' => [
+                ['method' => 'cash', 'amount' => 200000],
+                ['method' => 'cash', 'amount' => 200000],
+            ],
+        ])->assertStatus(422);
+
+        // 3. Abono inicial >= total en Crédito -> 422
+        $this->actingAs($this->employee)->postJson(route('quotations.convert', $quotation), [
+            'is_credit' => true,
+            'customer_id' => $customer->id,
+            'due_date' => now('America/Bogota')->addDays(15)->toDateString(),
+            'initial_payment' => 400000,
+            'payments' => [
+                ['method' => 'cash', 'amount' => 400000],
+            ],
+        ])->assertStatus(422);
+
+        $this->assertSame('pending', $quotation->fresh()->status);
+
+        // 4. Transferencia con cash_received residual=5000 -> limpia a null en sale_payments
+        $this->actingAs($this->employee)->post(route('quotations.convert', $quotation), [
+            'is_credit' => false,
+            'payments' => [
+                ['method' => 'transfer', 'amount' => 400000, 'reference' => 'TRX-900', 'cash_received' => 5000],
+            ],
+        ])->assertRedirect();
+
+        $sale = Sale::withoutGlobalScopes()->with('payments')->findOrFail($quotation->fresh()->converted_sale_id);
+        $payment = $sale->payments->first();
+        $this->assertNotNull($payment);
+        $this->assertSame('transfer', $payment->method->value);
+        $this->assertSame('TRX-900', $payment->reference);
+        $this->assertNull($payment->cash_received);
+        $this->assertNull($payment->change_given);
+    }
 }

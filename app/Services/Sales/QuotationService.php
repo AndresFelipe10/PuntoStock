@@ -3,6 +3,7 @@
 namespace App\Services\Sales;
 
 use App\Exceptions\Sales\InvalidSaleItemException;
+use App\Exceptions\Sales\InvalidSalePaymentException;
 use App\Models\Business;
 use App\Models\Customer;
 use App\Models\Product;
@@ -275,16 +276,26 @@ class QuotationService
                 ? $conversionData['customer_id']
                 : $locked->customer_id;
 
+            $isCredit = ! empty($conversionData['is_credit']);
+            $quotationTotal = round((float) $locked->total, 2);
+            $normalizedPayments = $this->normalizeConversionPayments($conversionData, $quotationTotal, $isCredit);
+
+            $derivedPaymentMethod = $isCredit
+                ? 'credit'
+                : (count($normalizedPayments) > 1
+                    ? 'mixed'
+                    : ($normalizedPayments[0]['method'] ?? 'cash'));
+
             $saleData = [
                 'sale_date' => $conversionData['sale_date'] ?? now('America/Bogota')->format('Y-m-d H:i:s'),
                 'customer_id' => $customerId,
                 'customer_name' => $customerId ? null : $locked->customer_name,
                 'customer_document' => $customerId ? null : $locked->customer_document,
                 'discount_percentage' => (float) ($locked->discount_percentage ?? 0),
-                'is_credit' => ! empty($conversionData['is_credit']),
+                'is_credit' => $isCredit,
                 'due_date' => $conversionData['due_date'] ?? null,
-                'payment_method' => $conversionData['payment_method'] ?? null,
-                'payments' => $conversionData['payments'] ?? null,
+                'payment_method' => $derivedPaymentMethod,
+                'payments' => $normalizedPayments,
                 'notes' => ! empty($conversionData['notes'])
                     ? $conversionData['notes']
                     : "Convertida desde cotización {$locked->quotation_number}" . ($locked->notes ? " — {$locked->notes}" : ''),
@@ -307,6 +318,151 @@ class QuotationService
 
             return $sale;
         });
+    }
+
+    /**
+     * Normaliza y valida líneas de pago (multi-línea o formato legado) en la conversión COT → VTA.
+     *
+     * @return array<int, array{method: string, amount: float, reference: ?string, cash_received: ?float}>
+     *
+     * @throws InvalidSalePaymentException
+     */
+    protected function normalizeConversionPayments(array $conversionData, float $quotationTotal, bool $isCredit): array
+    {
+        $rawPayments = (! empty($conversionData['payments']) && is_array($conversionData['payments']))
+            ? array_values($conversionData['payments'])
+            : [];
+
+        $normalized = [];
+
+        if (! empty($rawPayments)) {
+            $cashCount = 0;
+
+            foreach ($rawPayments as $p) {
+                if (! is_array($p)) {
+                    throw new InvalidSalePaymentException('Formato inválido en las líneas de pago.');
+                }
+
+                $rawMethod = strtolower(trim((string) ($p['method'] ?? 'cash')));
+                $reference = ! empty($p['reference']) ? strip_tags(trim((string) $p['reference'])) : null;
+
+                if (in_array($rawMethod, ['nequi', 'daviplata'], true)) {
+                    if (empty($reference)) {
+                        $reference = ucfirst($rawMethod);
+                    }
+                    $rawMethod = 'transfer';
+                }
+
+                if (! in_array($rawMethod, ['cash', 'card', 'transfer', 'other'], true)) {
+                    throw new InvalidSalePaymentException("El método de pago '{$rawMethod}' no es válido.");
+                }
+
+                if ($reference !== null && mb_strlen($reference) > 60) {
+                    $reference = mb_substr($reference, 0, 60);
+                }
+
+                $amt = round((float) ($p['amount'] ?? 0), 2);
+                if ($amt <= 0) {
+                    throw new InvalidSalePaymentException('Cada línea de pago debe tener un valor mayor a cero.');
+                }
+
+                $cashReceived = null;
+                if ($rawMethod === 'cash') {
+                    $cashCount++;
+                    if ($cashCount > 1) {
+                        throw new InvalidSalePaymentException('Solo se permite una línea de pago en efectivo.');
+                    }
+
+                    if (isset($p['cash_received']) && $p['cash_received'] !== '' && $p['cash_received'] !== null) {
+                        $cashReceived = round((float) $p['cash_received'], 2);
+                        if (($amt - $cashReceived) > 0.01) {
+                            throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al monto asignado en efectivo.');
+                        }
+                    } else {
+                        $cashReceived = $amt;
+                    }
+                }
+
+                $normalized[] = [
+                    'method' => $rawMethod,
+                    'amount' => $amt,
+                    'reference' => $reference,
+                    'cash_received' => $cashReceived,
+                ];
+            }
+        } else {
+            // Fallback legado de 1 solo método
+            $legacyMethod = strtolower(trim((string) ($conversionData['payment_method'] ?? 'cash')));
+            $legacyRef = ! empty($conversionData['reference']) ? strip_tags(trim((string) $conversionData['reference'])) : null;
+
+            if (in_array($legacyMethod, ['nequi', 'daviplata'], true)) {
+                if (empty($legacyRef)) {
+                    $legacyRef = ucfirst($legacyMethod);
+                }
+                $legacyMethod = 'transfer';
+            }
+
+            if ($isCredit) {
+                $initialPaid = round((float) ($conversionData['initial_payment'] ?? 0), 2);
+                if ($initialPaid > 0) {
+                    if (! in_array($legacyMethod, ['cash', 'card', 'transfer', 'other'], true)) {
+                        $legacyMethod = 'cash';
+                    }
+
+                    $cashReceived = null;
+                    if ($legacyMethod === 'cash') {
+                        $cashReceived = isset($conversionData['cash_received']) && $conversionData['cash_received'] !== '' && $conversionData['cash_received'] !== null
+                            ? round((float) $conversionData['cash_received'], 2)
+                            : $initialPaid;
+                        if (($initialPaid - $cashReceived) > 0.01) {
+                            throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al abono inicial.');
+                        }
+                    }
+
+                    $normalized[] = [
+                        'method' => $legacyMethod,
+                        'amount' => $initialPaid,
+                        'reference' => $legacyRef,
+                        'cash_received' => $cashReceived,
+                    ];
+                }
+            } else {
+                if (! in_array($legacyMethod, ['cash', 'card', 'transfer', 'other'], true)) {
+                    $legacyMethod = 'cash';
+                }
+
+                $cashReceived = null;
+                if ($legacyMethod === 'cash') {
+                    $cashReceived = isset($conversionData['cash_received']) && $conversionData['cash_received'] !== '' && $conversionData['cash_received'] !== null
+                        ? round((float) $conversionData['cash_received'], 2)
+                        : $quotationTotal;
+                    if (($quotationTotal - $cashReceived) > 0.01) {
+                        throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al total de la cotización.');
+                    }
+                }
+
+                $normalized[] = [
+                    'method' => $legacyMethod,
+                    'amount' => $quotationTotal,
+                    'reference' => $legacyRef,
+                    'cash_received' => $cashReceived,
+                ];
+            }
+        }
+
+        $sum = round((float) collect($normalized)->sum('amount'), 2);
+
+        if ($isCredit) {
+            if ($sum > 0 && $sum >= ($quotationTotal - 0.01)) {
+                throw new InvalidSalePaymentException('El abono inicial debe ser menor al total; para pago completo use modalidad Contado.');
+            }
+        } else {
+            if (empty($normalized) || abs($sum - $quotationTotal) > 0.01) {
+                throw new InvalidSalePaymentException('La suma de los medios de pago no coincide con el total de la cotización.');
+            }
+        }
+
+        return $normalized;
     }
 
     /**
