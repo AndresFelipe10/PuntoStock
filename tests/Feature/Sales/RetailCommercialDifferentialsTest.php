@@ -614,7 +614,11 @@ class RetailCommercialDifferentialsTest extends TestCase
 
         $this->actingAs($this->employee)->get(route('reports.cash-register', ['date' => now('America/Bogota')->toDateString()]))
             ->assertOk()
-            ->assertSee('Mixto');
+            ->assertSee('Mixto: Efectivo $15.000', false)
+            ->assertSee('table-layout: fixed', false)
+            ->assertSee('display: table-header-group', false)
+            ->assertSee('overflow: visible', false)
+            ->assertDontSee('(Mixto (', false);
 
         $this->actingAs($this->employee)->get(route('sale-returns.print-receipt', $ret))
             ->assertOk()

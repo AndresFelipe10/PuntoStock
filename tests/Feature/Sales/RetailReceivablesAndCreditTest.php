@@ -791,7 +791,11 @@ class RetailReceivablesAndCreditTest extends TestCase
             ->withSession(['current_business_id' => $this->retailBusiness->id])
             ->get(route('reports.cash-register', ['date' => $todayStr]))
             ->assertOk()
-            ->assertSee('Mixto');
+            ->assertSee('Mixto')
+            ->assertSee('table-layout: fixed', false)
+            ->assertSee('display: table-header-group', false)
+            ->assertSee('overflow: visible', false)
+            ->assertDontSee('(Mixto (', false);
 
         // Al anular ese abono mixto como admin, el saldo regresa a $50.000 y ambas líneas desaparecen del Cuadre
         $this->actingAs($this->retailAdmin)

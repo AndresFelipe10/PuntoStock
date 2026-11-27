@@ -7,17 +7,28 @@
     @media print {
         @page {
             size: letter portrait;
-            margin: 10mm 12mm;
+            margin: 10mm 10mm 12mm 10mm;
         }
 
-        .no-print, .navbar, .sidebar-desktop, .offcanvas, .btn, form, footer, .d-print-none {
+        .no-print, .navbar, .sidebar-desktop, .offcanvas, .btn, form, footer, .d-print-none, .subscription-banner {
             display: none !important;
         }
 
-        .main-content {
+        html,
+        body,
+        .app-layout,
+        .main-content,
+        main,
+        .content-wrapper,
+        .container,
+        .container-fluid {
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
             margin: 0 !important;
             padding: 0 !important;
-            width: 100% !important;
+            overflow: visible !important;
         }
 
         body {
@@ -29,11 +40,13 @@
 
         .print-header {
             display: block !important;
-            padding-top: 4mm !important;
+            padding-top: 2mm !important;
             margin-top: 0 !important;
-            margin-bottom: 12px !important;
+            margin-bottom: 10px !important;
             border-bottom: 2px solid #333 !important;
             padding-bottom: 8px !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
         }
 
         /* Desactivar sticky y fixed para evitar superposiciones */
@@ -46,13 +59,30 @@
         }
 
         .card {
-            break-inside: avoid;
-            page-break-inside: avoid;
+            break-inside: auto;
+            page-break-inside: auto;
+            width: 100% !important;
+            max-width: 100% !important;
+            overflow: visible !important;
             margin-bottom: 0.65rem !important;
             box-shadow: none !important;
             border: 1px solid #cbd5e1 !important;
             border-radius: 4px !important;
             background: #fff !important;
+        }
+
+        .print-kpi-grid,
+        .print-kpi-grid .card,
+        .print-arqueo-grid,
+        .print-arqueo-grid .card,
+        .print-avoid-break {
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+
+        .print-section-header {
+            break-after: avoid !important;
+            page-break-after: avoid !important;
         }
 
         .card-custom.p-4 {
@@ -192,25 +222,56 @@
         }
 
         .print-arqueo-grid .list-group-item {
-            padding: 2px 0 !important;
-            font-size: 7.5pt !important;
+            display: flex !important;
+            justify-content: space-between !important;
+            align-items: baseline !important;
+            gap: 6px !important;
+            padding: 3px 0 !important;
+            font-size: 8.5pt !important;
+            line-height: 1.25 !important;
+        }
+
+        .print-arqueo-grid .list-group-item > span:first-child {
+            min-width: 0 !important;
+            overflow-wrap: break-word !important;
+            word-wrap: break-word !important;
+        }
+
+        .print-arqueo-grid .list-group-item > span:last-child {
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
+            font-size: 8.5pt !important;
         }
 
         .print-arqueo-grid .bg-light {
-            padding: 4px 6px !important;
-            margin-top: 4px !important;
+            display: flex !important;
+            justify-content: space-between !important;
+            align-items: center !important;
+            gap: 6px !important;
+            padding: 5px 8px !important;
+            margin-top: 6px !important;
+        }
+
+        .print-arqueo-grid .bg-light > span:last-child {
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
         }
 
         .print-arqueo-grid .fs-5 {
             font-size: 10pt !important;
         }
 
-        /* 4. Tablas Contables Nítidas sin Letras Verticales */
+        .print-nowrap {
+            white-space: nowrap !important;
+        }
+
+        /* 4. Tablas Contables Nítidas al 100% Carta sin encogimiento ni desbordamiento */
         .table-responsive {
             overflow: visible !important;
             overflow-x: visible !important;
             display: block !important;
             width: 100% !important;
+            max-width: 100% !important;
         }
 
         .table-responsive::-webkit-scrollbar {
@@ -223,16 +284,22 @@
             border-collapse: collapse !important;
             font-size: 8.5pt !important;
             line-height: 1.25 !important;
-            table-layout: auto !important;
+            table-layout: fixed !important;
             margin-bottom: 0 !important;
+        }
+
+        .table thead {
+            display: table-header-group !important;
         }
 
         .table th,
         .table td {
             word-break: normal !important;
-            overflow-wrap: normal !important;
-            padding: 5px 6px !important;
-            vertical-align: middle !important;
+            overflow-wrap: break-word !important;
+            word-wrap: break-word !important;
+            white-space: normal !important;
+            padding: 4px 5px !important;
+            vertical-align: top !important;
         }
 
         .table th {
@@ -242,80 +309,195 @@
             font-weight: 700 !important;
         }
 
+        .table td .badge {
+            white-space: normal !important;
+            text-align: left !important;
+            max-width: 100% !important;
+            overflow-wrap: break-word !important;
+            word-break: normal !important;
+        }
+
         /* Evitar que el tfoot se repita en cada página */
         .table tfoot {
             display: table-row-group !important;
         }
 
-        .table tr {
+        .table tbody tr {
             break-inside: avoid !important;
             page-break-inside: avoid !important;
         }
 
-        /* Columnas con nowrap obligatorio para que números y fechas jamás se partan */
-        .print-nowrap,
-        .table .print-nowrap {
-            white-space: nowrap !important;
-        }
-
         .print-notes {
             font-size: 7.5pt !important;
-            line-height: 1.15 !important;
-            max-width: 140px !important;
+            line-height: 1.2 !important;
+            max-width: none !important;
         }
 
-        /* Anchos de columnas para Tabla 1: Medios de Pago */
+        /* Tabla 1: Discriminación por Medios de Pago (5 columnas) */
         .table-payment-methods th:nth-child(1),
         .table-payment-methods td:nth-child(1) {
-            width: 22% !important;
+            width: 20% !important;
         }
         .table-payment-methods th:nth-child(2),
         .table-payment-methods td:nth-child(2) {
-            width: 12% !important;
+            width: 11% !important;
             text-align: center !important;
             white-space: nowrap !important;
         }
         .table-payment-methods th:nth-child(3),
         .table-payment-methods td:nth-child(3) {
-            width: 10% !important;
-            text-align: right !important;
+            width: 9% !important;
+            text-align: center !important;
             white-space: nowrap !important;
         }
         .table-payment-methods th:nth-child(4),
         .table-payment-methods td:nth-child(4) {
-            width: 18% !important;
+            width: 16% !important;
             text-align: right !important;
             white-space: nowrap !important;
         }
         .table-payment-methods th:nth-child(5),
         .table-payment-methods td:nth-child(5) {
-            width: 38% !important;
+            width: 44% !important;
             white-space: normal !important;
         }
 
-        /* Anchos y nowrap para Tabla 2: Gastos Operativos */
+        /* Tabla 2: Gastos Operativos (7 columnas) */
         .table-expenses th:nth-child(1),
-        .table-expenses td:nth-child(1),
+        .table-expenses td:nth-child(1) {
+            width: 14% !important;
+            white-space: nowrap !important;
+        }
         .table-expenses th:nth-child(2),
-        .table-expenses td:nth-child(2),
+        .table-expenses td:nth-child(2) {
+            width: 12% !important;
+            white-space: nowrap !important;
+        }
         .table-expenses th:nth-child(3),
-        .table-expenses td:nth-child(3),
+        .table-expenses td:nth-child(3) {
+            width: 12% !important;
+        }
+        .table-expenses th:nth-child(4),
+        .table-expenses td:nth-child(4) {
+            width: 17% !important;
+        }
         .table-expenses th:nth-child(5),
-        .table-expenses td:nth-child(5),
+        .table-expenses td:nth-child(5) {
+            width: 15% !important;
+        }
+        .table-expenses th:nth-child(6),
+        .table-expenses td:nth-child(6) {
+            width: 19% !important;
+            max-width: none !important;
+        }
         .table-expenses th:nth-child(7),
         .table-expenses td:nth-child(7) {
+            width: 11% !important;
             white-space: nowrap !important;
         }
 
-        /* Anchos y nowrap para Tabla 3: Detalle de Ventas */
+        /* Tabla 3: Abonos de Cartera Recaudados (7 columnas) */
+        .table-credit-payments th:nth-child(1),
+        .table-credit-payments td:nth-child(1) {
+            width: 15% !important;
+            white-space: nowrap !important;
+        }
+        .table-credit-payments th:nth-child(2),
+        .table-credit-payments td:nth-child(2) {
+            width: 13% !important;
+            white-space: nowrap !important;
+        }
+        .table-credit-payments th:nth-child(3),
+        .table-credit-payments td:nth-child(3) {
+            width: 15% !important;
+            white-space: nowrap !important;
+        }
+        .table-credit-payments th:nth-child(4),
+        .table-credit-payments td:nth-child(4) {
+            width: 14% !important;
+        }
+        .table-credit-payments th:nth-child(5),
+        .table-credit-payments td:nth-child(5) {
+            width: 24% !important;
+            white-space: normal !important;
+        }
+        .table-credit-payments th:nth-child(6),
+        .table-credit-payments td:nth-child(6) {
+            width: 8% !important;
+        }
+        .table-credit-payments th:nth-child(7),
+        .table-credit-payments td:nth-child(7) {
+            width: 11% !important;
+            white-space: nowrap !important;
+        }
+
+        /* Tabla 4: Devoluciones y Cambios — Notas Crédito (7 columnas) */
+        .table-sale-returns th:nth-child(1),
+        .table-sale-returns td:nth-child(1) {
+            width: 14% !important;
+            white-space: nowrap !important;
+        }
+        .table-sale-returns th:nth-child(2),
+        .table-sale-returns td:nth-child(2) {
+            width: 12% !important;
+            white-space: nowrap !important;
+        }
+        .table-sale-returns th:nth-child(3),
+        .table-sale-returns td:nth-child(3) {
+            width: 14% !important;
+            white-space: nowrap !important;
+        }
+        .table-sale-returns th:nth-child(4),
+        .table-sale-returns td:nth-child(4) {
+            width: 13% !important;
+        }
+        .table-sale-returns th:nth-child(5),
+        .table-sale-returns td:nth-child(5) {
+            width: 9% !important;
+        }
+        .table-sale-returns th:nth-child(6),
+        .table-sale-returns td:nth-child(6) {
+            width: 10% !important;
+            white-space: nowrap !important;
+        }
+        .table-sale-returns th:nth-child(7),
+        .table-sale-returns td:nth-child(7) {
+            width: 28% !important;
+            white-space: normal !important;
+        }
+
+        /* Tabla 5: Detalle de Ventas Registradas (7 columnas visibles en impresión) */
         .table-sales th:nth-child(1),
-        .table-sales td:nth-child(1),
+        .table-sales td:nth-child(1) {
+            width: 14% !important;
+            white-space: nowrap !important;
+        }
         .table-sales th:nth-child(2),
-        .table-sales td:nth-child(2),
+        .table-sales td:nth-child(2) {
+            width: 13% !important;
+            white-space: nowrap !important;
+        }
         .table-sales th:nth-child(3),
-        .table-sales td:nth-child(3),
+        .table-sales td:nth-child(3) {
+            width: 9% !important;
+        }
+        .table-sales th:nth-child(4),
+        .table-sales td:nth-child(4) {
+            width: 14% !important;
+        }
+        .table-sales th:nth-child(5),
+        .table-sales td:nth-child(5) {
+            width: 22% !important;
+            white-space: normal !important;
+        }
+        .table-sales th:nth-child(6),
+        .table-sales td:nth-child(6) {
+            width: 17% !important;
+            white-space: normal !important;
+        }
         .table-sales th:nth-child(7),
         .table-sales td:nth-child(7) {
+            width: 11% !important;
             white-space: nowrap !important;
         }
 
@@ -523,7 +705,7 @@
 </div>
 
 @if(($credit_payments_total ?? 0) > 0 || ($credit_pending_sales ?? 0) > 0)
-    <div class="row g-3 mb-4">
+    <div class="row g-3 mb-4 print-avoid-break">
         <div class="col-md-6">
             <div class="card card-custom p-3 bg-white h-100 border-0 shadow-sm border-start border-4 border-success">
                 <div class="d-flex justify-content-between align-items-center">
@@ -555,7 +737,7 @@
     @php
         $fmtCop = fn($val) => number_format((float) $val, fmod((float) $val, 1.0) != 0.0 ? 2 : 0, ',', '.');
     @endphp
-    <div class="alert alert-light border border-primary-subtle shadow-sm d-flex justify-content-between align-items-center flex-wrap gap-3 py-2 px-3 mb-4 rounded-3">
+    <div class="alert alert-light border border-primary-subtle shadow-sm d-flex justify-content-between align-items-center flex-wrap gap-3 py-2 px-3 mb-4 rounded-3 print-avoid-break">
         <div class="d-flex align-items-center gap-2">
             <i class="bi bi-percent text-primary fs-5"></i>
             <div>
@@ -691,7 +873,7 @@
 
 {{-- Cuadre Discriminado por Métodos de Pago --}}
 <div class="card card-custom p-4 bg-white border-0 shadow-sm mb-4">
-    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 print-section-header">
         <h5 class="fw-bold mb-0">
             <i class="bi bi-wallet2 text-primary me-2"></i>Discriminación por Medios de Pago
         </h5>
@@ -928,7 +1110,7 @@
 {{-- Detalle Individual de Gastos Operativos del Período --}}
 @if($expenses->isNotEmpty())
     <div class="card card-custom p-4 bg-white border-0 shadow-sm mb-4">
-        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 print-section-header">
             <div>
                 <h5 class="fw-bold mb-0 text-dark">
                     <i class="bi bi-receipt-cutoff text-danger me-2"></i>Detalle de Gastos Operativos
@@ -1010,7 +1192,7 @@
 {{-- Detalle de Abonos de Cartera Recaudados --}}
 @if(isset($credit_payments) && $credit_payments->isNotEmpty())
     <div class="card card-custom p-4 bg-white border-0 shadow-sm mb-4">
-        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 print-section-header">
             <div>
                 <h5 class="fw-bold mb-0 text-dark">
                     <i class="bi bi-journal-check text-success me-2"></i>Abonos de Cartera Recaudados
@@ -1022,15 +1204,15 @@
             </span>
         </div>
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
+            <table class="table table-hover align-middle mb-0 table-credit-payments">
                 <thead class="table-light">
                     <tr>
                         <th class="print-nowrap">Recibo</th>
                         <th class="print-nowrap">Fecha</th>
                         <th class="print-nowrap">Factura</th>
                         <th>Cliente</th>
-                        <th class="print-nowrap">Método</th>
-                        <th class="print-nowrap">Cajero</th>
+                        <th>Método</th>
+                        <th>Cajero</th>
                         <th class="text-end print-nowrap">Valor</th>
                     </tr>
                 </thead>
@@ -1044,7 +1226,7 @@
                             </td>
                             <td class="small">{{ $cp->customer?->name ?? $cp->sale?->display_customer_name ?? 'N/A' }}</td>
                             <td class="small">{{ $cp->paymentSummaryLabel() }}</td>
-                            <td class="small print-nowrap">{{ $cp->user?->name ?? 'N/A' }}</td>
+                            <td class="small">{{ $cp->user?->name ?? 'N/A' }}</td>
                             <td class="text-end font-monospace fw-bold text-success print-nowrap">${{ number_format($cp->amount, 0, ',', '.') }}</td>
                         </tr>
                     @endforeach
@@ -1057,7 +1239,7 @@
 {{-- Detalle de Devoluciones y Cambios (Notas Crédito) --}}
 @if(isset($sale_returns) && $sale_returns->isNotEmpty())
     <div class="card card-custom p-4 bg-white border-0 shadow-sm mb-4">
-        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 print-section-header">
             <div>
                 <h5 class="fw-bold mb-0 text-dark">
                     <i class="bi bi-arrow-return-left text-danger me-2"></i>Devoluciones y Cambios (Notas Crédito)
@@ -1069,16 +1251,16 @@
             </span>
         </div>
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
+            <table class="table table-hover align-middle mb-0 table-sale-returns">
                 <thead class="table-light">
                     <tr>
                         <th class="print-nowrap">Nota Crédito</th>
                         <th class="print-nowrap">Fecha</th>
                         <th class="print-nowrap">Factura Ref.</th>
                         <th>Cliente</th>
-                        <th class="print-nowrap">Tipo</th>
+                        <th>Tipo</th>
                         <th class="text-end print-nowrap">Devuelto</th>
-                        <th class="text-end print-nowrap">Impacto Caja / Cartera</th>
+                        <th class="text-end">Impacto Caja / Cartera</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -1088,17 +1270,25 @@
                             <td class="small print-nowrap">{{ $ret->return_date->format('d/m/Y H:i') }}</td>
                             <td class="font-monospace print-nowrap">{{ $ret->sale?->invoice_number ?? 'N/A' }}</td>
                             <td class="small">{{ $ret->customer?->name ?? $ret->sale?->display_customer_name ?? 'N/A' }}</td>
-                            <td class="small print-nowrap">{{ $ret->type === 'exchange' ? 'Cambio' : 'Devolución' }}</td>
+                            <td class="small">{{ $ret->type === 'exchange' ? 'Cambio' : 'Devolución' }}</td>
                             <td class="text-end font-monospace print-nowrap">${{ number_format($ret->returned_total, 0, ',', '.') }}</td>
-                            <td class="text-end font-monospace small print-nowrap">
+                            <td class="text-end small">
                                 @if ((float) $ret->refund_amount > 0)
-                                    <span class="text-danger fw-bold">-${{ number_format($ret->refund_amount, 0, ',', '.') }} ({{ $ret->refund_method_label }})</span>
+                                    <div class="text-danger fw-bold font-monospace">-${{ number_format($ret->refund_amount, 0, ',', '.') }}</div>
+                                    <div class="text-muted" style="font-size: 0.78rem;">{{ $ret->refund_method_label }}</div>
                                 @elseif ((float) $ret->additional_payment_amount > 0)
-                                    <span class="text-success fw-bold">+${{ number_format($ret->additional_payment_amount, 0, ',', '.') }} ({{ $ret->additionalPaymentSummaryLabel() }})</span>
+                                    @php
+                                        $addSummary = $ret->additionalPaymentSummaryLabel();
+                                        if (str_starts_with($addSummary, 'Mixto (') && str_ends_with($addSummary, ')')) {
+                                            $addSummary = 'Mixto: ' . substr($addSummary, 7, -1);
+                                        }
+                                    @endphp
+                                    <div class="text-success fw-bold font-monospace">+${{ number_format($ret->additional_payment_amount, 0, ',', '.') }}</div>
+                                    <div class="text-muted" style="font-size: 0.78rem;">{{ $addSummary }}</div>
                                 @elseif ((float) $ret->credit_offset_amount > 0)
-                                    <span class="text-primary fw-semibold">Cartera -${{ number_format($ret->credit_offset_amount, 0, ',', '.') }}</span>
+                                    <div class="text-primary fw-semibold font-monospace">Cartera -${{ number_format($ret->credit_offset_amount, 0, ',', '.') }}</div>
                                 @else
-                                    <span class="text-muted">$0</span>
+                                    <span class="text-muted font-monospace">$0</span>
                                 @endif
                             </td>
                         </tr>
@@ -1111,7 +1301,7 @@
 
 {{-- Detalle Individual de Ventas del Período --}}
 <div class="card card-custom p-4 bg-white border-0 shadow-sm">
-    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 print-section-header">
         <div>
             <h5 class="fw-bold mb-0">Detalle de Ventas Registradas</h5>
             <small class="text-muted">Listado cronológico de comprobantes que componen este cuadre</small>
