@@ -83,6 +83,11 @@ class SaleReturn extends Model
         return $this->hasMany(SaleReturnExchangeItem::class);
     }
 
+    public function payments(): HasMany
+    {
+        return $this->hasMany(SaleReturnPayment::class);
+    }
+
     public function getRefundMethodLabelAttribute(): ?string
     {
         if (! $this->refund_method) {
@@ -98,6 +103,36 @@ class SaleReturn extends Model
             return null;
         }
 
+        if ($this->additional_payment_method === 'mixed') {
+            return 'Mixto';
+        }
+
         return PaymentMethod::tryFrom((string) $this->additional_payment_method)?->label() ?? ucfirst((string) $this->additional_payment_method);
+    }
+
+    /**
+     * Etiqueta consolidada de los medios de pago usados en el excedente de un cambio.
+     */
+    public function additionalPaymentSummaryLabel(): string
+    {
+        $payments = $this->relationLoaded('payments') ? $this->payments : $this->payments()->get();
+
+        if ($payments->isNotEmpty()) {
+            if ($payments->count() === 1) {
+                $p = $payments->first();
+
+                return $p->method_label . ($p->reference ? " ({$p->reference})" : '');
+            }
+
+            $parts = $payments->map(function (SaleReturnPayment $p) {
+                $ref = $p->reference ? " {$p->reference}" : '';
+
+                return $p->method_label . $ref . ' $' . number_format((float) $p->amount, 0, ',', '.');
+            })->implode(' · ');
+
+            return "Mixto ({$parts})";
+        }
+
+        return $this->additional_payment_method_label ?? 'N/A';
     }
 }

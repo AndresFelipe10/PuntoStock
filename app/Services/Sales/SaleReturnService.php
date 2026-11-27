@@ -11,6 +11,7 @@ use App\Models\SaleDetail;
 use App\Models\SaleReturn;
 use App\Models\SaleReturnExchangeItem;
 use App\Models\SaleReturnItem;
+use App\Models\SaleReturnPayment;
 use App\Services\Inventory\InventoryService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -271,7 +272,7 @@ class SaleReturnService
                 }
             }
 
-            // Liquidación financiera exacta (Cartera vs Caja vs Excedente)
+            // Liquidación financiera exacta (Cartera vs Caja vs Excedente con pago simple o mixto)
             $netDifference = round($exchangeTotal - $returnedTotal, 2);
             $creditOffsetAmount = 0.00;
             $refundAmount = 0.00;
@@ -280,6 +281,7 @@ class SaleReturnService
             $additionalPaymentMethod = null;
             $additionalCashReceived = null;
             $additionalChangeGiven = null;
+            $resolvedAdditionalPayments = [];
 
             if ($netDifference < 0) {
                 // Saldo a favor del cliente
@@ -303,7 +305,7 @@ class SaleReturnService
                 }
 
                 if ($refundAmount > 0) {
-                    $refundMethod = $this->normalizeMethod($data['refund_method'] ?? '');
+                    $refundMethod = $this->normalizeMethod((string) ($data['refund_method'] ?? ''));
                     if (! in_array($refundMethod, ['cash', 'transfer', 'card', 'other'], true)) {
                         throw new InvalidSalePaymentException('Debe seleccionar un método de reembolso válido para devolver el saldo al cliente.');
                     }
@@ -311,24 +313,116 @@ class SaleReturnService
             } elseif ($netDifference > 0) {
                 // Cliente paga excedente por producto de mayor valor
                 $additionalPaymentAmount = $netDifference;
-                $additionalPaymentMethod = $this->normalizeMethod($data['additional_payment_method'] ?? '');
+                $rawAdditionalPayments = ! empty($data['additional_payments']) && is_array($data['additional_payments'])
+                    ? array_values($data['additional_payments'])
+                    : [];
 
-                if (! in_array($additionalPaymentMethod, ['cash', 'transfer', 'card', 'other'], true)) {
-                    throw new InvalidSalePaymentException('Debe seleccionar el método de pago para cobrar el excedente del cambio.');
-                }
-
-                if ($additionalPaymentMethod === 'cash') {
-                    if (isset($data['additional_cash_received']) && $data['additional_cash_received'] !== '' && $data['additional_cash_received'] !== null) {
-                        $cashRec = round((float) $data['additional_cash_received'], 2);
-                        if (($additionalPaymentAmount - $cashRec) > 0.01) {
-                            throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al excedente a cobrar.');
-                        }
-                        $additionalCashReceived = $cashRec;
-                        $additionalChangeGiven = round(max(0.00, $cashRec - $additionalPaymentAmount), 2);
-                    } else {
-                        $additionalCashReceived = $additionalPaymentAmount;
-                        $additionalChangeGiven = 0.00;
+                if (! empty($rawAdditionalPayments)) {
+                    if (count($rawAdditionalPayments) > 5) {
+                        throw new InvalidSalePaymentException('Se permiten máximo 5 líneas de pago para el excedente.');
                     }
+
+                    $cashLinesCount = 0;
+                    $sumPaid = 0.00;
+
+                    foreach ($rawAdditionalPayments as $line) {
+                        $rawLineMethod = strtolower(trim((string) ($line['method'] ?? '')));
+                        $lineRef = ! empty($line['reference']) ? mb_substr(strip_tags(trim((string) $line['reference'])), 0, 60) : null;
+                        if (in_array($rawLineMethod, ['nequi', 'daviplata'], true)) {
+                            if ($lineRef === null) {
+                                $lineRef = ucfirst($rawLineMethod);
+                            }
+                            $rawLineMethod = 'transfer';
+                        }
+
+                        if (! in_array($rawLineMethod, ['cash', 'transfer', 'card', 'other'], true)) {
+                            throw new InvalidSalePaymentException("El método de pago '{$rawLineMethod}' es inválido.");
+                        }
+
+                        $amt = round((float) ($line['amount'] ?? 0), 2);
+                        if ($amt <= 0) {
+                            throw new InvalidSalePaymentException('Cada línea de pago del excedente debe tener un monto mayor a cero.');
+                        }
+
+                        $sumPaid = round($sumPaid + $amt, 2);
+
+                        if ($rawLineMethod === 'cash') {
+                            $cashLinesCount++;
+                            if ($cashLinesCount > 1) {
+                                throw new InvalidSalePaymentException('Solo se permite una línea de pago con método Efectivo.');
+                            }
+
+                            if (isset($line['cash_received']) && $line['cash_received'] !== '' && $line['cash_received'] !== null) {
+                                $cashRec = round((float) $line['cash_received'], 2);
+                                if (($amt - $cashRec) > 0.01) {
+                                    throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al monto asignado en efectivo.');
+                                }
+                            } else {
+                                $cashRec = $amt;
+                            }
+                            $chgGiven = round(max(0.00, $cashRec - $amt), 2);
+                            $additionalCashReceived = $cashRec;
+                            $additionalChangeGiven = $chgGiven;
+                        } else {
+                            // Saneamiento estricto: efectivo recibido nunca aplica en medios digitales/tarjeta
+                            $cashRec = null;
+                            $chgGiven = null;
+                        }
+
+                        $resolvedAdditionalPayments[] = [
+                            'method' => $rawLineMethod,
+                            'amount' => $amt,
+                            'reference' => $lineRef,
+                            'cash_received' => $cashRec,
+                            'change_given' => $chgGiven,
+                        ];
+                    }
+
+                    if (abs($sumPaid - $additionalPaymentAmount) > 0.01) {
+                        throw new InvalidSalePaymentException('La suma de los medios de pago no coincide con el excedente a cobrar ($' . number_format($additionalPaymentAmount, 0, ',', '.') . ').');
+                    }
+
+                    $additionalPaymentMethod = count($resolvedAdditionalPayments) === 1
+                        ? $resolvedAdditionalPayments[0]['method']
+                        : 'mixed';
+                } else {
+                    // Compatibilidad retroactiva con payload legado de 1 método
+                    $rawLegacyMethod = strtolower(trim((string) ($data['additional_payment_method'] ?? '')));
+                    $legacyRef = null;
+                    if (in_array($rawLegacyMethod, ['nequi', 'daviplata'], true)) {
+                        $legacyRef = ucfirst($rawLegacyMethod);
+                        $rawLegacyMethod = 'transfer';
+                    }
+
+                    $additionalPaymentMethod = $rawLegacyMethod;
+                    if (! in_array($additionalPaymentMethod, ['cash', 'transfer', 'card', 'other'], true)) {
+                        throw new InvalidSalePaymentException('Debe seleccionar el método de pago para cobrar el excedente del cambio.');
+                    }
+
+                    if ($additionalPaymentMethod === 'cash') {
+                        if (isset($data['additional_cash_received']) && $data['additional_cash_received'] !== '' && $data['additional_cash_received'] !== null) {
+                            $cashRec = round((float) $data['additional_cash_received'], 2);
+                            if (($additionalPaymentAmount - $cashRec) > 0.01) {
+                                throw new InvalidSalePaymentException('El efectivo recibido no puede ser menor al excedente a cobrar.');
+                            }
+                            $additionalCashReceived = $cashRec;
+                            $additionalChangeGiven = round(max(0.00, $cashRec - $additionalPaymentAmount), 2);
+                        } else {
+                            $additionalCashReceived = $additionalPaymentAmount;
+                            $additionalChangeGiven = 0.00;
+                        }
+                    } else {
+                        $additionalCashReceived = null;
+                        $additionalChangeGiven = null;
+                    }
+
+                    $resolvedAdditionalPayments[] = [
+                        'method' => $additionalPaymentMethod,
+                        'amount' => $additionalPaymentAmount,
+                        'reference' => $legacyRef,
+                        'cash_received' => $additionalCashReceived,
+                        'change_given' => $additionalChangeGiven,
+                    ];
                 }
             }
 
@@ -336,6 +430,12 @@ class SaleReturnService
             $returnDate = ! empty($data['return_date'])
                 ? Carbon::parse($data['return_date'], 'America/Bogota')
                 : now('America/Bogota');
+
+            $notes = ! empty($data['notes']) ? strip_tags(trim((string) $data['notes'])) : null;
+            if ($refundAmount > 0 && ! empty($data['refund_reference'])) {
+                $refStr = 'Ref. reembolso: ' . strip_tags(trim((string) $data['refund_reference']));
+                $notes = $notes ? "{$notes} | {$refStr}" : $refStr;
+            }
 
             $saleReturn = SaleReturn::create([
                 'business_id' => $lockedSale->business_id,
@@ -346,7 +446,7 @@ class SaleReturnService
                 'type' => $type,
                 'return_date' => $returnDate,
                 'reason' => strip_tags(trim((string) $data['reason'])),
-                'notes' => ! empty($data['notes']) ? strip_tags(trim((string) $data['notes'])) : null,
+                'notes' => $notes,
                 'returned_base' => $returnedBase,
                 'returned_tax_iva' => $returnedTaxIva,
                 'returned_total' => $returnedTotal,
@@ -362,6 +462,18 @@ class SaleReturnService
                 'additional_change_given' => $additionalChangeGiven,
                 'status' => 'completed',
             ]);
+
+            foreach ($resolvedAdditionalPayments as $payLine) {
+                SaleReturnPayment::create([
+                    'business_id' => $lockedSale->business_id,
+                    'sale_return_id' => $saleReturn->id,
+                    'method' => $payLine['method'],
+                    'amount' => $payLine['amount'],
+                    'reference' => $payLine['reference'],
+                    'cash_received' => $payLine['cash_received'],
+                    'change_given' => $payLine['change_given'],
+                ]);
+            }
 
             foreach ($resolvedReturnItems as $rItem) {
                 SaleReturnItem::create([
@@ -410,7 +522,7 @@ class SaleReturnService
                 );
             }
 
-            return $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product']);
+            return $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product', 'payments']);
         });
     }
 

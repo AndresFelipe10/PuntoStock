@@ -484,7 +484,19 @@
                                         @if ((float) $ret->refund_amount > 0)
                                             <span class="text-danger">-${{ number_format($ret->refund_amount, 0, ',', '.') }} ({{ $ret->refund_method_label }})</span>
                                         @elseif ((float) $ret->additional_payment_amount > 0)
-                                            <span class="text-success">+${{ number_format($ret->additional_payment_amount, 0, ',', '.') }} ({{ $ret->additional_payment_method_label }})</span>
+                                            <span class="text-success">+${{ number_format($ret->additional_payment_amount, 0, ',', '.') }} ({{ $ret->additionalPaymentSummaryLabel() }})</span>
+                                            @if ($ret->payments && $ret->payments->isNotEmpty())
+                                                <div class="text-muted" style="font-size: 0.72rem;">
+                                                    @foreach ($ret->payments as $rp)
+                                                        <div>
+                                                            {{ $rp->method_label }}{{ $rp->reference ? " ({$rp->reference})" : '' }}: ${{ number_format($rp->amount, 0, ',', '.') }}
+                                                            @if (($rp->method instanceof \App\Enums\PaymentMethod ? $rp->method->value : $rp->method) === 'cash' && $rp->cash_received !== null)
+                                                                (Rec. ${{ number_format($rp->cash_received, 0, ',', '.') }} / Cambio ${{ number_format($rp->change_given ?? 0, 0, ',', '.') }})
+                                                            @endif
+                                                        </div>
+                                                    @endforeach
+                                                </div>
+                                            @endif
                                         @elseif ((float) $ret->credit_offset_amount > 0)
                                             <span class="text-primary">Cartera -${{ number_format($ret->credit_offset_amount, 0, ',', '.') }}</span>
                                         @else

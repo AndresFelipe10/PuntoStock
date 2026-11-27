@@ -1094,7 +1094,7 @@
                                 @if ((float) $ret->refund_amount > 0)
                                     <span class="text-danger fw-bold">-${{ number_format($ret->refund_amount, 0, ',', '.') }} ({{ $ret->refund_method_label }})</span>
                                 @elseif ((float) $ret->additional_payment_amount > 0)
-                                    <span class="text-success fw-bold">+${{ number_format($ret->additional_payment_amount, 0, ',', '.') }} ({{ $ret->additional_payment_method_label }})</span>
+                                    <span class="text-success fw-bold">+${{ number_format($ret->additional_payment_amount, 0, ',', '.') }} ({{ $ret->additionalPaymentSummaryLabel() }})</span>
                                 @elseif ((float) $ret->credit_offset_amount > 0)
                                     <span class="text-primary fw-semibold">Cartera -${{ number_format($ret->credit_offset_amount, 0, ',', '.') }}</span>
                                 @else

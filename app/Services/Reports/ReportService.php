@@ -696,7 +696,7 @@ class ReportService
         $saleReturnQuery = SaleReturn::where('business_id', $businessId)
             ->where('status', 'completed')
             ->whereBetween('return_date', [$dateFrom, $dateTo])
-            ->with(['sale', 'customer', 'user']);
+            ->with(['sale', 'customer', 'user', 'payments']);
 
         if (!empty($filters['user_id'])) {
             $saleReturnQuery->where('user_id', (int) $filters['user_id']);
@@ -731,26 +731,55 @@ class ReportService
             }
 
             if ((float) $ret->additional_payment_amount > 0) {
-                $addAmt = (float) $ret->additional_payment_amount;
-                $m = (string) ($ret->additional_payment_method ?: 'cash');
-                if (!isset($byMethod[$m])) {
-                    $byMethod[$m] = [
-                        'name' => ucfirst($m),
-                        'icon' => 'bi-credit-card-2-front',
-                        'color' => 'secondary',
-                        'amount' => 0.00,
-                        'transactions_count' => 0,
-                    ];
-                }
-                $byMethod[$m]['amount'] += $addAmt;
-                $byMethod[$m]['transactions_count']++;
-                $exchangeAdditionalTotal = round($exchangeAdditionalTotal + $addAmt, 2);
+                if ($ret->payments->isNotEmpty()) {
+                    foreach ($ret->payments as $retPayment) {
+                        $m = $retPayment->method instanceof \App\Enums\PaymentMethod
+                            ? $retPayment->method->value
+                            : (string) $retPayment->method;
+                        if (! isset($byMethod[$m])) {
+                            $byMethod[$m] = [
+                                'name' => ucfirst($m),
+                                'icon' => 'bi-credit-card-2-front',
+                                'color' => 'secondary',
+                                'amount' => 0.00,
+                                'transactions_count' => 0,
+                            ];
+                        }
+                        $pAmt = (float) $retPayment->amount;
+                        $byMethod[$m]['amount'] += $pAmt;
+                        $byMethod[$m]['transactions_count']++;
+                        $exchangeAdditionalTotal = round($exchangeAdditionalTotal + $pAmt, 2);
 
-                if ($m === 'cash') {
-                    $rec = $ret->additional_cash_received !== null ? (float) $ret->additional_cash_received : $addAmt;
-                    $chg = $ret->additional_change_given !== null ? (float) $ret->additional_change_given : 0.0;
-                    $byMethod['cash']['nominal_received'] += $rec;
-                    $byMethod['cash']['change_given'] += $chg;
+                        if ($m === 'cash') {
+                            $rec = $retPayment->cash_received !== null ? (float) $retPayment->cash_received : $pAmt;
+                            $chg = $retPayment->change_given !== null ? (float) $retPayment->change_given : 0.0;
+                            $byMethod['cash']['nominal_received'] += $rec;
+                            $byMethod['cash']['change_given'] += $chg;
+                        }
+                    }
+                } else {
+                    // Fallback retroactivo para registros históricos sin filas en sale_return_payments
+                    $addAmt = (float) $ret->additional_payment_amount;
+                    $m = (string) ($ret->additional_payment_method ?: 'cash');
+                    if (! isset($byMethod[$m])) {
+                        $byMethod[$m] = [
+                            'name' => ucfirst($m),
+                            'icon' => 'bi-credit-card-2-front',
+                            'color' => 'secondary',
+                            'amount' => 0.00,
+                            'transactions_count' => 0,
+                        ];
+                    }
+                    $byMethod[$m]['amount'] += $addAmt;
+                    $byMethod[$m]['transactions_count']++;
+                    $exchangeAdditionalTotal = round($exchangeAdditionalTotal + $addAmt, 2);
+
+                    if ($m === 'cash') {
+                        $rec = $ret->additional_cash_received !== null ? (float) $ret->additional_cash_received : $addAmt;
+                        $chg = $ret->additional_change_given !== null ? (float) $ret->additional_change_given : 0.0;
+                        $byMethod['cash']['nominal_received'] += $rec;
+                        $byMethod['cash']['change_given'] += $chg;
+                    }
                 }
             }
         }
@@ -1107,6 +1136,37 @@ class ReportService
                     $cp->method_label,
                     $cp->user?->name ?? 'N/A',
                     $cp->amount,
+                ];
+                fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], $row));
+            }
+
+            fputcsv($handle, []);
+        }
+
+        // Detalle de Devoluciones y Cambios (Notas Crédito)
+        if (!empty($data['sale_returns']) && count($data['sale_returns']) > 0) {
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['DETALLE DE DEVOLUCIONES Y CAMBIOS']));
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], [
+                'Nota Credito',
+                'Fecha y Hora',
+                'Factura Ref',
+                'Tipo',
+                'Valor Devuelto',
+                'Reembolso',
+                'Excedente Cobrado',
+                'Medios Excedente',
+            ]));
+
+            foreach ($data['sale_returns'] as $ret) {
+                $row = [
+                    $ret->return_number,
+                    $ret->return_date->format('Y-m-d H:i'),
+                    $ret->sale?->invoice_number ?? 'N/A',
+                    $ret->type === 'exchange' ? 'Cambio' : 'Devolucion',
+                    $ret->returned_total,
+                    $ret->refund_amount,
+                    $ret->additional_payment_amount,
+                    (float) $ret->additional_payment_amount > 0 ? $ret->additionalPaymentSummaryLabel() : 'N/A',
                 ];
                 fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], $row));
             }

@@ -14,6 +14,7 @@ use App\Models\Role;
 use App\Models\Sale;
 use App\Models\SaleDetail;
 use App\Models\SaleReturn;
+use App\Models\SaleReturnPayment;
 use App\Models\User;
 use App\Services\Barcode\Code128SvgGenerator;
 use App\Services\Dashboard\DashboardService;
@@ -518,5 +519,256 @@ class RetailCommercialDifferentialsTest extends TestCase
         $this->assertIsString($posContent);
         $this->assertStringContainsString('resolveBarcodeTarget', $posContent);
         $this->assertStringNotContainsString('!cart.find(c => c.product_id === products[0].id)', $posContent);
+    }
+
+    public function test_exchange_with_mixed_additional_payments_persists_breakdown_updates_cash_register_and_renders_receipts(): void
+    {
+        $this->retailBusiness->update(['tax_enabled' => false]);
+
+        $prodA = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Camiseta Básica',
+            'sku' => 'ART-MIX-1',
+            'cost_price' => 20000,
+            'sale_price' => 50000,
+            'stock' => 10,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        $prodB = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Chaqueta Impermeable',
+            'sku' => 'ART-MIX-2',
+            'cost_price' => 45000,
+            'sale_price' => 90000,
+            'stock' => 10,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        // Venta inicial: Camiseta $50.000 pagada con Tarjeta
+        $this->actingAs($this->admin)->post(route('sales.store'), [
+            'sale_date' => now('America/Bogota')->format('Y-m-d H:i:s'),
+            'discount_percentage' => 0,
+            'payment_method' => 'card',
+            'payments' => [['method' => 'card', 'amount' => 50000, 'reference' => 'AUTH-101']],
+            'items' => [['product_id' => $prodA->id, 'quantity' => 1]],
+        ])->assertRedirect();
+
+        $sale = Sale::withoutGlobalScopes()->with('details')->latest('id')->firstOrFail();
+
+        // Cambio: Camiseta ($50.000) -> Chaqueta ($90.000) => Excedente $40.000 en pago mixto:
+        // $15.000 en Efectivo (recibe $20.000 -> cambio $5.000) + $25.000 por Nequi (transfer) con referencia
+        $this->actingAs($this->admin)->post(route('sales.returns.store', $sale), [
+            'type' => 'exchange',
+            'reason' => 'Talla o referencia incorrecta',
+            'additional_payments' => [
+                ['method' => 'cash', 'amount' => 15000, 'cash_received' => 20000],
+                ['method' => 'nequi', 'amount' => 25000, 'reference' => 'NEQUI-8899', 'cash_received' => 99999],
+            ],
+            'items' => [['sale_detail_id' => $sale->details->first()->id, 'quantity' => 1, 'restock_inventory' => true]],
+            'exchange_items' => [['product_id' => $prodB->id, 'quantity' => 1]],
+        ])->assertRedirect(route('sales.show', $sale));
+
+        $ret = SaleReturn::withoutGlobalScopes()->with('payments')->latest('id')->firstOrFail();
+        $this->assertEquals(40000.00, (float) $ret->additional_payment_amount);
+        $this->assertEquals('mixed', $ret->additional_payment_method);
+        $this->assertEquals(20000.00, (float) $ret->additional_cash_received);
+        $this->assertEquals(5000.00, (float) $ret->additional_change_given);
+        $this->assertCount(2, $ret->payments);
+
+        $cashLine = $ret->payments->firstWhere('method.value', 'cash') ?? $ret->payments->first(fn ($p) => $p->method->value === 'cash');
+        $transferLine = $ret->payments->first(fn ($p) => $p->method->value === 'transfer');
+        $this->assertNotNull($cashLine);
+        $this->assertNotNull($transferLine);
+        $this->assertEquals(15000.00, (float) $cashLine->amount);
+        $this->assertEquals(20000.00, (float) $cashLine->cash_received);
+        $this->assertEquals(5000.00, (float) $cashLine->change_given);
+        $this->assertEquals(25000.00, (float) $transferLine->amount);
+        $this->assertEquals('NEQUI-8899', $transferLine->reference);
+        $this->assertNull($transferLine->cash_received);
+        $this->assertNull($transferLine->change_given);
+
+        // Conciliación de Cuadre de Caja: Tarjeta 50k + Efectivo 15k + Transferencia 25k = 90k
+        $cashReport = app(ReportService::class)->getCashRegisterReport($this->retailBusiness->id, [
+            'period_type' => 'daily',
+            'date' => now('America/Bogota')->toDateString(),
+        ]);
+
+        $this->assertEquals(50000.00, (float) ($cashReport['by_method']['card']['amount'] ?? 0));
+        $this->assertEquals(15000.00, (float) ($cashReport['by_method']['cash']['amount'] ?? 0));
+        $this->assertEquals(25000.00, (float) ($cashReport['by_method']['transfer']['amount'] ?? 0));
+        $this->assertEquals(15000.00, (float) $cashReport['net_cash_in_drawer']);
+        $this->assertEquals(90000.00, (float) $cashReport['net_turn_balance']);
+        $this->assertEquals(20000.00, (float) $cashReport['by_method']['cash']['nominal_received']);
+        $this->assertEquals(5000.00, (float) $cashReport['by_method']['cash']['change_given']);
+
+        // Vistas de detalle, cuadre e impresión 80mm / Carta muestran el desglose mixto y referencia
+        $this->actingAs($this->employee)->get(route('sales.show', $sale))
+            ->assertOk()
+            ->assertSee('Mixto')
+            ->assertSee('NEQUI-8899');
+
+        $this->actingAs($this->employee)->get(route('reports.cash-register', ['date' => now('America/Bogota')->toDateString()]))
+            ->assertOk()
+            ->assertSee('Mixto');
+
+        $this->actingAs($this->employee)->get(route('sale-returns.print-receipt', $ret))
+            ->assertOk()
+            ->assertSee($ret->return_number)
+            ->assertSee('MIXTO')
+            ->assertSee('NEQUI-8899')
+            ->assertSee('Recibido: $20.000')
+            ->assertSee('Cambio: $5.000');
+
+        $this->actingAs($this->employee)->get(route('sale-returns.print-invoice', $ret))
+            ->assertOk()
+            ->assertSee($ret->return_number)
+            ->assertSee('Mixto')
+            ->assertSee('NEQUI-8899');
+
+        // Aislamiento multi-tenant: otro negocio recibe 404
+        $this->actingAs($this->otherAdmin)->get(route('sale-returns.print-invoice', $ret))->assertNotFound();
+    }
+
+    public function test_exchange_rejects_mismatched_mixed_payment_totals_duplicate_cash_lines_and_strips_cash_received_on_transfer(): void
+    {
+        $this->retailBusiness->update(['tax_enabled' => false]);
+
+        $prodA = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Gorra Deportiva',
+            'sku' => 'ART-VAL-1',
+            'cost_price' => 15000,
+            'sale_price' => 40000,
+            'stock' => 10,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        $prodB = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Morral Viajero',
+            'sku' => 'ART-VAL-2',
+            'cost_price' => 40000,
+            'sale_price' => 80000,
+            'stock' => 10,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->admin)->post(route('sales.store'), [
+            'sale_date' => now('America/Bogota')->format('Y-m-d H:i:s'),
+            'discount_percentage' => 0,
+            'payment_method' => 'cash',
+            'payments' => [['method' => 'cash', 'amount' => 40000]],
+            'items' => [['product_id' => $prodA->id, 'quantity' => 1]],
+        ])->assertRedirect();
+
+        $sale = Sale::withoutGlobalScopes()->with('details')->latest('id')->firstOrFail();
+        $detailId = $sale->details->first()->id;
+
+        // 1. Suma de pagos mixtos no cubre el excedente de $40.000
+        $this->actingAs($this->admin)->postJson(route('sales.returns.store', $sale), [
+            'type' => 'exchange',
+            'reason' => 'Cambio por preferencia del cliente',
+            'additional_payments' => [
+                ['method' => 'cash', 'amount' => 10000, 'cash_received' => 10000],
+                ['method' => 'transfer', 'amount' => 20000],
+            ],
+            'items' => [['sale_detail_id' => $detailId, 'quantity' => 1, 'restock_inventory' => true]],
+            'exchange_items' => [['product_id' => $prodB->id, 'quantity' => 1]],
+        ])->assertStatus(422);
+
+        // 2. Más de una línea en efectivo
+        $this->actingAs($this->admin)->postJson(route('sales.returns.store', $sale), [
+            'type' => 'exchange',
+            'reason' => 'Cambio por preferencia del cliente',
+            'additional_payments' => [
+                ['method' => 'cash', 'amount' => 20000, 'cash_received' => 20000],
+                ['method' => 'cash', 'amount' => 20000, 'cash_received' => 20000],
+            ],
+            'items' => [['sale_detail_id' => $detailId, 'quantity' => 1, 'restock_inventory' => true]],
+            'exchange_items' => [['product_id' => $prodB->id, 'quantity' => 1]],
+        ])->assertStatus(422);
+
+        // 3. Efectivo recibido menor al monto en efectivo
+        $this->actingAs($this->admin)->postJson(route('sales.returns.store', $sale), [
+            'type' => 'exchange',
+            'reason' => 'Cambio por preferencia del cliente',
+            'additional_payments' => [
+                ['method' => 'cash', 'amount' => 20000, 'cash_received' => 10000],
+                ['method' => 'transfer', 'amount' => 20000],
+            ],
+            'items' => [['sale_detail_id' => $detailId, 'quantity' => 1, 'restock_inventory' => true]],
+            'exchange_items' => [['product_id' => $prodB->id, 'quantity' => 1]],
+        ])->assertStatus(422);
+
+        $this->assertSame(0, SaleReturn::withoutGlobalScopes()->count());
+
+        // 4. Transferencia con cash_received residual en payload debe aceptarse pero limpiar cash_received/change_given
+        $this->actingAs($this->admin)->post(route('sales.returns.store', $sale), [
+            'type' => 'exchange',
+            'reason' => 'Defecto de fábrica / Garantía',
+            'additional_payment_method' => 'transfer',
+            'additional_cash_received' => 5000,
+            'additional_payments' => [
+                ['method' => 'transfer', 'amount' => 40000, 'reference' => 'DAVI-550', 'cash_received' => 5000],
+            ],
+            'items' => [['sale_detail_id' => $detailId, 'quantity' => 1, 'restock_inventory' => true]],
+            'exchange_items' => [['product_id' => $prodB->id, 'quantity' => 1]],
+        ])->assertRedirect(route('sales.show', $sale));
+
+        $ret = SaleReturn::withoutGlobalScopes()->with('payments')->latest('id')->firstOrFail();
+        $this->assertEquals('transfer', $ret->additional_payment_method);
+        $this->assertNull($ret->additional_cash_received);
+        $this->assertEquals(0.0, (float) ($ret->additional_change_given ?? 0));
+        $paymentRow = $ret->payments->first();
+        $this->assertNotNull($paymentRow);
+        $this->assertEquals('DAVI-550', $paymentRow->reference);
+        $this->assertNull($paymentRow->cash_received);
+        $this->assertNull($paymentRow->change_given);
+    }
+
+    public function test_sale_return_create_view_renders_reason_quick_shortcuts_and_mixed_payment_controls(): void
+    {
+        $this->retailBusiness->update(['tax_enabled' => false]);
+
+        $prod = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Pantalón Drill',
+            'sku' => 'ART-UX-1',
+            'cost_price' => 30000,
+            'sale_price' => 60000,
+            'stock' => 5,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->admin)->post(route('sales.store'), [
+            'sale_date' => now('America/Bogota')->format('Y-m-d H:i:s'),
+            'discount_percentage' => 0,
+            'payment_method' => 'cash',
+            'payments' => [['method' => 'cash', 'amount' => 60000]],
+            'items' => [['product_id' => $prod->id, 'quantity' => 1]],
+        ])->assertRedirect();
+
+        $sale = Sale::withoutGlobalScopes()->latest('id')->firstOrFail();
+
+        $this->actingAs($this->admin)->get(route('sales.returns.create', $sale))
+            ->assertOk()
+            ->assertSee('Describe el motivo o selecciona un atajo...')
+            ->assertSee('Talla o referencia incorrecta')
+            ->assertSee('Defecto de fábrica / Garantía', false)
+            ->assertSee('Cambio por preferencia del cliente')
+            ->assertSee('Medios de Pago del Excedente')
+            ->assertSee('Agregar método')
+            ->assertSee('excessPaymentLinesContainer');
     }
 }

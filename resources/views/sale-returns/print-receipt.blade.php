@@ -90,6 +90,27 @@
             <div class="row total-row"><span>REEMBOLSADO ({{ strtoupper($saleReturn->refund_method_label ?? '') }}):</span><span>${{ number_format($saleReturn->refund_amount, 0, ',', '.') }}</span></div>
         @elseif ((float) $saleReturn->additional_payment_amount > 0)
             <div class="row total-row"><span>COBRADO ({{ strtoupper($saleReturn->additional_payment_method_label ?? '') }}):</span><span>${{ number_format($saleReturn->additional_payment_amount, 0, ',', '.') }}</span></div>
+            @if ($saleReturn->payments && $saleReturn->payments->isNotEmpty())
+                <div style="margin-top: 4px; font-size: 11px;">
+                    @foreach ($saleReturn->payments as $rp)
+                        <div class="row">
+                            <span>{{ $rp->method_label }}{{ $rp->reference ? " ({$rp->reference})" : '' }}:</span>
+                            <span>${{ number_format($rp->amount, 0, ',', '.') }}</span>
+                        </div>
+                        @if (($rp->method instanceof \App\Enums\PaymentMethod ? $rp->method->value : $rp->method) === 'cash' && $rp->cash_received !== null)
+                            <div class="row" style="font-size: 10px;">
+                                <span>  Recibido: ${{ number_format($rp->cash_received, 0, ',', '.') }}</span>
+                                <span>Cambio: ${{ number_format($rp->change_given ?? 0, 0, ',', '.') }}</span>
+                            </div>
+                        @endif
+                    @endforeach
+                </div>
+            @elseif ($saleReturn->additional_payment_method === 'cash' && $saleReturn->additional_cash_received !== null)
+                <div class="row" style="font-size: 10px;">
+                    <span>  Recibido: ${{ number_format($saleReturn->additional_cash_received, 0, ',', '.') }}</span>
+                    <span>Cambio: ${{ number_format($saleReturn->additional_change_given ?? 0, 0, ',', '.') }}</span>
+                </div>
+            @endif
         @else
             <div class="row total-row"><span>DIFERENCIA CAJA:</span><span>$0</span></div>
         @endif

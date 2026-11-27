@@ -135,7 +135,28 @@
                 @if ((float) $saleReturn->refund_amount > 0)
                     <div class="totals-row total"><span>Reembolso ({{ $saleReturn->refund_method_label }})</span><span>${{ number_format($saleReturn->refund_amount, 2, ',', '.') }}</span></div>
                 @elseif ((float) $saleReturn->additional_payment_amount > 0)
-                    <div class="totals-row total"><span>Excedente Cobrado ({{ $saleReturn->additional_payment_method_label }})</span><span>${{ number_format($saleReturn->additional_payment_amount, 2, ',', '.') }}</span></div>
+                    <div class="totals-row total"><span>Excedente Cobrado ({{ $saleReturn->additionalPaymentSummaryLabel() }})</span><span>${{ number_format($saleReturn->additional_payment_amount, 2, ',', '.') }}</span></div>
+                    @if ($saleReturn->payments->isNotEmpty())
+                        @foreach ($saleReturn->payments as $rp)
+                            <div class="totals-row" style="font-size: 12px; color: #555; padding-top: 3px;">
+                                <span>
+                                    &bull; {{ $rp->method_label }}@if ($rp->reference) (Ref: {{ $rp->reference }})@endif
+                                </span>
+                                <span>${{ number_format($rp->amount, 2, ',', '.') }}</span>
+                            </div>
+                            @if ($rp->method?->value === 'cash' && (float) $rp->cash_received > 0)
+                                <div class="totals-row" style="font-size: 11px; color: #666;">
+                                    <span>&nbsp;&nbsp;Recibido / Cambio</span>
+                                    <span>${{ number_format($rp->cash_received, 2, ',', '.') }} / ${{ number_format($rp->change_given ?? 0, 2, ',', '.') }}</span>
+                                </div>
+                            @endif
+                        @endforeach
+                    @elseif ((float) $saleReturn->additional_cash_received > 0)
+                        <div class="totals-row" style="font-size: 12px; color: #555; padding-top: 3px;">
+                            <span>Efectivo Recibido / Cambio</span>
+                            <span>${{ number_format($saleReturn->additional_cash_received, 2, ',', '.') }} / ${{ number_format($saleReturn->additional_change_given ?? 0, 2, ',', '.') }}</span>
+                        </div>
+                    @endif
                 @else
                     <div class="totals-row total"><span>Diferencia en Caja</span><span>$0</span></div>
                 @endif

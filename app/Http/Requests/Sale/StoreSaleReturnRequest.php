@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Sale;
 
+use App\Enums\PaymentMethod;
 use App\Http\Requests\Concerns\NormalizesCopMonetaryFields;
 use App\Models\Product;
 use App\Models\SaleReturn;
@@ -37,10 +38,27 @@ class StoreSaleReturnRequest extends FormRequest
                 Rule::exists('products', 'id')->where('business_id', $businessId),
             ],
             'exchange_items.*.quantity' => ['required_with:exchange_items.*', 'numeric', 'min:0.001', 'max:99999'],
-            'refund_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other', 'nequi', 'daviplata'])],
-            'additional_payment_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other', 'nequi', 'daviplata'])],
+            'refund_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other'])],
+            'refund_reference' => ['nullable', 'string', 'max:60'],
+            'additional_payment_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other', 'mixed'])],
             'additional_cash_received' => ['nullable', 'numeric', 'min:0'],
+            'additional_payments' => ['nullable', 'array', 'min:1', 'max:5'],
+            'additional_payments.*.method' => ['required_with:additional_payments.*', Rule::in(PaymentMethod::values())],
+            'additional_payments.*.amount' => ['required_with:additional_payments.*', 'numeric', 'gt:0'],
+            'additional_payments.*.reference' => ['nullable', 'string', 'max:60'],
+            'additional_payments.*.cash_received' => ['nullable', 'numeric', 'min:0'],
         ];
+    }
+
+    protected function sanitizeCurrency(mixed $value): ?float
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $normalized = $this->normalizeCopMoney($value);
+
+        return is_numeric($normalized) ? (float) $normalized : null;
     }
 
     protected function prepareForValidation(): void
@@ -69,9 +87,86 @@ class StoreSaleReturnRequest extends FormRequest
             $this->merge(['exchange_items' => $filteredEx]);
         }
 
-        if ($this->filled('additional_cash_received')) {
-            $norm = $this->normalizeCopMoney($this->input('additional_cash_received'));
-            $this->merge(['additional_cash_received' => is_numeric($norm) ? (float) $norm : null]);
+        if ($this->filled('refund_method')) {
+            $rawRefMethod = strtolower(trim((string) $this->input('refund_method')));
+            if (in_array($rawRefMethod, ['nequi', 'daviplata'], true)) {
+                $this->merge(['refund_method' => 'transfer']);
+                if (! $this->filled('refund_reference')) {
+                    $this->merge(['refund_reference' => ucfirst($rawRefMethod)]);
+                }
+            } else {
+                $this->merge(['refund_method' => $rawRefMethod]);
+            }
+        }
+
+        if ($this->filled('refund_reference')) {
+            $refClean = mb_substr(strip_tags(trim((string) $this->input('refund_reference'))), 0, 60);
+            $this->merge(['refund_reference' => $refClean !== '' ? $refClean : null]);
+        }
+
+        if ($this->filled('additional_payment_method')) {
+            $rawAddMethod = strtolower(trim((string) $this->input('additional_payment_method')));
+            if (in_array($rawAddMethod, ['nequi', 'daviplata'], true)) {
+                $this->merge([
+                    'additional_payment_method' => 'transfer',
+                    'additional_cash_received' => null,
+                ]);
+            } elseif ($rawAddMethod !== 'cash') {
+                $this->merge([
+                    'additional_payment_method' => $rawAddMethod,
+                    'additional_cash_received' => null,
+                ]);
+            } else {
+                $this->merge([
+                    'additional_payment_method' => 'cash',
+                    'additional_cash_received' => $this->filled('additional_cash_received')
+                        ? $this->sanitizeCurrency($this->input('additional_cash_received'))
+                        : null,
+                ]);
+            }
+        } elseif ($this->has('additional_cash_received')) {
+            $this->merge([
+                'additional_cash_received' => $this->filled('additional_cash_received')
+                    ? $this->sanitizeCurrency($this->input('additional_cash_received'))
+                    : null,
+            ]);
+        }
+
+        if ($this->has('additional_payments') && is_array($this->input('additional_payments'))) {
+            $cleanedPayments = [];
+            foreach ($this->input('additional_payments') as $p) {
+                if (! is_array($p)) {
+                    continue;
+                }
+
+                $rawMethod = strtolower(trim((string) ($p['method'] ?? 'cash')));
+                $cleanRef = isset($p['reference']) ? mb_substr(strip_tags(trim((string) $p['reference'])), 0, 60) : '';
+                if (in_array($rawMethod, ['nequi', 'daviplata'], true)) {
+                    $p['method'] = 'transfer';
+                    if ($cleanRef === '') {
+                        $cleanRef = ucfirst($rawMethod);
+                    }
+                } else {
+                    $p['method'] = $rawMethod;
+                }
+                $p['reference'] = $cleanRef !== '' ? $cleanRef : null;
+
+                if (isset($p['amount'])) {
+                    $p['amount'] = $this->sanitizeCurrency($p['amount']) ?? 0;
+                }
+
+                // Saneamiento estricto: efectivo recibido aplica únicamente a líneas de Efectivo
+                if ($p['method'] !== 'cash') {
+                    $p['cash_received'] = null;
+                } else {
+                    $p['cash_received'] = (isset($p['cash_received']) && $p['cash_received'] !== '' && $p['cash_received'] !== null)
+                        ? $this->sanitizeCurrency($p['cash_received'])
+                        : null;
+                }
+
+                $cleanedPayments[] = $p;
+            }
+            $this->merge(['additional_payments' => $cleanedPayments]);
         }
     }
 
@@ -92,6 +187,32 @@ class StoreSaleReturnRequest extends FormRequest
                     }
                 }
             }
+
+            $additionalPayments = $this->input('additional_payments');
+            if (is_array($additionalPayments) && count($additionalPayments) > 0) {
+                $cashCount = 0;
+                foreach ($additionalPayments as $index => $payment) {
+                    $method = $payment['method'] ?? '';
+                    $amount = (float) ($payment['amount'] ?? 0);
+
+                    if ($method === 'cash') {
+                        $cashCount++;
+                        if (isset($payment['cash_received']) && $payment['cash_received'] !== '' && $payment['cash_received'] !== null) {
+                            $cashReceived = (float) $payment['cash_received'];
+                            if (($amount - $cashReceived) > 0.01) {
+                                $validator->errors()->add(
+                                    "additional_payments.{$index}.cash_received",
+                                    'El efectivo recibido debe ser mayor o igual al monto asignado en efectivo.'
+                                );
+                            }
+                        }
+                    }
+                }
+
+                if ($cashCount > 1) {
+                    $validator->errors()->add('additional_payments', 'Solo se permite una línea de pago con método Efectivo.');
+                }
+            }
         });
     }
 
@@ -101,6 +222,7 @@ class StoreSaleReturnRequest extends FormRequest
             'reason.required' => 'Debes indicar el motivo de la devolución o cambio.',
             'items.required' => 'Debes seleccionar al menos un producto y cantidad a devolver.',
             'items.min' => 'Debes seleccionar al menos un producto y cantidad a devolver.',
+            'additional_payments.max' => 'Se permiten máximo 5 líneas de pago para cubrir el excedente.',
         ];
     }
 }

@@ -191,6 +191,7 @@ class SaleController extends Controller
             'creditPayments.user',
             'returns.items.product',
             'returns.exchangeItems.product',
+            'returns.payments',
             'returns.user',
             'restaurantOrder',
             'business',

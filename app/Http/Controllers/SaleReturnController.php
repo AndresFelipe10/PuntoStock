@@ -12,6 +12,7 @@ use App\Models\Sale;
 use App\Models\SaleReturn;
 use App\Services\Sales\SaleReturnService;
 use App\Services\Tenant\TenantManager;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -94,7 +95,7 @@ class SaleReturnController extends Controller
         ]);
     }
 
-    public function store(StoreSaleReturnRequest $request, Sale $sale): RedirectResponse
+    public function store(StoreSaleReturnRequest $request, Sale $sale): RedirectResponse|JsonResponse
     {
         abort_if((int) $sale->business_id !== (int) session('current_business_id'), 403);
 
@@ -105,12 +106,28 @@ class SaleReturnController extends Controller
                 userId: (int) auth()->id()
             );
 
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => "Nota Crédito {$saleReturn->return_number} registrada exitosamente.",
+                    'sale_return_id' => $saleReturn->id,
+                    'return_number' => $saleReturn->return_number,
+                ], 201);
+            }
+
             return redirect()->route('sales.show', $sale)
                 ->with('status', "Nota Crédito {$saleReturn->return_number} registrada exitosamente.")
                 ->with('last_sale_return_id', $saleReturn->id);
         } catch (InsufficientStockException | InvalidSaleItemException | InvalidSalePaymentException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['additional_payments' => [$e->getMessage()]],
+                ], 422);
+            }
+
             return redirect()->back()
                 ->withInput()
+                ->withErrors(['additional_payments' => $e->getMessage()])
                 ->with('error', $e->getMessage());
         }
     }
@@ -120,7 +137,7 @@ class SaleReturnController extends Controller
         Gate::authorize('view', $saleReturn);
         abort_if((int) $saleReturn->business_id !== (int) session('current_business_id'), 403);
 
-        $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product', 'business']);
+        $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product', 'payments', 'business']);
         $business = $saleReturn->business ?? Business::findOrFail(session('current_business_id'));
 
         return view('sale-returns.print-receipt', [
@@ -134,7 +151,7 @@ class SaleReturnController extends Controller
         Gate::authorize('view', $saleReturn);
         abort_if((int) $saleReturn->business_id !== (int) session('current_business_id'), 403);
 
-        $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product', 'business']);
+        $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product', 'payments', 'business']);
         $business = $saleReturn->business ?? Business::findOrFail(session('current_business_id'));
 
         return view('sale-returns.print-invoice', [
