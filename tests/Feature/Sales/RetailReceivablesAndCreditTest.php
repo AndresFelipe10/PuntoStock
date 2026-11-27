@@ -938,7 +938,10 @@ class RetailReceivablesAndCreditTest extends TestCase
             ->assertSee('Medios de Pago del Abono')
             ->assertSee('btnAddAbonoPayment')
             ->assertSee('abonoPaymentLinesContainer')
-            ->assertSee('btnSaveAbono');
+            ->assertSee('btnSaveAbono')
+            ->assertSee('id="registerAbonoForm" class="modal-content', false)
+            ->assertSee('overflow-y: auto;', false)
+            ->assertSee('flex-shrink: 0;', false);
 
         $this->actingAs($this->retailEmployee)
             ->withSession(['current_business_id' => $this->retailBusiness->id])
@@ -947,6 +950,7 @@ class RetailReceivablesAndCreditTest extends TestCase
             ->assertSee('Medios de Pago del Abono')
             ->assertSee('btnAddAbonoPayment')
             ->assertSee('abonoPaymentLinesContainer')
-            ->assertSee('btnSaveAbono');
+            ->assertSee('btnSaveAbono')
+            ->assertSee('id="registerAbonoForm" class="modal-content', false);
     }
 }

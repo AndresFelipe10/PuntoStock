@@ -1,79 +1,111 @@
 {{-- Modal reutilizable para Registrar Abono de Cartera (Simple o Mixto) --}}
+<style>
+    #registerAbonoModal .modal-dialog {
+        max-height: calc(100dvh - 1.5rem);
+        height: auto;
+        margin: 0.75rem auto;
+    }
+    #registerAbonoModal .modal-content {
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100dvh - 1.5rem);
+        overflow: hidden;
+    }
+    @media (min-width: 576px) {
+        #registerAbonoModal .modal-dialog {
+            max-height: calc(100dvh - 2rem);
+            margin: 1rem auto;
+        }
+        #registerAbonoModal .modal-content {
+            max-height: calc(100dvh - 2rem);
+        }
+    }
+    #registerAbonoModal .modal-header,
+    #registerAbonoModal .modal-footer {
+        flex-shrink: 0;
+    }
+    #registerAbonoModal .modal-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+</style>
+
 <div class="modal fade" id="registerAbonoModal" tabindex="-1" aria-labelledby="registerAbonoModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
-        <div class="modal-content rounded-4 border-0 shadow">
-            <form method="POST" action="" id="registerAbonoForm">
-                @csrf
-                <div class="modal-header border-bottom">
-                    <h5 class="modal-title fw-bold" id="registerAbonoModalLabel">
-                        <i class="bi bi-cash-coin text-primary me-2"></i>Registrar Abono
-                    </h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-                </div>
-                <div class="modal-body p-4">
-                    <div class="bg-light rounded-3 p-3 border mb-3 small">
-                        <div class="d-flex justify-content-between mb-1">
-                            <span class="text-muted">Factura:</span>
-                            <strong class="font-monospace" id="abonoModalInvoice">—</strong>
-                        </div>
-                        <div class="d-flex justify-content-between mb-1">
-                            <span class="text-muted">Cliente:</span>
-                            <strong id="abonoModalCustomer">—</strong>
-                        </div>
-                        <div class="d-flex justify-content-between border-top pt-1 mt-1">
-                            <span class="text-muted fw-semibold">Saldo Pendiente:</span>
-                            <strong class="text-danger font-monospace fs-6" id="abonoModalBalanceDisplay">$0</strong>
-                        </div>
+        <form method="POST" action="" id="registerAbonoForm" class="modal-content rounded-4 border-0 shadow">
+            @csrf
+            <div class="modal-header border-bottom py-3 px-4">
+                <h5 class="modal-title fw-bold" id="registerAbonoModalLabel">
+                    <i class="bi bi-cash-coin text-primary me-2"></i>Registrar Abono
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body p-3 p-sm-4">
+                <div class="bg-light rounded-3 p-2 px-3 border mb-3 small">
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">Factura:</span>
+                        <strong class="font-monospace" id="abonoModalInvoice">—</strong>
                     </div>
-
-                    <div class="mb-3">
-                        <label for="abono_amount" class="form-label small fw-semibold text-secondary">Valor del Abono (COP) <span class="text-danger">*</span></label>
-                        <div class="input-group">
-                            <span class="input-group-text">$</span>
-                            <input type="number" step="0.01" min="1" id="abono_amount" name="amount" class="form-control fw-bold font-monospace" required>
-                            <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" id="btnAbonoSaldoTotal">Saldo total</button>
-                        </div>
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">Cliente:</span>
+                        <strong id="abonoModalCustomer">—</strong>
                     </div>
-
-                    {{-- Constructor Interactivo de Medios de Pago (1 a 5 líneas, máx. 1 en efectivo) --}}
-                    <div class="mb-3">
-                        <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap">
-                            <label class="form-label small fw-bold text-dark mb-0">
-                                <i class="bi bi-wallet2 text-primary me-1"></i>Medios de Pago del Abono
-                            </label>
-                            <button type="button" class="btn btn-outline-primary btn-sm rounded-pill py-0 px-3 fw-semibold" id="btnAddAbonoPayment">
-                                <i class="bi bi-plus-circle me-1"></i>Agregar método
-                            </button>
-                        </div>
-
-                        <div id="abonoPaymentLinesContainer"></div>
-
-                        <div class="p-2 rounded-3 border bg-light small mt-2" id="abonoCoverageBox">
-                            <div class="d-flex justify-content-between">
-                                <span class="text-muted">Total Medios de Pago:</span>
-                                <strong class="font-monospace" id="abonoEnteredTotal">$0</strong>
-                            </div>
-                            <div class="d-flex justify-content-between mt-1">
-                                <span class="text-muted">Valor del Abono:</span>
-                                <strong class="font-monospace" id="abonoTargetAmount">$0</strong>
-                            </div>
-                            <div class="mt-1 fw-semibold text-center" id="abonoCoverageStatus"></div>
-                        </div>
-                    </div>
-
-                    <div class="mb-0">
-                        <label for="abono_notes" class="form-label small fw-semibold text-secondary">Notas (Opcional)</label>
-                        <textarea id="abono_notes" name="notes" class="form-control" rows="2" maxlength="500" placeholder="Observaciones del abono..."></textarea>
+                    <div class="d-flex justify-content-between border-top pt-1 mt-1">
+                        <span class="text-muted fw-semibold">Saldo Pendiente:</span>
+                        <strong class="text-danger font-monospace fs-6" id="abonoModalBalanceDisplay">$0</strong>
                     </div>
                 </div>
-                <div class="modal-footer border-top bg-light">
-                    <button type="button" class="btn btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold" id="btnSaveAbono">
-                        <i class="bi bi-check2-circle me-1"></i> Guardar Abono
-                    </button>
+
+                <div class="mb-3">
+                    <label for="abono_amount" class="form-label small fw-semibold text-secondary mb-1">Valor del Abono (COP) <span class="text-danger">*</span></label>
+                    <div class="input-group">
+                        <span class="input-group-text">$</span>
+                        <input type="number" step="0.01" min="1" id="abono_amount" name="amount" class="form-control fw-bold font-monospace" required>
+                        <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" id="btnAbonoSaldoTotal">Saldo total</button>
+                    </div>
                 </div>
-            </form>
-        </div>
+
+                {{-- Constructor Interactivo de Medios de Pago (1 a 5 líneas, máx. 1 en efectivo) --}}
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap">
+                        <label class="form-label small fw-bold text-dark mb-0">
+                            <i class="bi bi-wallet2 text-primary me-1"></i>Medios de Pago del Abono
+                        </label>
+                        <button type="button" class="btn btn-outline-primary btn-sm rounded-pill py-0 px-3 fw-semibold" id="btnAddAbonoPayment">
+                            <i class="bi bi-plus-circle me-1"></i>Agregar método
+                        </button>
+                    </div>
+
+                    <div id="abonoPaymentLinesContainer"></div>
+
+                    <div class="p-2 rounded-3 border bg-light small mt-2" id="abonoCoverageBox">
+                        <div class="d-flex justify-content-between">
+                            <span class="text-muted">Total Medios de Pago:</span>
+                            <strong class="font-monospace" id="abonoEnteredTotal">$0</strong>
+                        </div>
+                        <div class="d-flex justify-content-between mt-1">
+                            <span class="text-muted">Valor del Abono:</span>
+                            <strong class="font-monospace" id="abonoTargetAmount">$0</strong>
+                        </div>
+                        <div class="mt-1 fw-semibold text-center" id="abonoCoverageStatus"></div>
+                    </div>
+                </div>
+
+                <div class="mb-0">
+                    <label for="abono_notes" class="form-label small fw-semibold text-secondary mb-1">Notas (Opcional)</label>
+                    <textarea id="abono_notes" name="notes" class="form-control form-control-sm" rows="2" maxlength="500" placeholder="Observaciones del abono..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer border-top bg-light py-2 px-4">
+                <button type="button" class="btn btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold" id="btnSaveAbono">
+                    <i class="bi bi-check2-circle me-1"></i> Guardar Abono
+                </button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -385,6 +417,11 @@ document.addEventListener('DOMContentLoaded', function () {
                 cash_received: null,
             });
             renderPaymentLines();
+
+            const lastLine = linesContainer ? linesContainer.lastElementChild : null;
+            if (lastLine && typeof lastLine.scrollIntoView === 'function') {
+                lastLine.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
         });
     }
 
