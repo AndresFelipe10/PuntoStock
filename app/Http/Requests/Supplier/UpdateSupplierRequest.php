@@ -25,8 +25,8 @@ class UpdateSupplierRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'min:2', 'max:100'],
-            'identification_number' => ['nullable', 'string', 'min:5', 'max:15', 'regex:/^\d{5,15}(-\d)?$/'],
-            'contact_name' => ['nullable', 'string', 'min:2', 'max:80', 'regex:/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s.\'-]+$/u'],
+            'identification_number' => ['nullable', 'string', 'min:5', 'max:17', 'regex:/^\d{5,15}(-\d)?$/'],
+            'contact_name' => ['nullable', 'string', 'min:2', 'max:80', 'regex:/^[\p{L}\s.\'\-]+$/u'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'min:7', 'max:15', 'regex:/^\+?[0-9]{7,15}$/'],
             'address' => [
@@ -47,11 +47,11 @@ class UpdateSupplierRequest extends FormRequest
             'name.min' => 'El nombre del proveedor debe tener al menos 2 caracteres.',
             'name.max' => 'El nombre del proveedor no puede superar los 100 caracteres.',
             'identification_number.min' => 'El NIT o documento debe tener al menos 5 dígitos.',
-            'identification_number.max' => 'El NIT o documento no puede superar los 15 caracteres.',
-            'identification_number.regex' => 'El NIT o documento debe contener entre 5 y 15 dígitos numéricos (con guion y dígito de verificación opcional).',
+            'identification_number.max' => 'El NIT o documento no puede superar los 15 dígitos.',
+            'identification_number.regex' => 'El NIT o cédula debe contener entre 5 y 15 dígitos numéricos (se permiten puntos y guion con dígito de verificación opcional).',
             'contact_name.min' => 'El nombre de contacto debe tener al menos 2 caracteres.',
             'contact_name.max' => 'El nombre de contacto no puede superar los 80 caracteres.',
-            'contact_name.regex' => 'El nombre de contacto solo debe contener letras, espacios, puntos o guiones.',
+            'contact_name.regex' => 'La persona de contacto solo puede contener letras y espacios (sin números).',
             'phone.min' => 'El teléfono debe tener al menos 7 dígitos.',
             'phone.max' => 'El teléfono no puede superar los 15 dígitos.',
             'phone.regex' => 'El teléfono debe contener únicamente números (entre 7 y 15 dígitos) y opcionalmente el prefijo +.',
@@ -87,8 +87,13 @@ class UpdateSupplierRequest extends FormRequest
         }
 
         $nit = $this->input('identification_number');
-        if ($nit !== null && trim((string)$nit) === '') {
-            $nit = null;
+        if ($nit !== null) {
+            $nit = trim((string) $nit);
+            if ($nit === '') {
+                $nit = null;
+            } elseif (! preg_match('/[a-zA-Z]/', $nit)) {
+                $nit = preg_replace('/[\s.]+/', '', $nit);
+            }
         }
 
         $email = $this->input('email');

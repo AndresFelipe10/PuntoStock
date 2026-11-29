@@ -64,7 +64,7 @@
                 <h2>Ingreso de Compra</h2>
                 <p class="doc-number">{{ $purchase->purchase_number }}</p>
                 <p>Fecha: {{ $purchase->purchase_date->format('d/m/Y H:i') }}</p>
-                <p>Estado: <strong>{{ $purchase->status === 'cancelled' ? 'ANULADA' : strtoupper($purchase->payment_status) }}</strong></p>
+                <p>Estado: <strong>{{ mb_strtoupper($purchase->payment_status_label, 'UTF-8') }}</strong></p>
             </div>
         </div>
 

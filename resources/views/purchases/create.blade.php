@@ -3,14 +3,229 @@
 @section('title', 'Registrar Compra a Proveedor')
 
 @section('content')
-<div class="container-fluid px-3 px-md-4 py-3">
+<style>
+    .cost-mode-card {
+        background: #ffffff;
+        border: 1.5px solid #cbd5e1;
+        color: #1e293b;
+        transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+        min-height: 68px;
+        position: relative;
+        cursor: pointer;
+    }
+    .cost-mode-card:hover {
+        border-color: #93c5fd;
+        background: #f8fafc;
+    }
+    .cost-mode-card .cost-mode-title {
+        color: #1B2A49;
+        font-weight: 700;
+        font-size: 0.875rem;
+        line-height: 1.25;
+    }
+    .cost-mode-card .cost-mode-sub {
+        color: #64748b;
+        font-size: 0.76rem;
+        line-height: 1.3;
+        margin-top: 0.2rem;
+    }
+    .cost-mode-card .cost-mode-check {
+        display: none;
+        color: #0d6efd;
+        font-size: 1rem;
+    }
+    .btn-check:checked + .cost-mode-card {
+        background: #EEF4FF !important;
+        border: 2px solid #0d6efd !important;
+        box-shadow: 0 3px 10px rgba(13, 110, 253, 0.14);
+    }
+    .btn-check:checked + .cost-mode-card .cost-mode-title {
+        color: #0F172A !important;
+    }
+    .btn-check:checked + .cost-mode-card .cost-mode-sub {
+        color: #475569 !important;
+    }
+    .btn-check:checked + .cost-mode-card .cost-mode-check {
+        display: inline-block;
+    }
+    .btn-check:focus-visible + .cost-mode-card {
+        outline: 2px solid #0d6efd;
+        outline-offset: 2px;
+    }
+
+    .pay-mode-pill {
+        background: #ffffff;
+        border: 1.5px solid #cbd5e1;
+        color: #334155;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease;
+    }
+    .btn-check:checked + .pay-mode-pill-cash {
+        background: #ecfdf5 !important;
+        border: 2px solid #16a34a !important;
+        color: #14532d !important;
+    }
+    .btn-check:checked + .pay-mode-pill-credit {
+        background: #fef3c7 !important;
+        border: 2px solid #d97706 !important;
+        color: #78350f !important;
+    }
+
+    #supplier_id {
+        min-width: 0;
+        text-overflow: ellipsis;
+    }
+
+    #purchaseItemsTable .no-spinners::-webkit-inner-spin-button,
+    #purchaseItemsTable .no-spinners::-webkit-outer-spin-button {
+        -webkit-appearance: none !important;
+        margin: 0 !important;
+        display: none !important;
+        opacity: 0 !important;
+    }
+    #purchaseItemsTable .no-spinners {
+        -moz-appearance: textfield !important;
+    }
+
+    @media (min-width: 992px) {
+        #purchaseItemsTable th,
+        #purchaseItemsTable td {
+            padding: 0.6rem 0.45rem;
+            vertical-align: top;
+        }
+        #purchaseItemsTable .col-item-product {
+            min-width: 145px;
+        }
+        #purchaseItemsTable .col-item-qty {
+            width: 108px;
+            min-width: 104px;
+        }
+        #purchaseItemsTable .col-item-cost {
+            width: 112px;
+            min-width: 108px;
+        }
+        #purchaseItemsTable .col-item-iva {
+            width: 82px;
+            min-width: 82px;
+        }
+        #purchaseItemsTable .item-tax-select {
+            padding-left: 0.45rem;
+            padding-right: 1.55rem;
+            min-width: 74px;
+        }
+        #purchaseItemsTable .col-item-pvp {
+            width: 124px;
+            min-width: 118px;
+        }
+        #purchaseItemsTable .col-item-subtotal {
+            width: 90px;
+            min-width: 86px;
+        }
+        #purchaseItemsTable .col-item-action {
+            width: 36px;
+            min-width: 36px;
+        }
+    }
+
+    @media (max-width: 991.98px) {
+        .purchase-items-wrap {
+            overflow-x: visible !important;
+        }
+        #purchaseItemsTable,
+        #purchaseItemsTable tbody {
+            display: block;
+            width: 100%;
+        }
+        #purchaseItemsTable thead {
+            display: none;
+        }
+        #purchaseItemsTable tbody tr#emptyItemsRow {
+            display: block;
+            width: 100%;
+        }
+        #purchaseItemsTable tbody tr#emptyItemsRow td {
+            display: block;
+            width: 100%;
+            border: 0;
+        }
+        #purchaseItemsTable tbody tr:not(#emptyItemsRow) {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 0.65rem;
+            border: 1px solid #cbd5e1;
+            border-radius: 0.85rem;
+            padding: 0.85rem;
+            margin-bottom: 0.75rem;
+            background: #ffffff;
+            position: relative;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        }
+        #purchaseItemsTable tbody tr:not(#emptyItemsRow) td {
+            display: block;
+            width: 100% !important;
+            min-width: 0 !important;
+            border: 0;
+            padding: 0;
+        }
+        #purchaseItemsTable tbody tr:not(#emptyItemsRow) td.col-item-product {
+            grid-column: 1 / -1;
+            padding-right: 2.75rem !important;
+            padding-bottom: 0.45rem !important;
+            border-bottom: 1px solid #f1f5f9 !important;
+        }
+        #purchaseItemsTable tbody tr:not(#emptyItemsRow) td.col-item-action {
+            position: absolute;
+            top: 0.65rem;
+            right: 0.65rem;
+            width: auto !important;
+        }
+        #purchaseItemsTable tbody tr:not(#emptyItemsRow) td.col-item-action .btn-remove-item {
+            min-width: 40px;
+            min-height: 40px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 0.5rem;
+            background: #fef2f2;
+        }
+        #purchaseItemsTable tbody tr:not(#emptyItemsRow) td[data-label]::before {
+            content: attr(data-label);
+            display: block;
+            font-size: 0.68rem;
+            font-weight: 700;
+            color: #475569;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            margin-bottom: 0.25rem;
+        }
+        #purchaseItemsTable tbody tr:not(#emptyItemsRow) td.col-item-subtotal {
+            grid-column: 1 / -1;
+            display: flex !important;
+            justify-content: space-between;
+            align-items: center;
+            border-top: 1px dashed #cbd5e1 !important;
+            padding-top: 0.5rem !important;
+            margin-top: 0.15rem;
+            text-align: right;
+            font-size: 0.95rem;
+        }
+        #purchaseItemsTable tbody tr:not(#emptyItemsRow) td.col-item-subtotal::before {
+            margin-bottom: 0;
+        }
+    }
+</style>
+
+<div class="container-fluid px-2 px-md-4 py-3">
     <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
         <div>
-            <div class="d-flex align-items-center gap-2">
-                <a href="{{ route('purchases.index') }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <a href="{{ route('purchases.index') }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3" style="min-height: 36px; display: inline-flex; align-items: center;">
                     <i class="bi bi-arrow-left me-1"></i> Volver
                 </a>
-                <h3 class="fw-bold mb-0">
+                <h3 class="fw-bold mb-0" style="color: #1B2A49;">
                     <i class="bi bi-bag-plus text-primary me-2"></i>Registrar Compra a Proveedor
                 </h3>
             </div>
@@ -26,13 +241,13 @@
             {{-- Columna Principal Izquierda: Proveedor, Política de Costos e Ítems --}}
             <div class="col-12 col-xl-8">
                 {{-- Card 1: Encabezado de Factura --}}
-                <div class="card border-0 shadow-sm rounded-4 mb-4">
-                    <div class="card-header bg-white py-3 px-4 border-bottom">
-                        <h5 class="fw-bold mb-0">1. Datos de la Factura y Política de Costos</h5>
+                <div class="card card-custom border-0 shadow-sm rounded-4 mb-4">
+                    <div class="card-header bg-white py-3 px-3 px-md-4 border-bottom rounded-top-4">
+                        <h5 class="fw-bold mb-0" style="color: #1B2A49;">1. Datos de la Factura y Política de Costos</h5>
                     </div>
                     <div class="card-body p-3 p-md-4">
                         <div class="row g-3 mb-3">
-                            <div class="col-md-6">
+                            <div class="col-12">
                                 <label for="supplier_id" class="form-label small fw-semibold text-secondary mb-1">
                                     Proveedor <span class="text-danger">*</span>
                                 </label>
@@ -45,7 +260,7 @@
                                             </option>
                                         @endforeach
                                     </select>
-                                    <button type="button" class="btn btn-outline-primary fw-semibold" data-bs-toggle="modal" data-bs-target="#quickSupplierModal" title="Crear proveedor rápido">
+                                    <button type="button" class="btn btn-outline-primary fw-semibold text-nowrap px-3" data-bs-toggle="modal" data-bs-target="#quickSupplierModal" title="Crear proveedor rápido">
                                         <i class="bi bi-plus-lg"></i> Nuevo
                                     </button>
                                 </div>
@@ -54,9 +269,9 @@
                                 @enderror
                             </div>
 
-                            <div class="col-md-3">
+                            <div class="col-12 col-sm-6">
                                 <label for="supplier_invoice_number" class="form-label small fw-semibold text-secondary mb-1">
-                                    N° Factura del Proveedor
+                                    N.º Factura del Proveedor
                                 </label>
                                 <input type="text" id="supplier_invoice_number" name="supplier_invoice_number"
                                        class="form-control font-monospace @error('supplier_invoice_number') is-invalid @enderror"
@@ -66,7 +281,7 @@
                                 @enderror
                             </div>
 
-                            <div class="col-md-3">
+                            <div class="col-12 col-sm-6">
                                 <label for="purchase_date" class="form-label small fw-semibold text-secondary mb-1">
                                     Fecha y Hora Compra
                                 </label>
@@ -81,28 +296,37 @@
                                 Política de Actualización de Costos en Inventario <span class="text-danger">*</span>
                             </label>
                             <div class="row g-2">
-                                <div class="col-md-4">
+                                <div class="col-12 col-md-4">
                                     <input type="radio" class="btn-check cost-mode-radio" name="cost_update_mode" id="modeWeighted" value="weighted_average"
                                            @checked(old('cost_update_mode', 'weighted_average') === 'weighted_average')>
-                                    <label class="btn btn-outline-primary w-100 text-start p-2 rounded-3 h-100" for="modeWeighted">
-                                        <div class="fw-bold small"><i class="bi bi-calculator me-1"></i>Promedio Ponderado</div>
-                                        <div class="text-muted" style="font-size: 0.74rem;">Equilibra costo existente + compra</div>
+                                    <label class="w-100 text-start p-2 px-3 rounded-3 h-100 cost-mode-card d-block" for="modeWeighted">
+                                        <div class="d-flex justify-content-between align-items-start gap-1">
+                                            <div class="cost-mode-title"><i class="bi bi-calculator me-1 text-primary"></i>Promedio Ponderado</div>
+                                            <i class="bi bi-check-circle-fill cost-mode-check"></i>
+                                        </div>
+                                        <div class="cost-mode-sub">Equilibra costo existente + compra</div>
                                     </label>
                                 </div>
-                                <div class="col-md-4">
+                                <div class="col-12 col-md-4">
                                     <input type="radio" class="btn-check cost-mode-radio" name="cost_update_mode" id="modeLast" value="last_cost"
                                            @checked(old('cost_update_mode') === 'last_cost')>
-                                    <label class="btn btn-outline-primary w-100 text-start p-2 rounded-3 h-100" for="modeLast">
-                                        <div class="fw-bold small"><i class="bi bi-arrow-up-right-circle me-1"></i>Último Costo</div>
-                                        <div class="text-muted" style="font-size: 0.74rem;">Reemplaza por costo de esta factura</div>
+                                    <label class="w-100 text-start p-2 px-3 rounded-3 h-100 cost-mode-card d-block" for="modeLast">
+                                        <div class="d-flex justify-content-between align-items-start gap-1">
+                                            <div class="cost-mode-title"><i class="bi bi-arrow-up-right-circle me-1 text-primary"></i>Último Costo</div>
+                                            <i class="bi bi-check-circle-fill cost-mode-check"></i>
+                                        </div>
+                                        <div class="cost-mode-sub">Reemplaza por costo de esta factura</div>
                                     </label>
                                 </div>
-                                <div class="col-md-4">
+                                <div class="col-12 col-md-4">
                                     <input type="radio" class="btn-check cost-mode-radio" name="cost_update_mode" id="modeKeep" value="keep_current"
                                            @checked(old('cost_update_mode') === 'keep_current')>
-                                    <label class="btn btn-outline-secondary w-100 text-start p-2 rounded-3 h-100" for="modeKeep">
-                                        <div class="fw-bold small"><i class="bi bi-lock me-1"></i>Mantener Costo Actual</div>
-                                        <div class="text-muted" style="font-size: 0.74rem;">Solo suma stock al Kardex</div>
+                                    <label class="w-100 text-start p-2 px-3 rounded-3 h-100 cost-mode-card d-block" for="modeKeep">
+                                        <div class="d-flex justify-content-between align-items-start gap-1">
+                                            <div class="cost-mode-title"><i class="bi bi-lock me-1 text-secondary"></i>Mantener Costo Actual</div>
+                                            <i class="bi bi-check-circle-fill cost-mode-check"></i>
+                                        </div>
+                                        <div class="cost-mode-sub">Solo suma stock al Kardex</div>
                                     </label>
                                 </div>
                             </div>
@@ -110,16 +334,16 @@
                     </div>
                 </div>
 
-                {{-- Card 2: Buscador y Tabla de Ítems --}}
-                <div class="card border-0 shadow-sm rounded-4">
-                    <div class="card-header bg-white py-3 px-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
-                        <h5 class="fw-bold mb-0">2. Productos / Insumos Recibidos</h5>
+                {{-- Card 2: Buscador y Tabla / Tarjetas Responsive de Ítems --}}
+                <div class="card card-custom border-0 shadow-sm rounded-4">
+                    <div class="card-header bg-white py-3 px-3 px-md-4 border-bottom rounded-top-4 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <h5 class="fw-bold mb-0" style="color: #1B2A49;">2. Productos / Insumos Recibidos</h5>
                         <span class="badge bg-light text-secondary border" id="itemsCountBadge">0 ítems</span>
                     </div>
                     <div class="card-body p-3 p-md-4">
                         <div class="position-relative mb-3">
                             <label for="purchaseProductSearch" class="form-label small fw-semibold text-secondary mb-1">
-                                Buscar Producto o Insumo (Nombre o SKU — incluye agotados en $0 stock)
+                                Buscar Producto o Insumo (Nombre o SKU — incluye agotados con stock 0)
                             </label>
                             <div class="input-group">
                                 <span class="input-group-text bg-white"><i class="bi bi-search text-primary"></i></span>
@@ -133,17 +357,17 @@
                             <div class="alert alert-danger small py-2">{{ $message }}</div>
                         @enderror
 
-                        <div class="table-responsive">
+                        <div class="table-responsive purchase-items-wrap">
                             <table class="table table-hover align-middle mb-0 small" id="purchaseItemsTable">
                                 <thead class="table-light text-secondary text-uppercase">
                                     <tr>
-                                        <th style="min-width: 190px;">Producto / Insumo</th>
-                                        <th style="width: 115px;">Cantidad</th>
-                                        <th style="width: 145px;">Costo Unit. Neto</th>
-                                        <th style="width: 90px;">IVA %</th>
-                                        <th style="width: 155px;">PVP Venta / Margen</th>
-                                        <th class="text-end" style="width: 120px;">Subtotal</th>
-                                        <th class="text-end" style="width: 48px;"></th>
+                                        <th class="col-item-product">Producto / Insumo</th>
+                                        <th class="col-item-qty">Cantidad</th>
+                                        <th class="col-item-cost">Costo Unit. Neto</th>
+                                        <th class="col-item-iva">IVA %</th>
+                                        <th class="col-item-pvp">PVP Venta / Margen</th>
+                                        <th class="col-item-subtotal text-end">Subtotal</th>
+                                        <th class="col-item-action text-end"></th>
                                     </tr>
                                 </thead>
                                 <tbody id="purchaseItemsBody">
@@ -162,22 +386,22 @@
 
             {{-- Columna Derecha: Totales y Pago Contado / Crédito --}}
             <div class="col-12 col-xl-4">
-                <div class="card border-0 shadow-sm rounded-4 sticky-top" style="top: 1rem;">
-                    <div class="card-header bg-white py-3 px-4 border-bottom">
-                        <h5 class="fw-bold mb-0">3. Liquidación y Pago</h5>
+                <div class="card card-custom border-0 shadow-sm rounded-4 sticky-xl-top" style="top: 1rem;">
+                    <div class="card-header bg-white py-3 px-3 px-md-4 border-bottom rounded-top-4">
+                        <h5 class="fw-bold mb-0" style="color: #1B2A49;">3. Liquidación y Pago</h5>
                     </div>
                     <div class="card-body p-3 p-md-4">
                         {{-- Resumen Totales --}}
                         <div class="bg-light rounded-3 p-3 border mb-3 small">
-                            <div class="d-flex justify-content-between mb-1">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
                                 <span class="text-muted">Subtotal Neto:</span>
-                                <strong class="font-monospace" id="summarySubtotal">$0</strong>
+                                <strong class="font-monospace text-dark" id="summarySubtotal">$0</strong>
                             </div>
-                            <div class="d-flex justify-content-between mb-1">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
                                 <span class="text-muted">IVA Facturado:</span>
-                                <strong class="font-monospace" id="summaryIva">$0</strong>
+                                <strong class="font-monospace text-dark" id="summaryIva">$0</strong>
                             </div>
-                            <div class="d-flex justify-content-between border-top pt-2 mt-2 fs-5 fw-bold text-primary">
+                            <div class="d-flex justify-content-between align-items-center border-top pt-2 mt-2 fs-5 fw-bold text-primary">
                                 <span>Total Factura:</span>
                                 <span class="font-monospace" id="summaryTotal">$0</span>
                             </div>
@@ -189,13 +413,13 @@
                             <div class="row g-2">
                                 <div class="col-6">
                                     <input type="radio" class="btn-check" name="is_credit" id="payModeCash" value="0" @checked(! old('is_credit'))>
-                                    <label class="btn btn-outline-success w-100 fw-semibold small py-2" for="payModeCash">
+                                    <label class="btn w-100 fw-semibold small py-2 pay-mode-pill pay-mode-pill-cash rounded-3" for="payModeCash">
                                         <i class="bi bi-cash-coin me-1"></i>Contado
                                     </label>
                                 </div>
                                 <div class="col-6">
                                     <input type="radio" class="btn-check" name="is_credit" id="payModeCredit" value="1" @checked(old('is_credit'))>
-                                    <label class="btn btn-outline-warning w-100 fw-semibold small py-2 text-dark" for="payModeCredit">
+                                    <label class="btn w-100 fw-semibold small py-2 pay-mode-pill pay-mode-pill-credit rounded-3" for="payModeCredit">
                                         <i class="bi bi-calendar-check me-1"></i>Crédito (CxP)
                                     </label>
                                 </div>
@@ -209,11 +433,11 @@
                                     Fecha de Vencimiento (Opcional)
                                 </label>
                                 <input type="date" id="due_date" name="due_date" class="form-control form-control-sm" value="{{ old('due_date') }}">
-                                <div class="d-flex flex-wrap gap-1 mt-2">
-                                    <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 btn-due-chip" data-days="8">+8 días</button>
-                                    <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 btn-due-chip" data-days="15">+15 días</button>
-                                    <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 btn-due-chip" data-days="30">+30 días</button>
-                                    <button type="button" class="btn btn-link btn-sm py-0 px-2 text-secondary text-decoration-none" id="btnClearDueDate">Sin fecha</button>
+                                <div class="d-flex flex-wrap gap-2 mt-2">
+                                    <button type="button" class="btn btn-outline-dark btn-sm py-1 px-2 btn-due-chip" data-days="8">+8 días</button>
+                                    <button type="button" class="btn btn-outline-dark btn-sm py-1 px-2 btn-due-chip" data-days="15">+15 días</button>
+                                    <button type="button" class="btn btn-outline-dark btn-sm py-1 px-2 btn-due-chip" data-days="30">+30 días</button>
+                                    <button type="button" class="btn btn-link btn-sm py-1 px-2 text-secondary text-decoration-none" id="btnClearDueDate">Sin fecha</button>
                                 </div>
                             </div>
 
@@ -236,15 +460,15 @@
 
                         {{-- Constructor de Medios de Pago (Contado o Crédito con Abono Inicial) --}}
                         <div id="paymentLinesSection" class="mb-3">
-                            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-1">
-                                <label class="form-label small fw-bold text-dark mb-0">
+                            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                                <label class="form-label small fw-bold mb-0" style="color: #1B2A49;">
                                     <i class="bi bi-wallet2 text-primary me-1"></i>Medios de Pago
                                 </label>
-                                <div class="d-flex gap-1">
-                                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 rounded-pill" id="btnCoverFullPurchase">
+                                <div class="d-flex gap-2">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm py-1 px-2 rounded-pill fw-semibold" id="btnCoverFullPurchase">
                                         Cubrir Total
                                     </button>
-                                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 rounded-pill" id="btnAddPurchasePayLine">
+                                    <button type="button" class="btn btn-outline-primary btn-sm py-1 px-2 rounded-pill fw-semibold" id="btnAddPurchasePayLine">
                                         + Método
                                     </button>
                                 </div>
@@ -256,16 +480,16 @@
                                 <div class="text-danger small mt-1">{{ $message }}</div>
                             @enderror
 
-                            <div class="p-2 rounded-3 border bg-light small mt-2">
-                                <div class="d-flex justify-content-between">
+                            <div class="p-3 rounded-3 border bg-light small mt-2">
+                                <div class="d-flex justify-content-between align-items-center">
                                     <span class="text-muted">Pagado Hoy:</span>
-                                    <strong class="font-monospace" id="paymentEnteredDisplay">$0</strong>
+                                    <strong class="font-monospace fs-6 text-dark" id="paymentEnteredDisplay">$0</strong>
                                 </div>
-                                <div class="d-flex justify-content-between mt-1">
+                                <div class="d-flex justify-content-between align-items-center mt-1">
                                     <span class="text-muted">Saldo Pendiente (CxP):</span>
-                                    <strong class="font-monospace text-danger" id="paymentBalanceDisplay">$0</strong>
+                                    <strong class="font-monospace fs-6 text-danger" id="paymentBalanceDisplay">$0</strong>
                                 </div>
-                                <div class="mt-1 fw-semibold text-center" id="paymentStatusMessage"></div>
+                                <div class="mt-2 pt-2 border-top fw-semibold text-center" id="paymentStatusMessage"></div>
                             </div>
                         </div>
 
@@ -274,7 +498,7 @@
                             <textarea id="notes" name="notes" rows="2" class="form-control form-control-sm" placeholder="Ej. Remisión recibida en bodega, descuento comercial...">{{ old('notes') }}</textarea>
                         </div>
 
-                        <button type="submit" id="btnSubmitPurchase" class="btn btn-primary w-100 py-2 fw-bold rounded-3 shadow-sm">
+                        <button type="submit" id="btnSubmitPurchase" class="btn btn-primary w-100 py-2 fw-bold rounded-3 shadow-sm" style="min-height: 46px;">
                             <i class="bi bi-check-circle me-1"></i> Registrar Compra e Ingresar Stock
                         </button>
                     </div>
@@ -298,32 +522,42 @@
                 <div id="quickSupplierErrors" class="alert alert-danger small d-none"></div>
                 <div class="mb-3">
                     <label for="qs_name" class="form-label small fw-semibold">Razón Social / Nombre <span class="text-danger">*</span></label>
-                    <input type="text" id="qs_name" class="form-control" maxlength="255" placeholder="Ej. Distribuidora El Valle S.A.S.">
+                    <input type="text" id="qs_name" class="form-control" maxlength="100" placeholder="Ej. Distribuidora El Valle S.A.S.">
+                    <div class="invalid-feedback" id="err_qs_name"></div>
                 </div>
                 <div class="row g-2 mb-3">
-                    <div class="col-6">
+                    <div class="col-12 col-sm-6">
                         <label for="qs_nit" class="form-label small fw-semibold">NIT / Cédula</label>
-                        <input type="text" id="qs_nit" class="form-control" maxlength="40">
+                        <input type="text" id="qs_nit" class="form-control font-monospace" maxlength="20" inputmode="numeric" placeholder="Ej. 800.850.473-7 o 1.110.284">
+                        <div class="invalid-feedback" id="err_qs_nit"></div>
                     </div>
-                    <div class="col-6">
+                    <div class="col-12 col-sm-6">
                         <label for="qs_phone" class="form-label small fw-semibold">Teléfono</label>
-                        <input type="text" id="qs_phone" class="form-control" maxlength="40">
+                        <input type="tel" id="qs_phone" class="form-control font-monospace" maxlength="20" inputmode="tel" placeholder="Ej. 312 987 6543">
+                        <div class="invalid-feedback" id="err_qs_phone"></div>
                     </div>
                 </div>
                 <div class="mb-0">
                     <label for="qs_contact" class="form-label small fw-semibold">Persona de Contacto</label>
-                    <input type="text" id="qs_contact" class="form-control" maxlength="120">
+                    <input type="text" id="qs_contact" class="form-control" maxlength="80" placeholder="Ej. Carlos Gómez">
+                    <div class="invalid-feedback" id="err_qs_contact"></div>
                 </div>
             </div>
             <div class="modal-footer border-top">
-                <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" id="btnSaveQuickSupplier" class="btn btn-primary fw-semibold">
+                <button type="button" class="btn btn-light border px-3" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" id="btnSaveQuickSupplier" class="btn btn-primary fw-semibold px-4">
                     <i class="bi bi-check-lg me-1"></i> Guardar Proveedor
                 </button>
             </div>
         </div>
     </div>
 </div>
+
+@include('suppliers.partials.input-masks-script', [
+    'nitId' => 'qs_nit',
+    'phoneId' => 'qs_phone',
+    'contactId' => 'qs_contact',
+])
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -436,7 +670,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const costPreviewEl = itemsBody.querySelector(`[data-cost-preview="${idx}"]`);
             if (costPreviewEl) {
                 const proj = calculateProjectedUnitCost(item);
-                costPreviewEl.textContent = `Nuevo costo: ${fmtCop(proj)} / ${item.unit_abbreviation}`;
+                costPreviewEl.textContent = `Est: ${fmtCop(proj)} / ${item.unit_abbreviation}`;
             }
 
             const marginEl = itemsBody.querySelector(`[data-margin-preview="${idx}"]`);
@@ -447,7 +681,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 const projCost = calculateProjectedUnitCost(item);
                 if (refSale > 0) {
                     const marginPct = ((refSale - projCost) / refSale) * 100;
-                    marginEl.textContent = `Margen: ${marginPct.toFixed(1)}% (PVP act: ${fmtCop(item.sale_price)})`;
+                    marginEl.textContent = `Margen: ${marginPct.toFixed(1)}% · Act: ${fmtCop(item.sale_price)}`;
                 } else {
                     marginEl.textContent = `PVP actual: ${fmtCop(item.sale_price)}`;
                 }
@@ -459,7 +693,6 @@ document.addEventListener('DOMContentLoaded', function () {
         summaryIvaEl.textContent = fmtCop(iva);
         summaryTotalEl.textContent = fmtCop(total);
 
-        // En Contado con 1 sola línea, mantenerla sincronizada con el total automáticamente
         if (!isCreditSelected() && paymentLines.length === 1) {
             paymentLines[0].amount = total > 0 ? total : '';
             const firstPayInput = payLinesContainer.querySelector('.p-pay-amount[data-idx="0"]');
@@ -490,7 +723,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const safeSalePrice = item.new_sale_price ?? '';
             return `
             <tr data-item-idx="${idx}">
-                <td>
+                <td class="col-item-product">
                     <input type="hidden" name="items[${idx}][product_id]" value="${item.id}">
                     <div class="fw-bold text-dark">${escHtml(item.name)}</div>
                     <div class="text-muted" style="font-size: 0.76rem;">
@@ -498,7 +731,7 @@ document.addEventListener('DOMContentLoaded', function () {
                         <strong>${item.stock} ${escHtml(item.unit_abbreviation)}</strong>
                     </div>
                 </td>
-                <td>
+                <td class="col-item-qty" data-label="Cantidad">
                     <div class="input-group input-group-sm">
                         <input type="number" name="items[${idx}][quantity]" step="0.001" min="0.001"
                                class="form-control font-monospace fw-bold item-qty-input"
@@ -506,29 +739,29 @@ document.addEventListener('DOMContentLoaded', function () {
                         <span class="input-group-text">${escHtml(item.unit_abbreviation)}</span>
                     </div>
                 </td>
-                <td>
+                <td class="col-item-cost" data-label="Costo Unit. Neto">
                     <input type="number" name="items[${idx}][unit_cost]" step="any" min="0"
-                           class="form-control form-control-sm font-monospace fw-bold item-cost-input"
+                           class="form-control form-control-sm font-monospace fw-bold no-spinners item-cost-input"
                            data-idx="${idx}" value="${item.unit_cost}" required>
-                    <div class="text-primary mt-1" style="font-size: 0.73rem;" data-cost-preview="${idx}"></div>
+                    <div class="text-primary fw-semibold mt-1" style="font-size: 0.72rem;" data-cost-preview="${idx}"></div>
                 </td>
-                <td>
+                <td class="col-item-iva" data-label="IVA %">
                     <select name="items[${idx}][tax_rate]" class="form-select form-select-sm item-tax-select" data-idx="${idx}">
                         <option value="0" ${parseInt(item.tax_rate, 10) === 0 ? 'selected' : ''}>0%</option>
                         <option value="5" ${parseInt(item.tax_rate, 10) === 5 ? 'selected' : ''}>5%</option>
                         <option value="19" ${parseInt(item.tax_rate, 10) === 19 ? 'selected' : ''}>19%</option>
                     </select>
                 </td>
-                <td>
+                <td class="col-item-pvp" data-label="PVP Venta / Margen">
                     ${item.is_raw_material
                         ? `<span class="badge bg-secondary-subtle text-secondary border">Insumo (Receta)</span>`
                         : `<input type="number" name="items[${idx}][new_sale_price]" step="0.01" min="0.01"
-                                  class="form-control form-control-sm font-monospace item-saleprice-input"
-                                  data-idx="${idx}" value="${safeSalePrice}" placeholder="Mantener (${fmtCop(item.sale_price)})">
+                                  class="form-control form-control-sm font-monospace no-spinners item-saleprice-input"
+                                  data-idx="${idx}" value="${safeSalePrice}" placeholder="Mantener">
                            <div class="text-muted mt-1" style="font-size: 0.72rem;" data-margin-preview="${idx}"></div>`}
                 </td>
-                <td class="text-end fw-bold font-monospace" data-line-total="${idx}">$0</td>
-                <td class="text-end">
+                <td class="col-item-subtotal text-end fw-bold font-monospace" data-label="Subtotal Línea" data-line-total="${idx}">$0</td>
+                <td class="col-item-action text-end">
                     <button type="button" class="btn btn-sm btn-link text-danger p-0 btn-remove-item" data-idx="${idx}" title="Quitar ítem">
                         <i class="bi bi-trash"></i>
                     </button>
@@ -574,7 +807,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
         resultsBox.innerHTML = list.map((p, i) => `
             <button type="button" class="list-group-item list-group-item-action py-2 pick-product-btn" data-result-idx="${i}">
-                <div class="d-flex justify-content-between align-items-center">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-1">
                     <div>
                         <strong class="small">${escHtml(p.name)}</strong>
                         <span class="badge bg-light text-dark border font-monospace ms-1">${escHtml(p.sku || 'S/N')}</span>
@@ -689,7 +922,6 @@ document.addEventListener('DOMContentLoaded', function () {
         r.addEventListener('change', calculateTotalsAndRefreshRows);
     });
 
-    // === Gestión de Pagos (Contado / Crédito + Multi-método) ===
     function updatePaymentStatus() {
         const isCredit = isCreditSelected();
         const showLines = !isCredit || initialPaymentMode() === 'partial';
@@ -704,7 +936,7 @@ document.addEventListener('DOMContentLoaded', function () {
         paymentBalanceEl.textContent = fmtCop(balance);
 
         if (items.length === 0 || currentGrandTotal <= 0) {
-            paymentStatusMsgEl.className = 'mt-1 fw-semibold text-center text-muted';
+            paymentStatusMsgEl.className = 'mt-2 pt-2 border-top fw-semibold text-center text-muted';
             paymentStatusMsgEl.textContent = 'Agrega productos válidos para liquidar';
             btnSubmitPurchase.disabled = true;
             return;
@@ -714,34 +946,34 @@ document.addEventListener('DOMContentLoaded', function () {
             const hasPositiveAll = paymentLines.length > 0 && paymentLines.every(l => round2(l.amount) > 0);
             const diff = round2(currentGrandTotal - entered);
             if (Math.abs(diff) <= 0.01 && hasPositiveAll) {
-                paymentStatusMsgEl.className = 'mt-1 fw-semibold text-center text-success';
+                paymentStatusMsgEl.className = 'mt-2 pt-2 border-top fw-semibold text-center text-success';
                 paymentStatusMsgEl.textContent = `Pago de contado cubierto (${fmtCop(currentGrandTotal)})`;
                 btnSubmitPurchase.disabled = false;
             } else if (diff > 0.01) {
-                paymentStatusMsgEl.className = 'mt-1 fw-semibold text-center text-warning-emphasis';
+                paymentStatusMsgEl.className = 'mt-2 pt-2 border-top fw-semibold text-center text-warning-emphasis';
                 paymentStatusMsgEl.textContent = `Faltan ${fmtCop(diff)} para cubrir el contado`;
                 btnSubmitPurchase.disabled = true;
             } else {
-                paymentStatusMsgEl.className = 'mt-1 fw-semibold text-center text-danger';
+                paymentStatusMsgEl.className = 'mt-2 pt-2 border-top fw-semibold text-center text-danger';
                 paymentStatusMsgEl.textContent = `Sobrepasa el total en ${fmtCop(Math.abs(diff))}`;
                 btnSubmitPurchase.disabled = true;
             }
         } else if (initialPaymentMode() === 'none') {
-            paymentStatusMsgEl.className = 'mt-1 fw-semibold text-center text-warning-emphasis';
+            paymentStatusMsgEl.className = 'mt-2 pt-2 border-top fw-semibold text-center text-warning-emphasis';
             paymentStatusMsgEl.textContent = `Se cargarán ${fmtCop(currentGrandTotal)} completos a CxP`;
             btnSubmitPurchase.disabled = false;
         } else {
             const hasPositiveAll = paymentLines.length > 0 && paymentLines.every(l => round2(l.amount) > 0);
             if (!hasPositiveAll || entered <= 0) {
-                paymentStatusMsgEl.className = 'mt-1 fw-semibold text-center text-danger';
+                paymentStatusMsgEl.className = 'mt-2 pt-2 border-top fw-semibold text-center text-danger';
                 paymentStatusMsgEl.textContent = 'Ingresa un abono inicial mayor a $0';
                 btnSubmitPurchase.disabled = true;
             } else if ((entered - currentGrandTotal) > 0.01) {
-                paymentStatusMsgEl.className = 'mt-1 fw-semibold text-center text-danger';
+                paymentStatusMsgEl.className = 'mt-2 pt-2 border-top fw-semibold text-center text-danger';
                 paymentStatusMsgEl.textContent = 'El abono inicial supera el total de la factura';
                 btnSubmitPurchase.disabled = true;
             } else {
-                paymentStatusMsgEl.className = 'mt-1 fw-semibold text-center text-success';
+                paymentStatusMsgEl.className = 'mt-2 pt-2 border-top fw-semibold text-center text-success';
                 paymentStatusMsgEl.textContent = `Abono ${fmtCop(entered)} · Saldo CxP ${fmtCop(balance)}`;
                 btnSubmitPurchase.disabled = false;
             }
@@ -893,10 +1125,34 @@ document.addEventListener('DOMContentLoaded', function () {
     const qsErrorsBox = document.getElementById('quickSupplierErrors');
     const supplierSelect = document.getElementById('supplier_id');
 
-    btnSaveQuickSup.addEventListener('click', async function () {
+    const qsFieldMap = {
+        name: { input: document.getElementById('qs_name'), err: document.getElementById('err_qs_name') },
+        identification_number: { input: document.getElementById('qs_nit'), err: document.getElementById('err_qs_nit') },
+        phone: { input: document.getElementById('qs_phone'), err: document.getElementById('err_qs_phone') },
+        contact_name: { input: document.getElementById('qs_contact'), err: document.getElementById('err_qs_contact') }
+    };
+
+    function clearQuickSupplierErrors() {
         qsErrorsBox.classList.add('d-none');
-        const nameVal = document.getElementById('qs_name').value.trim();
+        qsErrorsBox.textContent = '';
+        Object.values(qsFieldMap).forEach(({ input, err }) => {
+            if (input) input.classList.remove('is-invalid');
+            if (err) err.textContent = '';
+        });
+    }
+
+    if (quickModalEl) {
+        quickModalEl.addEventListener('show.bs.modal', function () {
+            clearQuickSupplierErrors();
+        });
+    }
+
+    btnSaveQuickSup.addEventListener('click', async function () {
+        clearQuickSupplierErrors();
+        const nameVal = qsFieldMap.name.input.value.trim();
         if (!nameVal) {
+            qsFieldMap.name.input.classList.add('is-invalid');
+            qsFieldMap.name.err.textContent = 'El nombre o razón social del proveedor es obligatorio.';
             qsErrorsBox.textContent = 'El nombre o razón social del proveedor es obligatorio.';
             qsErrorsBox.classList.remove('d-none');
             return;
@@ -913,16 +1169,29 @@ document.addEventListener('DOMContentLoaded', function () {
                 },
                 body: JSON.stringify({
                     name: nameVal,
-                    identification_number: document.getElementById('qs_nit').value.trim() || null,
-                    phone: document.getElementById('qs_phone').value.trim() || null,
-                    contact_name: document.getElementById('qs_contact').value.trim() || null,
+                    identification_number: qsFieldMap.identification_number.input.value.trim() || null,
+                    phone: qsFieldMap.phone.input.value.trim() || null,
+                    contact_name: qsFieldMap.contact_name.input.value.trim() || null,
                     is_active: 1
                 })
             });
 
             const json = await resp.json();
             if (!resp.ok) {
-                qsErrorsBox.textContent = json.message || 'No se pudo registrar el proveedor.';
+                const messages = [];
+                if (json.errors && typeof json.errors === 'object') {
+                    Object.entries(json.errors).forEach(([field, errs]) => {
+                        const firstMsg = Array.isArray(errs) ? errs[0] : String(errs);
+                        if (firstMsg) messages.push(firstMsg);
+                        if (qsFieldMap[field]) {
+                            qsFieldMap[field].input.classList.add('is-invalid');
+                            qsFieldMap[field].err.textContent = firstMsg;
+                        }
+                    });
+                }
+                qsErrorsBox.textContent = messages.length > 0
+                    ? messages.join(' · ')
+                    : (json.message || 'No se pudo registrar el proveedor.');
                 qsErrorsBox.classList.remove('d-none');
                 return;
             }
@@ -936,10 +1205,10 @@ document.addEventListener('DOMContentLoaded', function () {
                 supplierSelect.value = json.supplier.id;
             }
 
-            document.getElementById('qs_name').value = '';
-            document.getElementById('qs_nit').value = '';
-            document.getElementById('qs_phone').value = '';
-            document.getElementById('qs_contact').value = '';
+            Object.values(qsFieldMap).forEach(({ input }) => {
+                if (input) input.value = '';
+            });
+            clearQuickSupplierErrors();
             const modalInstance = bootstrap.Modal.getInstance(quickModalEl);
             if (modalInstance) modalInstance.hide();
         } catch (err) {

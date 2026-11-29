@@ -193,4 +193,89 @@ class SupplierTest extends TestCase
         $response->assertSee('Proveedor Exclusivo Empresa A');
         $response->assertDontSee('Proveedor Exclusivo Empresa B');
     }
+
+    public function test_supplier_request_accepts_dotted_nit_and_rejects_text_in_nit_phone_or_numbers_in_contact_name(): void
+    {
+        // 1. Acepta NIT con puntos y dígito de verificación vía AJAX JSON y normaliza puntos
+        $ajaxResp = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->postJson(route('suppliers.store'), [
+                'name' => 'Distribuidora Puntos S.A.S.',
+                'identification_number' => '800.850.473-7',
+                'phone' => '315 555 0101',
+                'contact_name' => 'Carlos Gómez',
+                'is_active' => 1,
+            ]);
+
+        $ajaxResp->assertStatus(201)
+            ->assertJsonPath('supplier.identification_number', '800850473-7');
+
+        $this->assertDatabaseHas('suppliers', [
+            'business_id' => $this->businessA->id,
+            'name' => 'Distribuidora Puntos S.A.S.',
+            'identification_number' => '800850473-7',
+        ]);
+
+        // 2. Acepta cédula con puntos en envío estándar web
+        $webResp = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->post(route('suppliers.store'), [
+                'name' => 'Insumos Persona Natural',
+                'identification_number' => '1.110.284',
+                'phone' => '3101234567',
+                'contact_name' => 'Ing. María Pérez',
+                'is_active' => '1',
+            ]);
+
+        $webResp->assertRedirect(route('suppliers.index'));
+        $this->assertDatabaseHas('suppliers', [
+            'business_id' => $this->businessA->id,
+            'name' => 'Insumos Persona Natural',
+            'identification_number' => '1110284',
+        ]);
+
+        // 3. Rechaza texto en NIT, letras en teléfono y números en persona de contacto (422 AJAX)
+        $badCreate = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->postJson(route('suppliers.store'), [
+                'name' => 'Proveedor Inválido',
+                'identification_number' => 'hola',
+                'phone' => 'hola',
+                'contact_name' => '12345',
+                'is_active' => 1,
+            ]);
+
+        $badCreate->assertStatus(422)
+            ->assertJsonValidationErrors(['identification_number', 'phone', 'contact_name']);
+
+        // 4. Consistencia en actualización (UpdateSupplierRequest)
+        $existing = Supplier::withoutGlobalScopes()
+            ->where('business_id', $this->businessA->id)
+            ->where('name', 'Insumos Persona Natural')
+            ->firstOrFail();
+
+        $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->putJson(route('suppliers.update', $existing), [
+                'name' => 'Insumos Persona Natural',
+                'identification_number' => '900.123.456-8',
+                'phone' => '3109998877',
+                'contact_name' => 'María Pérez',
+                'is_active' => 1,
+            ])
+            ->assertRedirect(route('suppliers.index'));
+
+        $this->assertSame('900123456-8', $existing->fresh()->identification_number);
+
+        $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->putJson(route('suppliers.update', $existing), [
+                'name' => 'Insumos Persona Natural',
+                'identification_number' => 'hola',
+                'phone' => 'hola',
+                'contact_name' => '12345',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['identification_number', 'phone', 'contact_name']);
+    }
 }

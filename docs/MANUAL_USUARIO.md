@@ -74,14 +74,14 @@ Después de registrar una venta (o desde el detalle de cualquier venta completad
 
 1. En el menú lateral izquierdo, haz clic en **Compras** (entre *Proveedores* y *Gastos*).
 2. **Registrar Nueva Compra (`COM-YYYYMM-XXXX`)**:
-   - Selecciona el proveedor (o créalo al instante sin perder los ítems cargados con el botón **"+ Nuevo"**).
-   - Opcionalmente ingresa el **N° de Factura del Proveedor** y elige la **Política de Actualización de Costos** (*Promedio Ponderado*, *Último Costo* o *Mantener Costo Actual*).
-   - Busca mercancía o insumos (`raw_material` en restaurantes) por nombre o SKU — incluso productos con stock en `0` — ajusta cantidad, costo neto unitario, IVA (`0%`, `5%`, `19%`) y opcionalmente el nuevo PVP revisando el margen proyectado.
+   - Selecciona el proveedor (o créalo al instante sin perder los ítems cargados con el botón **"+ Nuevo"**; el campo NIT / Cédula admite puntos y guion con dígito de verificación, p. ej. `800.850.473-7`).
+   - Opcionalmente ingresa el **N.º de Factura del Proveedor** y elige la **Política de Actualización de Costos** (*Promedio Ponderado*, *Último Costo* o *Mantener Costo Actual*).
+   - Busca mercancía o insumos (`raw_material` en restaurantes) por nombre o SKU — incluso productos agotados con stock `0` — ajusta cantidad, costo neto unitario, IVA (`0%`, `5%`, `19%`) y opcionalmente el nuevo PVP revisando el margen proyectado.
    - Elige modalidad **Contado** (1 a 5 medios de pago) o **Crédito (CxP)** con fecha de vencimiento rápida (`+8`, `+15`, `+30 días`) y abono inicial `$0` o parcial mixto.
 3. **Gestión de Pagos y Abonos (`PAG-YYYYMM-XXXX`)**:
    - Desde **Compras** o **Proveedores**, abre la factura pendiente y presiona **"Registrar Pago / Abono"** para liquidar saldo total o abonos parciales en efectivo, transferencia/Nequi, tarjeta o pago mixto.
    - Puedes imprimir el **Comprobante de Ingreso (Carta)** y cada **Recibo de Egreso a Proveedor (80 mm)**.
-4. **Anulación Segura**: Para anular una factura de compra primero debes anular cualquier comprobante de pago activo desde el historial de la factura; si el stock disponible alcanza para reversar la entrada, el sistema generará automáticamente la salida compensatoria en Kardex.
+4. **Anulación Segura**: Para anular una factura de compra primero debes anular cualquier comprobante de pago activo desde el historial de la factura; si el stock disponible alcanza para reversar la entrada, el sistema generará automáticamente la salida compensatoria en Kardex y revertirá el costo actualizado por esa compra.
 
 ## Gastos y Facturas de Compra (solo administradores)
 

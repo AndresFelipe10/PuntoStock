@@ -48,42 +48,42 @@
 
                     <div class="col-md-5">
                         <label for="identification_number" class="form-label small fw-semibold text-secondary">NIT / Identificación Tributaria</label>
-                        <input type="text" 
-                               class="form-control font-monospace @error('identification_number') is-invalid @enderror" 
-                               id="identification_number" 
-                               name="identification_number" 
-                               value="{{ old('identification_number') }}" 
+                        <input type="text"
+                               class="form-control font-monospace @error('identification_number') is-invalid @enderror"
+                               id="identification_number"
+                               name="identification_number"
+                               value="{{ old('identification_number') }}"
                                minlength="5"
-                               maxlength="15"
+                               maxlength="20"
                                inputmode="numeric"
                                autocomplete="off"
-                               placeholder="Ej. 900876543-2">
+                               placeholder="Ej. 800.850.473-7 o 1.110.284">
                     </div>
                 </div>
 
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
                         <label for="contact_name" class="form-label small fw-semibold text-secondary">Persona de Contacto</label>
-                        <input type="text" 
-                               class="form-control @error('contact_name') is-invalid @enderror" 
-                               id="contact_name" 
-                               name="contact_name" 
-                               value="{{ old('contact_name') }}" 
+                        <input type="text"
+                               class="form-control @error('contact_name') is-invalid @enderror"
+                               id="contact_name"
+                               name="contact_name"
+                               value="{{ old('contact_name') }}"
                                minlength="2"
                                maxlength="80"
                                autocomplete="off"
-                               placeholder="Ej. Carlos Gómez (Asesor Comercial)">
+                               placeholder="Ej. Carlos Gómez">
                     </div>
 
                     <div class="col-md-6">
                         <label for="phone" class="form-label small fw-semibold text-secondary">Teléfono / WhatsApp</label>
-                        <input type="tel" 
-                               class="form-control font-monospace @error('phone') is-invalid @enderror" 
-                               id="phone" 
-                               name="phone" 
-                               value="{{ old('phone') }}" 
+                        <input type="tel"
+                               class="form-control font-monospace @error('phone') is-invalid @enderror"
+                               id="phone"
+                               name="phone"
+                               value="{{ old('phone') }}"
                                minlength="7"
-                               maxlength="15"
+                               maxlength="20"
                                inputmode="tel"
                                autocomplete="off"
                                placeholder="Ej. 312 987 6543">
@@ -129,4 +129,10 @@
         </div>
     </div>
 </div>
+
+@include('suppliers.partials.input-masks-script', [
+    'nitId' => 'identification_number',
+    'phoneId' => 'phone',
+    'contactId' => 'contact_name',
+])
 @endsection

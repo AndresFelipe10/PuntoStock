@@ -769,4 +769,253 @@ class SupplierPurchasesAndPayablesTest extends TestCase
             'supplier_id' => $supplierB->id,
         ]);
     }
+
+    public function test_cancelling_weighted_average_purchase_restores_exact_previous_cost_and_recalculates_reverse_cpp_when_newer_purchase_exists(): void
+    {
+        $retail = Business::create(['name' => 'Comercializadora Romero', 'business_type' => 'retail', 'is_active' => true]);
+        $adminRetail = User::factory()->create(['email' => 'admin-romero@test.com']);
+        $retail->users()->attach($adminRetail->id, ['role_id' => $this->adminRole->id, 'is_active' => true]);
+
+        $supplier = Supplier::withoutGlobalScopes()->create([
+            'business_id' => $retail->id,
+            'name' => 'Mayorista Romero SAS',
+            'is_active' => true,
+        ]);
+
+        // Caso 1 (Escenario Romero): 10 und. @ $25.000 + compra 5 und. @ $30.000 => $26.666,67 -> anular => $25.000,00 exactos
+        $romeroProduct = Product::withoutGlobalScopes()->create([
+            'business_id' => $retail->id,
+            'name' => 'Producto Romero Test',
+            'sku' => 'ROM-001',
+            'product_type' => 'standard',
+            'cost_price' => 25000.00,
+            'sale_price' => 45000.00,
+            'stock' => 10,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($adminRetail)
+            ->withSession(['current_business_id' => $retail->id])
+            ->postJson(route('purchases.store'), [
+                'supplier_id' => $supplier->id,
+                'supplier_invoice_number' => 'ROM-FAC-01',
+                'is_credit' => false,
+                'cost_update_mode' => 'weighted_average',
+                'items' => [
+                    ['product_id' => $romeroProduct->id, 'quantity' => 5, 'unit_cost' => 30000, 'tax_rate' => 0],
+                ],
+                'payments' => [
+                    ['method' => 'cash', 'amount' => 150000],
+                ],
+            ])->assertStatus(201);
+
+        $purchaseRomero = Purchase::withoutGlobalScopes()
+            ->where('business_id', $retail->id)
+            ->where('supplier_invoice_number', 'ROM-FAC-01')
+            ->firstOrFail();
+
+        $romeroProduct->refresh();
+        $this->assertSame(15.0, (float) $romeroProduct->stock);
+        $this->assertSame(26666.67, (float) $romeroProduct->cost_price);
+
+        $paymentRomero = PurchasePayment::where('purchase_id', $purchaseRomero->id)->firstOrFail();
+        $this->actingAs($adminRetail)
+            ->withSession(['current_business_id' => $retail->id])
+            ->delete(route('purchases.payments.destroy', [$purchaseRomero, $paymentRomero]))
+            ->assertRedirect();
+
+        $this->actingAs($adminRetail)
+            ->withSession(['current_business_id' => $retail->id])
+            ->delete(route('purchases.destroy', $purchaseRomero))
+            ->assertRedirect();
+
+        $romeroProduct->refresh();
+        $this->assertSame(10.0, (float) $romeroProduct->stock);
+        $this->assertSame(25000.00, (float) $romeroProduct->cost_price);
+
+        // Caso 2 (Compra posterior + CPP inverso):
+        // 10 @ $25.000 + P1 (5 @ $30.000 -> 15 @ $26.666,67) + P2 (5 @ $35.000 -> 20 @ $28.750,00) -> anular P1 => 15 @ $28.333,33
+        $baseDate = Carbon::now('America/Bogota')->subDays(2);
+
+        $this->actingAs($adminRetail)
+            ->withSession(['current_business_id' => $retail->id])
+            ->postJson(route('purchases.store'), [
+                'supplier_id' => $supplier->id,
+                'supplier_invoice_number' => 'ROM-P1',
+                'purchase_date' => $baseDate->format('Y-m-d\TH:i'),
+                'is_credit' => true,
+                'initial_payment_mode' => 'none',
+                'cost_update_mode' => 'weighted_average',
+                'items' => [
+                    ['product_id' => $romeroProduct->id, 'quantity' => 5, 'unit_cost' => 30000, 'tax_rate' => 0],
+                ],
+            ])->assertStatus(201);
+
+        $p1 = Purchase::withoutGlobalScopes()->where('supplier_invoice_number', 'ROM-P1')->firstOrFail();
+        $this->assertSame(15.0, (float) $romeroProduct->fresh()->stock);
+        $this->assertSame(26666.67, (float) $romeroProduct->fresh()->cost_price);
+
+        $this->actingAs($adminRetail)
+            ->withSession(['current_business_id' => $retail->id])
+            ->postJson(route('purchases.store'), [
+                'supplier_id' => $supplier->id,
+                'supplier_invoice_number' => 'ROM-P2',
+                'purchase_date' => $baseDate->copy()->addHours(2)->format('Y-m-d\TH:i'),
+                'is_credit' => true,
+                'initial_payment_mode' => 'none',
+                'cost_update_mode' => 'weighted_average',
+                'items' => [
+                    ['product_id' => $romeroProduct->id, 'quantity' => 5, 'unit_cost' => 35000, 'tax_rate' => 0],
+                ],
+            ])->assertStatus(201);
+
+        $romeroProduct->refresh();
+        $this->assertSame(20.0, (float) $romeroProduct->stock);
+        $this->assertSame(28750.00, (float) $romeroProduct->cost_price);
+
+        $this->actingAs($adminRetail)
+            ->withSession(['current_business_id' => $retail->id])
+            ->delete(route('purchases.destroy', $p1))
+            ->assertRedirect();
+
+        $romeroProduct->refresh();
+        $this->assertSame(15.0, (float) $romeroProduct->stock);
+        $this->assertSame(28333.33, (float) $romeroProduct->cost_price);
+
+        // Caso 3 (raw_material en Restaurante): 1000g @ $10/g + compra 1000g @ $12/g => 2000g @ $11/g -> anular => 1000g, $10.000, $10/g
+        app(\App\Services\Tenant\TenantManager::class)->clear();
+        $restaurant = Business::create(['name' => 'Cocina Costo Exacto', 'business_type' => 'restaurant', 'is_active' => true]);
+        $adminRest = User::factory()->create(['email' => 'admin-rest-rev@test.com']);
+        $restaurant->users()->attach($adminRest->id, ['role_id' => $this->adminRole->id, 'is_active' => true]);
+
+        $supRest = Supplier::withoutGlobalScopes()->create([
+            'business_id' => $restaurant->id,
+            'name' => 'Abastos Valle',
+            'is_active' => true,
+        ]);
+
+        $insumo = Product::withoutGlobalScopes()->create([
+            'business_id' => $restaurant->id,
+            'name' => 'Queso Mozzarella',
+            'sku' => 'INS-Q01',
+            'product_type' => 'raw_material',
+            'base_unit' => 'gram',
+            'stock' => 1000,
+            'initial_stock' => 1000,
+            'cost_reference_qty' => 1000,
+            'cost_reference_label' => '1 Kg (1000 g)',
+            'cost_price' => 10000.00,
+            'cost_per_unit' => 10.000000,
+            'sale_price' => 0,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($adminRest)
+            ->withSession(['current_business_id' => $restaurant->id])
+            ->postJson(route('purchases.store'), [
+                'supplier_id' => $supRest->id,
+                'supplier_invoice_number' => 'INS-FAC-01',
+                'is_credit' => true,
+                'initial_payment_mode' => 'none',
+                'cost_update_mode' => 'weighted_average',
+                'items' => [
+                    ['product_id' => $insumo->id, 'quantity' => 1000, 'unit_cost' => 12.0, 'tax_rate' => 0],
+                ],
+            ])->assertStatus(201);
+
+        $purchaseInsumo = Purchase::withoutGlobalScopes()
+            ->where('business_id', $restaurant->id)
+            ->firstOrFail();
+
+        $insumo->refresh();
+        $this->assertSame(2000.0, (float) $insumo->stock);
+        $this->assertSame(11.0, (float) $insumo->cost_per_unit);
+        $this->assertSame(11000.00, (float) $insumo->cost_price);
+
+        $this->actingAs($adminRest)
+            ->withSession(['current_business_id' => $restaurant->id])
+            ->delete(route('purchases.destroy', $purchaseInsumo))
+            ->assertRedirect();
+
+        $insumo->refresh();
+        $this->assertSame(1000.0, (float) $insumo->stock);
+        $this->assertSame(10000.00, (float) $insumo->cost_price);
+        $this->assertEqualsWithDelta(10.0, (float) $insumo->cost_per_unit, 0.000001);
+    }
+
+    public function test_purchase_print_document_renders_spanish_status_labels_and_never_english_enum_values(): void
+    {
+        $retail = Business::create(['name' => 'Impresión Español SAS', 'business_type' => 'retail', 'is_active' => true]);
+        $admin = User::factory()->create(['email' => 'admin-print-es@test.com']);
+        $retail->users()->attach($admin->id, ['role_id' => $this->adminRole->id, 'is_active' => true]);
+
+        $supplier = Supplier::withoutGlobalScopes()->create([
+            'business_id' => $retail->id,
+            'name' => 'Proveedor Impresión',
+            'is_active' => true,
+        ]);
+
+        $cases = [
+            ['number' => 'COM-202611-0101', 'payment_status' => 'paid', 'status' => 'completed', 'balance' => 0, 'paid_amount' => 100000, 'expected' => 'PAGADA'],
+            ['number' => 'COM-202611-0102', 'payment_status' => 'partial', 'status' => 'completed', 'balance' => 50000, 'paid_amount' => 50000, 'expected' => 'ABONO PARCIAL'],
+            ['number' => 'COM-202611-0103', 'payment_status' => 'pending', 'status' => 'completed', 'balance' => 100000, 'paid_amount' => 0, 'expected' => 'PENDIENTE'],
+            ['number' => 'COM-202611-0104', 'payment_status' => 'pending', 'status' => 'cancelled', 'balance' => 0, 'paid_amount' => 0, 'expected' => 'ANULADA'],
+        ];
+
+        foreach ($cases as $idx => $c) {
+            $pur = Purchase::withoutGlobalScopes()->create([
+                'business_id' => $retail->id,
+                'supplier_id' => $supplier->id,
+                'user_id' => $admin->id,
+                'purchase_number' => $c['number'],
+                'supplier_invoice_number' => 'FP-' . ($idx + 1),
+                'purchase_date' => Carbon::now('America/Bogota'),
+                'due_date' => Carbon::now('America/Bogota')->addDays(15)->toDateString(),
+                'is_credit' => $c['payment_status'] !== 'paid',
+                'cost_update_mode' => 'weighted_average',
+                'subtotal' => 100000,
+                'tax_iva' => 0,
+                'total' => 100000,
+                'paid_amount' => $c['paid_amount'],
+                'balance' => $c['balance'],
+                'payment_status' => $c['payment_status'],
+                'status' => $c['status'],
+            ]);
+
+            $resp = $this->actingAs($admin)
+                ->withSession(['current_business_id' => $retail->id])
+                ->get(route('purchases.print', $pur));
+
+            $resp->assertOk();
+            $html = $resp->getContent();
+            $this->assertStringContainsString('Estado: <strong>' . $c['expected'] . '</strong>', $html);
+            $this->assertStringNotContainsString('Estado: <strong>PAID</strong>', $html);
+            $this->assertStringNotContainsString('Estado: <strong>PARTIAL</strong>', $html);
+            $this->assertStringNotContainsString('Estado: <strong>PENDING</strong>', $html);
+            $this->assertStringNotContainsString('Estado: <strong>CANCELLED</strong>', $html);
+        }
+    }
+
+    public function test_purchase_create_view_fixes_zero_stock_copy_and_includes_responsive_mobile_item_layout(): void
+    {
+        $retail = Business::create(['name' => 'UX Responsive Cali', 'business_type' => 'retail', 'is_active' => true]);
+        $admin = User::factory()->create(['email' => 'admin-ux-pur@test.com']);
+        $retail->users()->attach($admin->id, ['role_id' => $this->adminRole->id, 'is_active' => true]);
+
+        $resp = $this->actingAs($admin)
+            ->withSession(['current_business_id' => $retail->id])
+            ->get(route('purchases.create'));
+
+        $resp->assertOk();
+        $html = $resp->getContent();
+
+        $this->assertStringContainsString('incluye agotados con stock 0', $html);
+        $this->assertStringNotContainsString('agotados en $0 stock', $html);
+        $this->assertStringContainsString('cost-mode-card', $html);
+        $this->assertStringContainsString('@media (max-width: 991.98px)', $html);
+        $this->assertStringContainsString('data-label="Costo Unit. Neto"', $html);
+        $this->assertStringContainsString('data-label="PVP Venta / Margen"', $html);
+        $this->assertStringContainsString('id="quickSupplierModal"', $html);
+        $this->assertStringContainsString('Ej. 800.850.473-7 o 1.110.284', $html);
+    }
 }

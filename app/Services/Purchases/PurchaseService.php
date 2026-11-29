@@ -265,7 +265,11 @@ class PurchaseService
                 $product = $itemData['product'];
                 $oldStock = max(0.0, (float) ($product->stock ?? 0));
                 $oldUnitCost = max(0.0, $product->getBaseUnitCost());
-                $previousCostPrice = round((float) ($product->cost_price ?? $oldUnitCost), 2);
+                $previousCostPrice = $product->cost_price !== null
+                    ? round((float) $product->cost_price, 2)
+                    : ($product->isRawMaterial()
+                        ? round($oldUnitCost * max(1.0, (float) ($product->cost_reference_qty ?? 1)), 2)
+                        : round($oldUnitCost, 2));
 
                 $quantity = $itemData['quantity'];
                 $unitCost = $itemData['unit_cost'];
@@ -537,8 +541,11 @@ class PurchaseService
             }
 
             foreach ($lockedPurchase->items as $item) {
+                $lockedProduct = $lockedProducts[$item->id];
+                $stockBeforeReversal = (float) ($lockedProduct->stock ?? 0);
+
                 $this->inventoryService->registerMovement(
-                    product: $lockedProducts[$item->id],
+                    product: $lockedProduct,
                     type: InventoryMovement::TYPE_EXIT,
                     quantity: (float) $item->quantity,
                     reason: "Anulación de compra {$lockedPurchase->purchase_number}",
@@ -546,6 +553,82 @@ class PurchaseService
                     saleId: null,
                     purchaseId: $lockedPurchase->id
                 );
+
+                $lockedProduct->refresh();
+                $stockAfterReversal = max(0.0, round($stockBeforeReversal - (float) $item->quantity, 3));
+
+                if ($lockedPurchase->cost_update_mode !== 'keep_current') {
+                    $hasNewerCostPurchase = Purchase::withoutGlobalScopes()
+                        ->where('business_id', $lockedPurchase->business_id)
+                        ->where('status', 'completed')
+                        ->where('cost_update_mode', '!=', 'keep_current')
+                        ->where('id', '!=', $lockedPurchase->id)
+                        ->where(function ($q) use ($lockedPurchase) {
+                            $q->where('purchase_date', '>', $lockedPurchase->purchase_date)
+                                ->orWhere(function ($q2) use ($lockedPurchase) {
+                                    $q2->where('purchase_date', '=', $lockedPurchase->purchase_date)
+                                        ->where('id', '>', $lockedPurchase->id);
+                                });
+                        })
+                        ->whereHas('items', function ($iq) use ($lockedProduct) {
+                            $iq->where('product_id', $lockedProduct->id);
+                        })
+                        ->exists();
+
+                    if (! $hasNewerCostPurchase) {
+                        if ($item->previous_cost_price !== null) {
+                            $restoredCostPrice = round((float) $item->previous_cost_price, 2);
+                            if ($lockedProduct->isRawMaterial()) {
+                                $refQty = max(1.0, (float) ($lockedProduct->cost_reference_qty ?? 1));
+                                $lockedProduct->cost_price = $restoredCostPrice;
+                                $lockedProduct->cost_per_unit = round($restoredCostPrice / $refQty, 6);
+                            } else {
+                                $lockedProduct->cost_price = $restoredCostPrice;
+                                if ($lockedProduct->cost_per_unit !== null) {
+                                    $lockedProduct->cost_per_unit = $restoredCostPrice;
+                                }
+                            }
+                            $lockedProduct->save();
+                        }
+                    } elseif ($lockedPurchase->cost_update_mode === 'weighted_average') {
+                        if ($stockAfterReversal > 0) {
+                            if ($lockedProduct->isRawMaterial()) {
+                                $currentCpu = (float) $lockedProduct->getBaseUnitCost();
+                                $reversedCpu = max(0.0, round(
+                                    (($stockBeforeReversal * $currentCpu) - ((float) $item->quantity * (float) $item->unit_cost)) / $stockAfterReversal,
+                                    6
+                                ));
+                                $refQty = max(1.0, (float) ($lockedProduct->cost_reference_qty ?? 1));
+                                $lockedProduct->cost_per_unit = $reversedCpu;
+                                $lockedProduct->cost_price = round($reversedCpu * $refQty, 2);
+                            } else {
+                                $currentCost = (float) ($lockedProduct->cost_price ?? 0);
+                                $reversedCost = max(0.0, round(
+                                    (($stockBeforeReversal * $currentCost) - ((float) $item->quantity * (float) $item->unit_cost)) / $stockAfterReversal,
+                                    2
+                                ));
+                                $lockedProduct->cost_price = $reversedCost;
+                                if ($lockedProduct->cost_per_unit !== null) {
+                                    $lockedProduct->cost_per_unit = $reversedCost;
+                                }
+                            }
+                            $lockedProduct->save();
+                        } elseif ($item->previous_cost_price !== null) {
+                            $restoredCostPrice = round((float) $item->previous_cost_price, 2);
+                            if ($lockedProduct->isRawMaterial()) {
+                                $refQty = max(1.0, (float) ($lockedProduct->cost_reference_qty ?? 1));
+                                $lockedProduct->cost_price = $restoredCostPrice;
+                                $lockedProduct->cost_per_unit = round($restoredCostPrice / $refQty, 6);
+                            } else {
+                                $lockedProduct->cost_price = $restoredCostPrice;
+                                if ($lockedProduct->cost_per_unit !== null) {
+                                    $lockedProduct->cost_per_unit = $restoredCostPrice;
+                                }
+                            }
+                            $lockedProduct->save();
+                        }
+                    }
+                }
             }
 
             $lockedPurchase->update([

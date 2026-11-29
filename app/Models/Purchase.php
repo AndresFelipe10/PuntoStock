@@ -123,11 +123,34 @@ class Purchase extends Model
         return 'current';
     }
 
+    public function getPaymentStatusLabelAttribute(): string
+    {
+        if ($this->status === 'cancelled') {
+            return 'Anulada';
+        }
+
+        return match ($this->payment_status) {
+            'paid' => 'Pagada',
+            'partial' => 'Abono Parcial',
+            'pending' => $this->isOverdue() ? 'Vencida' : 'Pendiente',
+            default => ucfirst((string) $this->payment_status),
+        };
+    }
+
+    public function getStatusLabelAttribute(): string
+    {
+        return match ($this->status) {
+            'completed' => 'Completada',
+            'cancelled' => 'Anulada',
+            default => ucfirst((string) $this->status),
+        };
+    }
+
     public function getCostUpdateModeLabelAttribute(): string
     {
         return match ($this->cost_update_mode) {
             'weighted_average' => 'Costo Promedio Ponderado',
-            'last_cost' => 'Último Costo de Compra',
+            'last_cost' => 'Último Costo',
             'keep_current' => 'Mantener Costo Actual',
             default => ucfirst((string) $this->cost_update_mode),
         };

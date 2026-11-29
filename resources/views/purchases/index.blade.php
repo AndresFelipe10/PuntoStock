@@ -132,8 +132,85 @@
         </div>
     </div>
 
-    {{-- Tabla Principal --}}
-    <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
+    {{-- Tarjetas móviles (Table-to-Card < 768px) --}}
+    <div class="d-md-none d-flex flex-column gap-3">
+        @forelse($purchases as $purchase)
+            @php $badgeStatus = $purchase->payableBadgeStatus(); @endphp
+            <div class="card card-custom p-3 {{ $purchase->status === 'cancelled' ? 'bg-light text-muted' : 'bg-white' }}">
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                    <div>
+                        <a href="{{ route('purchases.show', $purchase) }}" class="fw-bold font-monospace text-decoration-none fs-6">
+                            {{ $purchase->purchase_number }}
+                        </a>
+                        <div class="small text-muted">{{ $purchase->purchase_date->format('d/m/Y H:i') }}</div>
+                    </div>
+                    @if($badgeStatus === 'cancelled')
+                        <span class="badge bg-secondary-subtle text-secondary">Anulada</span>
+                    @elseif($badgeStatus === 'paid')
+                        <span class="badge bg-success-subtle text-success">Pagada</span>
+                    @elseif($badgeStatus === 'overdue')
+                        <span class="badge bg-danger-subtle text-danger">Vencida</span>
+                    @elseif($badgeStatus === 'due_soon')
+                        <span class="badge bg-warning-subtle text-warning-emphasis">Por Vencer</span>
+                    @elseif($badgeStatus === 'partial')
+                        <span class="badge bg-primary-subtle text-primary">Abono Parcial</span>
+                    @else
+                        <span class="badge bg-warning-subtle text-warning-emphasis">Pendiente</span>
+                    @endif
+                </div>
+
+                <div class="mb-2 small">
+                    <div class="fw-semibold text-dark">{{ $purchase->supplier?->name ?? 'Proveedor' }}</div>
+                    <div class="text-muted">
+                        Fact. Prov.: <span class="font-monospace">{{ $purchase->supplier_invoice_number ?: 'S/N' }}</span>
+                        · {{ $purchase->is_credit ? 'Crédito' : 'Contado' }}
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-between align-items-center bg-light rounded-3 p-2 border mb-2 small">
+                    <div>
+                        <span class="text-muted d-block">Total</span>
+                        <strong class="font-monospace">${{ number_format((float) $purchase->total, 0, ',', '.') }}</strong>
+                    </div>
+                    <div class="text-end">
+                        <span class="text-muted d-block">Saldo Pendiente</span>
+                        <strong class="font-monospace {{ (float) $purchase->balance > 0 ? 'text-danger' : 'text-success' }}">
+                            ${{ number_format((float) $purchase->balance, 0, ',', '.') }}
+                        </strong>
+                    </div>
+                </div>
+
+                <div class="d-flex gap-2">
+                    <a href="{{ route('purchases.show', $purchase) }}" class="btn btn-outline-secondary btn-sm flex-grow-1 py-2 fw-semibold">
+                        <i class="bi bi-eye me-1"></i>Ver Detalle
+                    </a>
+                    @if($purchase->status === 'completed' && (float) $purchase->balance > 0)
+                        <button type="button"
+                                class="btn btn-primary btn-sm py-2 px-3 fw-semibold"
+                                data-bs-toggle="modal"
+                                data-bs-target="#registerPurchasePaymentModal"
+                                data-action="{{ route('purchases.payments.store', $purchase) }}"
+                                data-purchase-number="{{ $purchase->purchase_number }}"
+                                data-supplier-invoice="{{ $purchase->supplier_invoice_number ?: 'S/N' }}"
+                                data-supplier-name="{{ $purchase->supplier?->name ?? 'Proveedor' }}"
+                                data-balance="{{ (float) $purchase->balance }}">
+                            <i class="bi bi-cash-coin me-1"></i>Pagar
+                        </button>
+                    @endif
+                </div>
+            </div>
+        @empty
+            <div class="card card-custom p-4 text-center text-muted small">
+                No se encontraron compras registradas con los filtros actuales.
+            </div>
+        @endforelse
+        @if($purchases->hasPages())
+            <div class="mt-1">{{ $purchases->links() }}</div>
+        @endif
+    </div>
+
+    {{-- Tabla Principal (Desktop >= 768px) --}}
+    <div class="card border-0 shadow-sm rounded-4 overflow-hidden d-none d-md-block">
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light text-secondary small text-uppercase">
