@@ -6,9 +6,11 @@ use App\Models\CreditPayment;
 use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\Product;
+use App\Models\Purchase;
 use App\Models\Sale;
 use App\Models\SaleDetail;
 use App\Models\SaleReturn;
+use App\Services\Purchases\PurchaseService;
 use App\Services\Sales\CreditService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -191,7 +193,22 @@ class DashboardService
 
             $monthExpensesTotal = (float) ($expenseAggregates->total_amount ?? 0);
             $monthExpensesPending = (float) ($expenseAggregates->pending_amount ?? 0);
-            $estimatedNetProfit = round(($monthSalesTotal - $monthIvaTotal) - $monthExpensesTotal, 2);
+
+            $purchaseAggregates = Purchase::where('business_id', $businessId)
+                ->where('status', 'completed')
+                ->whereBetween('purchase_date', [$startOfMonth, $endOfMonth])
+                ->selectRaw('COALESCE(SUM(total), 0) as total_amount, COALESCE(SUM(balance), 0) as pending_amount')
+                ->first();
+
+            $monthPurchasesTotal = round((float) ($purchaseAggregates->total_amount ?? 0), 2);
+            $monthPurchasesPending = round((float) ($purchaseAggregates->pending_amount ?? 0), 2);
+
+            $monthOutflowsTotal = round($monthExpensesTotal + $monthPurchasesTotal, 2);
+            $monthOutflowsPending = round($monthExpensesPending + $monthPurchasesPending, 2);
+
+            $estimatedNetProfit = round(($monthSalesTotal - $monthIvaTotal) - $monthOutflowsTotal, 2);
+
+            $payablesSummary = app(PurchaseService::class)->getPayablesSummary($businessId);
 
             $todayCreditPendingTotal = 0.00;
             $todayCreditPaymentsTotal = 0.00;
@@ -223,7 +240,17 @@ class DashboardService
                 'month_iva_total' => $monthIvaTotal,
                 'month_expenses_total' => $monthExpensesTotal,
                 'month_expenses_pending' => $monthExpensesPending,
+                'month_purchases_total' => $monthPurchasesTotal,
+                'month_purchases_pending' => $monthPurchasesPending,
+                'month_outflows_total' => $monthOutflowsTotal,
+                'month_outflows_pending' => $monthOutflowsPending,
                 'estimated_net_profit' => $estimatedNetProfit,
+                'payables_total_balance' => $payablesSummary['total_balance'],
+                'payables_pending_count' => $payablesSummary['pending_invoices_count'],
+                'payables_overdue_balance' => $payablesSummary['overdue_balance'],
+                'payables_overdue_count' => $payablesSummary['overdue_count'],
+                'payables_due_soon_balance' => $payablesSummary['due_soon_balance'],
+                'payables_due_soon_count' => $payablesSummary['due_soon_count'],
                 'today_credit_pending_total' => $todayCreditPendingTotal,
                 'today_credit_payments_total' => $todayCreditPaymentsTotal,
                 'receivables_total_balance' => $receivablesSummary['total_active_balance'],

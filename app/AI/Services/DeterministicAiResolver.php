@@ -204,6 +204,25 @@ class DeterministicAiResolver
             }
         }
 
+        // 8.8 Cuentas por Pagar (CxP) y Compras a Proveedores (evaluado antes de LIST_SUPPLIERS / EXPENSES_SUMMARY)
+        if (preg_match('/\b(cuentas?\s+por\s+pagar|cxp|debo\s+a(\s+mis|\s+los)?\s+proveedores?|le\s+debo\s+a\s+proveedores?|facturas?\s+(de\s+proveedores?\s+)?vencidas?|saldo(\s+pendiente)?\s+con\s+proveedores?|deudas?\s+con\s+proveedores?)\b/u', $clean)) {
+            return new AiQueryIntent(intent: AiIntent::PAYABLES_SUMMARY, filters: [], confidence: 1.0);
+        }
+
+        if (preg_match('/\b(resumen\s+de\s+compras?|compras?\s+a\s+proveedores?|compras?\s+(de\s+hoy|de\s+ayer|de\s+la\s+semana|de\s+esta\s+semana|del\s+mes|de\s+este\s+mes)|cu[aá]nto\s+(se\s+|he\s+)?compr([oó]|ado)|qu[eé]\s+(compr[eé]|he\s+comprado)|facturas?\s+de\s+compra|compras?\s+realizadas?|compras?)\b/u', $clean)
+            && ! preg_match('/\bcompras?\s+registradas?\b/u', $clean)) {
+            $period = 'month';
+            if (preg_match('/\b(hoy|d[ií]a\s+de\s+hoy)\b/u', $clean)) {
+                $period = 'today';
+            } elseif (preg_match('/\b(ayer)\b/u', $clean)) {
+                $period = 'yesterday';
+            } elseif (preg_match('/\b(semana)\b/u', $clean)) {
+                $period = 'week';
+            }
+
+            return new AiQueryIntent(intent: AiIntent::PURCHASES_SUMMARY, filters: ['period' => $period], confidence: 1.0);
+        }
+
         // 9. Clientes y Proveedores
         if (preg_match('/\b(cu[aá]ntos\s+clientes|total\s+de\s+clientes|cantidad\s+de\s+clientes)\b/u', $clean)) {
             return new AiQueryIntent(intent: AiIntent::COUNT_CUSTOMERS, filters: [], confidence: 1.0);

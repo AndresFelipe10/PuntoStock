@@ -946,4 +946,113 @@ class AiAssistantAndSummaryTest extends TestCase
         $this->assertSame('returns_summary', $malformed->intent);
         $this->assertSame(1, $malformed->meta['count']);
     }
+
+    public function test_ai_assistant_answers_purchases_summary_and_payables_summary_with_tenant_isolation(): void
+    {
+        $tz = 'America/Bogota';
+        $today = Carbon::now($tz);
+
+        $retailA = Business::create([
+            'name' => 'Retail A Compras AI',
+            'business_type' => 'retail',
+            'is_active' => true,
+        ]);
+        $retailB = Business::create([
+            'name' => 'Retail B Compras AI',
+            'business_type' => 'retail',
+            'is_active' => true,
+        ]);
+
+        $adminA = User::factory()->create(['email' => 'admin-pur-ai-a@test.com']);
+        $adminB = User::factory()->create(['email' => 'admin-pur-ai-b@test.com']);
+        $retailA->users()->attach($adminA->id, ['role_id' => $this->adminRole->id, 'is_active' => true]);
+        $retailB->users()->attach($adminB->id, ['role_id' => $this->adminRole->id, 'is_active' => true]);
+
+        $supA = \App\Models\Supplier::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'name' => 'Proveedor Confianza A',
+            'is_active' => true,
+        ]);
+        $supB = \App\Models\Supplier::withoutGlobalScopes()->create([
+            'business_id' => $retailB->id,
+            'name' => 'Proveedor Secreto B',
+            'is_active' => true,
+        ]);
+
+        \App\Models\Purchase::withoutGlobalScopes()->create([
+            'business_id' => $retailA->id,
+            'supplier_id' => $supA->id,
+            'user_id' => $adminA->id,
+            'purchase_number' => 'COM-202611-0001',
+            'supplier_invoice_number' => 'FA-100',
+            'purchase_date' => $today,
+            'due_date' => $today->copy()->subDays(4)->toDateString(),
+            'is_credit' => true,
+            'cost_update_mode' => 'weighted_average',
+            'subtotal' => 200000,
+            'tax_iva' => 0,
+            'total' => 200000,
+            'paid_amount' => 50000,
+            'balance' => 150000,
+            'payment_status' => 'partial',
+            'status' => 'completed',
+        ]);
+
+        // Compra en otro tenant que jamás debe aparecer en las respuestas de A
+        \App\Models\Purchase::withoutGlobalScopes()->create([
+            'business_id' => $retailB->id,
+            'supplier_id' => $supB->id,
+            'user_id' => $adminB->id,
+            'purchase_number' => 'COM-202611-0999',
+            'supplier_invoice_number' => 'FA-999',
+            'purchase_date' => $today,
+            'due_date' => $today->copy()->subDays(10)->toDateString(),
+            'is_credit' => true,
+            'cost_update_mode' => 'last_cost',
+            'subtotal' => 9500000,
+            'tax_iva' => 0,
+            'total' => 9500000,
+            'paid_amount' => 0,
+            'balance' => 9500000,
+            'payment_status' => 'pending',
+            'status' => 'completed',
+        ]);
+
+        // 1. Consulta de compras del mes
+        $purResp = $this->actingAs($adminA)
+            ->withSession(['current_business_id' => $retailA->id])
+            ->postJson(route('ai.ask'), [
+                'query' => '¿Cuánto he comprado a proveedores este mes?',
+            ]);
+
+        $purResp->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('intent', AiIntent::PURCHASES_SUMMARY)
+            ->assertJsonPath('meta.count', 1)
+            ->assertJsonPath('meta.total_amount', 200000)
+            ->assertJsonPath('meta.paid_amount', 50000)
+            ->assertJsonPath('meta.balance_amount', 150000);
+        $this->assertStringNotContainsString('9.500.000', $purResp->json('summary'));
+
+        // 2. Consulta de cuentas por pagar (CxP)
+        $payResp = $this->actingAs($adminA)
+            ->withSession(['current_business_id' => $retailA->id])
+            ->postJson(route('ai.ask'), [
+                'query' => '¿Cuánto le debo a proveedores en cuentas por pagar?',
+            ]);
+
+        $payResp->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('intent', AiIntent::PAYABLES_SUMMARY)
+            ->assertJsonPath('meta.total_balance', 150000)
+            ->assertJsonPath('meta.overdue_balance', 150000)
+            ->assertJsonPath('meta.overdue_count', 1);
+        $this->assertStringNotContainsString('Proveedor Secreto B', $payResp->json('summary'));
+
+        // 3. Resiliencia ante filtros malformados en PurchaseAiTools
+        $tools = app(\App\AI\Tools\PurchaseAiTools::class);
+        $malformed = $tools->purchasesSummary($retailA->id, ['period' => 'non-existent-period']);
+        $this->assertSame('purchases_summary', $malformed->intent);
+        $this->assertSame(1, $malformed->meta['count']);
+    }
 }

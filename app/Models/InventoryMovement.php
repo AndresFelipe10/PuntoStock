@@ -21,6 +21,7 @@ class InventoryMovement extends Model
         'product_id',
         'user_id',
         'sale_id',
+        'purchase_id',
         'type',
         'quantity',
         'previous_stock',
@@ -52,5 +53,10 @@ class InventoryMovement extends Model
     public function sale(): BelongsTo
     {
         return $this->belongsTo(Sale::class);
+    }
+
+    public function purchase(): BelongsTo
+    {
+        return $this->belongsTo(Purchase::class);
     }
 }

@@ -466,6 +466,38 @@
             white-space: normal !important;
         }
 
+        /* Tabla 4B: Pagos a Proveedores por Compras (6 columnas) */
+        .table-purchase-payments th:nth-child(1),
+        .table-purchase-payments td:nth-child(1) {
+            width: 14% !important;
+            white-space: nowrap !important;
+        }
+        .table-purchase-payments th:nth-child(2),
+        .table-purchase-payments td:nth-child(2) {
+            width: 13% !important;
+            white-space: nowrap !important;
+        }
+        .table-purchase-payments th:nth-child(3),
+        .table-purchase-payments td:nth-child(3) {
+            width: 15% !important;
+            white-space: nowrap !important;
+        }
+        .table-purchase-payments th:nth-child(4),
+        .table-purchase-payments td:nth-child(4) {
+            width: 19% !important;
+            white-space: normal !important;
+        }
+        .table-purchase-payments th:nth-child(5),
+        .table-purchase-payments td:nth-child(5) {
+            width: 28% !important;
+            white-space: normal !important;
+        }
+        .table-purchase-payments th:nth-child(6),
+        .table-purchase-payments td:nth-child(6) {
+            width: 11% !important;
+            white-space: nowrap !important;
+        }
+
         /* Tabla 5: Detalle de Ventas Registradas (7 columnas visibles en impresión) */
         .table-sales th:nth-child(1),
         .table-sales td:nth-child(1) {
@@ -680,9 +712,12 @@
     <div class="col-sm-6 col-xl-3">
         <div class="card card-custom p-3 bg-white h-100 border-0 shadow-sm border-start border-4 border-danger">
             <span class="text-muted small fw-semibold text-uppercase">Egresos y Gastos</span>
-            <h3 class="fw-bold mb-0 mt-1 text-danger">-${{ number_format($total_expenses, 0, ',', '.') }}</h3>
+            <h3 class="fw-bold mb-0 mt-1 text-danger">-${{ number_format($total_expenses + ($total_purchase_payments ?? 0), 0, ',', '.') }}</h3>
             <small class="text-muted">
                 {{ $expenses_count ?? count($expenses) }} pagos operativos registrados
+                @if(($purchase_payments_count ?? 0) > 0)
+                    · {{ $purchase_payments_count }} a proveedores
+                @endif
             </small>
         </div>
     </div>
@@ -1001,6 +1036,12 @@
                     <span class="text-dark small"><i class="bi bi-dash-circle text-danger me-1"></i>Gastos y Salidas en Efectivo</span>
                     <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($cash_expenses, 0, ',', '.') }}</span>
                 </div>
+                @if (($cash_purchase_payments ?? 0) > 0)
+                    <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                        <span class="text-dark small"><i class="bi bi-bag-dash text-danger me-1"></i>Pagos a Proveedores (Efectivo)</span>
+                        <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($cash_purchase_payments, 0, ',', '.') }}</span>
+                    </div>
+                @endif
                 @if (($cash_refunds ?? 0) > 0)
                     <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
                         <span class="text-dark small"><i class="bi bi-arrow-return-left text-danger me-1"></i>Reembolsos Devoluciones (Efectivo)</span>
@@ -1047,6 +1088,12 @@
                     <span class="text-dark small"><i class="bi bi-dash-circle text-danger me-1"></i>Gastos Pagados por Transferencia</span>
                     <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($digital_expenses, 0, ',', '.') }}</span>
                 </div>
+                @if (($digital_purchase_payments ?? 0) > 0)
+                    <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                        <span class="text-dark small"><i class="bi bi-bag-dash text-danger me-1"></i>Pagos a Proveedores (Digital)</span>
+                        <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($digital_purchase_payments, 0, ',', '.') }}</span>
+                    </div>
+                @endif
                 @if (($digital_refunds ?? 0) > 0)
                     <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
                         <span class="text-dark small"><i class="bi bi-arrow-return-left text-danger me-1"></i>Reembolsos Digitales</span>
@@ -1083,6 +1130,12 @@
                     <span class="text-dark small"><i class="bi bi-dash-circle text-danger me-1"></i>Total Gastos Operativos</span>
                     <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($total_expenses, 0, ',', '.') }}</span>
                 </div>
+                @if (($total_purchase_payments ?? 0) > 0)
+                    <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
+                        <span class="text-dark small"><i class="bi bi-bag-dash text-danger me-1"></i>Pagos a Proveedores (Compras)</span>
+                        <span class="fw-bold font-monospace text-danger fs-6">-${{ number_format($total_purchase_payments, 0, ',', '.') }}</span>
+                    </div>
+                @endif
                 @if (($total_refunds ?? 0) > 0)
                     <div class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
                         <span class="text-dark small"><i class="bi bi-arrow-return-left text-danger me-1"></i>Reembolsos por Devoluciones</span>
@@ -1181,6 +1234,71 @@
                         <td colspan="6">TOTAL EGRESOS DEL PERÍODO</td>
                         <td class="text-end font-monospace text-danger fs-6 print-nowrap">
                             -${{ number_format($total_expenses, 0, ',', '.') }}
+                        </td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+@endif
+
+{{-- Detalle de Pagos a Proveedores por Compras (PAG-...) --}}
+@if(isset($purchase_payments) && $purchase_payments->isNotEmpty())
+    <div class="card card-custom p-4 bg-white border-0 shadow-sm mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 print-section-header">
+            <div>
+                <h5 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-bag-dash text-danger me-2"></i>Pagos a Proveedores (Compras)
+                </h5>
+                <small class="text-muted">Egresos registrados por pagos de contado o abonos a facturas de compra</small>
+            </div>
+            <span class="badge bg-danger-subtle text-danger font-monospace">
+                {{ $purchase_payments->count() }} pago(s) · -${{ number_format($total_purchase_payments ?? 0, 0, ',', '.') }}
+            </span>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 table-purchase-payments">
+                <thead class="table-light">
+                    <tr>
+                        <th class="print-nowrap">Comprobante</th>
+                        <th class="print-nowrap">Fecha</th>
+                        <th class="print-nowrap">Compra / Fact.</th>
+                        <th>Proveedor</th>
+                        <th>Medios de Pago</th>
+                        <th class="text-end print-nowrap">Monto</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($purchase_payments as $pp)
+                        <tr>
+                            <td class="font-monospace fw-bold print-nowrap">
+                                @if($pp->purchase)
+                                    <a href="{{ route('purchases.show', $pp->purchase) }}" class="text-decoration-none">{{ $pp->receipt_number }}</a>
+                                @else
+                                    {{ $pp->receipt_number }}
+                                @endif
+                            </td>
+                            <td class="small print-nowrap">{{ $pp->payment_date->format('d/m/Y H:i') }}</td>
+                            <td class="small font-monospace print-nowrap">
+                                {{ $pp->purchase?->purchase_number ?? '—' }}
+                                @if($pp->purchase?->supplier_invoice_number)
+                                    <div class="text-muted" style="font-size: 0.72rem;">{{ $pp->purchase->supplier_invoice_number }}</div>
+                                @endif
+                            </td>
+                            <td class="small">{{ $pp->supplier?->name ?? 'Proveedor' }}</td>
+                            <td class="small">{{ $pp->paymentSummaryLabel() }}</td>
+                            <td class="text-end font-monospace fw-bold text-danger print-nowrap">
+                                -${{ number_format((float) $pp->amount, 0, ',', '.') }}
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+                <tfoot class="table-light">
+                    <tr class="fw-bold">
+                        <td colspan="5">TOTAL PAGOS A PROVEEDORES DEL PERÍODO</td>
+                        <td class="text-end font-monospace text-danger fs-6 print-nowrap">
+                            -${{ number_format($total_purchase_payments ?? 0, 0, ',', '.') }}
                         </td>
                     </tr>
                 </tfoot>

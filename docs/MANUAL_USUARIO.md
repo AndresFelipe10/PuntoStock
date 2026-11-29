@@ -70,6 +70,19 @@ Después de registrar una venta (o desde el detalle de cualquier venta completad
 3. Cada usuario debe tener un correo electrónico único que no esté en uso.
 4. Puedes activar o desactivar el acceso de tus empleados cuando sea necesario.
 
+## Compras a Proveedores y Cuentas por Pagar (solo administradores)
+
+1. En el menú lateral izquierdo, haz clic en **Compras** (entre *Proveedores* y *Gastos*).
+2. **Registrar Nueva Compra (`COM-YYYYMM-XXXX`)**:
+   - Selecciona el proveedor (o créalo al instante sin perder los ítems cargados con el botón **"+ Nuevo"**).
+   - Opcionalmente ingresa el **N° de Factura del Proveedor** y elige la **Política de Actualización de Costos** (*Promedio Ponderado*, *Último Costo* o *Mantener Costo Actual*).
+   - Busca mercancía o insumos (`raw_material` en restaurantes) por nombre o SKU — incluso productos con stock en `0` — ajusta cantidad, costo neto unitario, IVA (`0%`, `5%`, `19%`) y opcionalmente el nuevo PVP revisando el margen proyectado.
+   - Elige modalidad **Contado** (1 a 5 medios de pago) o **Crédito (CxP)** con fecha de vencimiento rápida (`+8`, `+15`, `+30 días`) y abono inicial `$0` o parcial mixto.
+3. **Gestión de Pagos y Abonos (`PAG-YYYYMM-XXXX`)**:
+   - Desde **Compras** o **Proveedores**, abre la factura pendiente y presiona **"Registrar Pago / Abono"** para liquidar saldo total o abonos parciales en efectivo, transferencia/Nequi, tarjeta o pago mixto.
+   - Puedes imprimir el **Comprobante de Ingreso (Carta)** y cada **Recibo de Egreso a Proveedor (80 mm)**.
+4. **Anulación Segura**: Para anular una factura de compra primero debes anular cualquier comprobante de pago activo desde el historial de la factura; si el stock disponible alcanza para reversar la entrada, el sistema generará automáticamente la salida compensatoria en Kardex.
+
 ## Gastos y Facturas de Compra (solo administradores)
 
 1. En el sidebar, haz clic en **Gastos** (ubicado inmediatamente después de Proveedores).

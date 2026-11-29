@@ -265,6 +265,25 @@ class AiContextService
                 );
             }
 
+            // Context: Purchases & Payables
+            if ($lastDomain === 'payables' || $lastIntent === AiIntent::PAYABLES_SUMMARY) {
+                return new AiQueryIntent(
+                    intent: AiIntent::PAYABLES_SUMMARY,
+                    filters: [],
+                    confidence: 1.0,
+                    rawResponse: 'contextual_payables_followup'
+                );
+            }
+
+            if ($lastDomain === 'purchases' || $lastIntent === AiIntent::PURCHASES_SUMMARY) {
+                return new AiQueryIntent(
+                    intent: AiIntent::PURCHASES_SUMMARY,
+                    filters: $lastFilters,
+                    confidence: 1.0,
+                    rawResponse: 'contextual_purchases_followup'
+                );
+            }
+
             // Context: Suppliers
             if ($lastDomain === 'suppliers' || $lastIntent === AiIntent::LIST_SUPPLIERS) {
                 return new AiQueryIntent(
@@ -312,6 +331,8 @@ class AiContextService
             AiIntent::SALES_SUMMARY, AiIntent::SALES_BY_PERIOD, AiIntent::TOP_SELLING_PRODUCTS => 'sales',
             AiIntent::LIST_SUPPLIERS => 'suppliers',
             AiIntent::EXPENSES_SUMMARY => 'expenses',
+            AiIntent::PURCHASES_SUMMARY => 'purchases',
+            AiIntent::PAYABLES_SUMMARY => 'payables',
             AiIntent::RESTAURANT_TABLES_STATUS => 'tables',
             AiIntent::RESTAURANT_ORDERS_OPEN => 'restaurant_orders',
             AiIntent::RESTAURANT_DELIVERIES_TODAY => 'deliveries',

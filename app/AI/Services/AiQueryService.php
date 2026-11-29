@@ -10,6 +10,7 @@ use App\AI\Tools\CustomerAiTools;
 use App\AI\Tools\ExpenseAiTools;
 use App\AI\Tools\InventoryAiTools;
 use App\AI\Tools\ProductAiTools;
+use App\AI\Tools\PurchaseAiTools;
 use App\AI\Tools\ReceivableAiTools;
 use App\AI\Tools\RestaurantAiTools;
 use App\AI\Tools\RetailCommercialAiTools;
@@ -34,10 +35,12 @@ class AiQueryService
         protected ReceivableAiTools $receivableTools,
         protected AiContextService $contextService,
         protected ?DeterministicAiResolver $deterministicResolver = null,
-        protected ?RetailCommercialAiTools $retailCommercialTools = null
+        protected ?RetailCommercialAiTools $retailCommercialTools = null,
+        protected ?PurchaseAiTools $purchaseTools = null
     ) {
         $this->deterministicResolver = $deterministicResolver ?? new DeterministicAiResolver();
         $this->retailCommercialTools = $retailCommercialTools ?? new RetailCommercialAiTools();
+        $this->purchaseTools = $purchaseTools ?? new PurchaseAiTools();
     }
 
     /**
@@ -188,6 +191,8 @@ class AiQueryService
                 AiIntent::TOP_DEBTORS => $this->receivableTools->topDebtors($businessId, $filters),
                 AiIntent::QUOTATIONS_SUMMARY => $this->retailCommercialTools->quotationsSummary($businessId, $filters),
                 AiIntent::RETURNS_SUMMARY => $this->retailCommercialTools->returnsSummary($businessId, $filters),
+                AiIntent::PURCHASES_SUMMARY => $this->purchaseTools->purchasesSummary($businessId, $filters),
+                AiIntent::PAYABLES_SUMMARY => $this->purchaseTools->payablesSummary($businessId, $filters),
             };
 
             // 7. Persistir memoria conversacional en sesión del usuario

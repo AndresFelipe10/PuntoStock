@@ -69,6 +69,108 @@
         </div>
 
         @if(auth()->check() && auth()->user()->isCurrentAdmin())
+            {{-- Sección de Compras a Proveedor e Inventario (COM-...) --}}
+            <div class="card card-custom p-4 bg-white mb-4">
+                <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 border-bottom pb-3 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-0"><i class="bi bi-bag-check text-primary me-2"></i>Compras de Mercancía / Insumos</h5>
+                        <small class="text-muted">Historial de ingresos de inventario y cuentas por pagar con este proveedor.</small>
+                    </div>
+                    <a href="{{ route('purchases.create', ['supplier_id' => $supplier->id]) }}" class="btn btn-primary btn-sm rounded-pill px-3">
+                        <i class="bi bi-plus-circle me-1"></i> Nueva Compra
+                    </a>
+                </div>
+
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-light rounded-3 border">
+                            <span class="text-muted small d-block">Total Comprado</span>
+                            <span class="fs-5 fw-bold font-monospace">${{ number_format($purchasesTotal ?? 0, 0, ',', '.') }}</span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-light rounded-3 border border-success-subtle">
+                            <span class="text-muted small d-block">Total Pagado</span>
+                            <span class="fs-5 fw-bold text-success font-monospace">${{ number_format($purchasesPaid ?? 0, 0, ',', '.') }}</span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-light rounded-3 border {{ ($purchasesBalance ?? 0) > 0 ? 'border-danger' : '' }}">
+                            <span class="text-muted small d-block">Saldo por Pagar (CxP)</span>
+                            <span class="fs-5 fw-bold {{ ($purchasesBalance ?? 0) > 0 ? 'text-danger' : 'text-muted' }} font-monospace">
+                                ${{ number_format($purchasesBalance ?? 0, 0, ',', '.') }}
+                            </span>
+                            @if(($purchasesOverdueCount ?? 0) > 0)
+                                <span class="badge bg-danger-subtle text-danger ms-1">{{ $purchasesOverdueCount }} vencida(s)</span>
+                            @endif
+                        </div>
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 small">
+                        <thead class="table-light text-secondary">
+                            <tr>
+                                <th>N° Compra</th>
+                                <th>Fecha / Venc.</th>
+                                <th>Fact. Proveedor</th>
+                                <th class="text-end">Total</th>
+                                <th class="text-end">Saldo</th>
+                                <th>Estado</th>
+                                <th class="text-end">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse($supplier->purchases as $pur)
+                                @php $bStatus = $pur->payableBadgeStatus(); @endphp
+                                <tr class="{{ $pur->status === 'cancelled' ? 'table-light text-muted' : '' }}">
+                                    <td>
+                                        <a href="{{ route('purchases.show', $pur) }}" class="fw-bold font-monospace text-decoration-none">{{ $pur->purchase_number }}</a>
+                                    </td>
+                                    <td>
+                                        {{ $pur->purchase_date->format('d/m/Y') }}
+                                        @if($pur->is_credit && $pur->due_date)
+                                            <div class="text-muted" style="font-size: 0.75rem;">Vence: {{ $pur->due_date->format('d/m/Y') }}</div>
+                                        @endif
+                                    </td>
+                                    <td class="font-monospace">{{ $pur->supplier_invoice_number ?: 'S/N' }}</td>
+                                    <td class="text-end fw-bold font-monospace">${{ number_format($pur->total, 0, ',', '.') }}</td>
+                                    <td class="text-end fw-bold font-monospace {{ (float) $pur->balance > 0 ? 'text-danger' : 'text-muted' }}">
+                                        ${{ number_format($pur->balance, 0, ',', '.') }}
+                                    </td>
+                                    <td>
+                                        @if($bStatus === 'cancelled')
+                                            <span class="badge bg-secondary-subtle text-secondary">Anulada</span>
+                                        @elseif($bStatus === 'paid')
+                                            <span class="badge bg-success-subtle text-success">Pagada</span>
+                                        @elseif($bStatus === 'overdue')
+                                            <span class="badge bg-danger-subtle text-danger">Vencida</span>
+                                        @elseif($bStatus === 'due_soon')
+                                            <span class="badge bg-warning-subtle text-warning-emphasis">Por Vencer</span>
+                                        @elseif($bStatus === 'partial')
+                                            <span class="badge bg-primary-subtle text-primary">Parcial</span>
+                                        @else
+                                            <span class="badge bg-warning-subtle text-warning-emphasis">Pendiente</span>
+                                        @endif
+                                    </td>
+                                    <td class="text-end">
+                                        <a href="{{ route('purchases.show', $pur) }}" class="btn btn-outline-secondary btn-sm py-0 px-2" title="Ver compra">
+                                            <i class="bi bi-eye"></i>
+                                        </a>
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr>
+                                    <td colspan="7" class="text-center py-3 text-muted">
+                                        No hay compras de inventario registradas para este proveedor.
+                                    </td>
+                                </tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             {{-- Sección de Gastos y Facturas Asociadas (Solo Administrador) --}}
             <div class="card card-custom p-4 bg-white mb-4">
                 <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 border-bottom pb-3 mb-3">

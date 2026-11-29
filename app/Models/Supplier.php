@@ -38,10 +38,18 @@ class Supplier extends Model
     }
 
     /**
-     * Gastos y facturas de compra asociadas al proveedor.
+     * Gastos y facturas manuales asociadas al proveedor.
      */
     public function expenses(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(Expense::class);
+    }
+
+    /**
+     * Compras formales de inventario asociadas al proveedor.
+     */
+    public function purchases(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Purchase::class);
     }
 }

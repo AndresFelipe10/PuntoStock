@@ -149,9 +149,9 @@
                     <div>
                         <span class="text-muted small fw-semibold text-uppercase">Gastos / Compras del mes</span>
                         <h3 class="fw-bold mb-0 mt-1 text-danger">
-                            ${{ number_format($month_expenses_total ?? 0, 0, ',', '.') }}
+                            ${{ number_format($month_outflows_total ?? $month_expenses_total ?? 0, 0, ',', '.') }}
                         </h3>
-                        <small class="text-muted">de los cuales ${{ number_format($month_expenses_pending ?? 0, 0, ',', '.') }} pendientes</small>
+                        <small class="text-muted">de los cuales ${{ number_format($month_outflows_pending ?? $month_expenses_pending ?? 0, 0, ',', '.') }} pendientes</small>
                     </div>
                     <div class="bg-danger-subtle text-danger p-3 rounded-circle d-flex align-items-center justify-content-center" style="width: 52px; height: 52px;">
                         <i class="bi bi-wallet2 fs-4"></i>
@@ -201,6 +201,40 @@
                         </div>
                         <a href="{{ route('receivables.index') }}" class="btn btn-sm btn-outline-primary rounded-pill px-4 fw-semibold">
                             <i class="bi bi-arrow-right-circle me-1"></i> Gestionar Cartera
+                        </a>
+                    </div>
+                </div>
+            </div>
+        @endif
+
+        @if(($payables_total_balance ?? 0) > 0 || ($payables_overdue_count ?? 0) > 0)
+            <div class="col-12">
+                <div class="card card-custom p-3 bg-white border-0 shadow-sm border-start border-4 {{ ($payables_overdue_count ?? 0) > 0 ? 'border-danger' : 'border-warning' }}">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="bg-warning-subtle text-warning-emphasis p-3 rounded-circle d-flex align-items-center justify-content-center" style="width: 48px; height: 48px;">
+                                <i class="bi bi-bag-check fs-4"></i>
+                            </div>
+                            <div>
+                                <span class="text-muted small fw-semibold text-uppercase">Cuentas por Pagar a Proveedores (CxP)</span>
+                                <div class="d-flex align-items-baseline gap-3 flex-wrap">
+                                    <h4 class="fw-bold mb-0 text-dark font-monospace">${{ number_format($payables_total_balance ?? 0, 0, ',', '.') }}</h4>
+                                    @if(($payables_overdue_count ?? 0) > 0)
+                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill">
+                                            {{ $payables_overdue_count }} vencida(s): ${{ number_format($payables_overdue_balance ?? 0, 0, ',', '.') }}
+                                        </span>
+                                    @elseif(($payables_due_soon_count ?? 0) > 0)
+                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill">
+                                            {{ $payables_due_soon_count }} por vencer pronto: ${{ number_format($payables_due_soon_balance ?? 0, 0, ',', '.') }}
+                                        </span>
+                                    @else
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Sin facturas vencidas</span>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+                        <a href="{{ route('purchases.index', ['payment_status' => 'unpaid']) }}" class="btn btn-sm btn-outline-dark rounded-pill px-4 fw-semibold">
+                            <i class="bi bi-arrow-right-circle me-1"></i> Ver Cuentas por Pagar
                         </a>
                     </div>
                 </div>

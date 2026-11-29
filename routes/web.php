@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AiAssistantController;
 use App\Http\Controllers\Api\ProductSearchController;
+use App\Http\Controllers\Api\PurchaseProductSearchController;
 use App\Http\Controllers\Auth\ChangePasswordController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\PasswordResetController;
@@ -15,6 +16,7 @@ use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\LegalController;
 use App\Http\Controllers\ProductBarcodeController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\QuotationController;
 use App\Http\Controllers\ReceivableController;
 use App\Http\Controllers\ReportController;
@@ -262,6 +264,20 @@ Route::middleware('auth')->group(function () {
             Route::get('/suppliers/{supplier}/edit', [SupplierController::class, 'edit'])->name('suppliers.edit');
             Route::put('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
             Route::delete('/suppliers/{supplier}', [SupplierController::class, 'destroy'])->name('suppliers.destroy');
+
+            // Buscador de productos comprables (Solo Administrador)
+            Route::get('/api/purchases/products/search', PurchaseProductSearchController::class)->name('api.purchases.products.search');
+
+            // Compras a Proveedores y Cuentas por Pagar (Exclusivo Administrador)
+            Route::get('/purchases', [PurchaseController::class, 'index'])->name('purchases.index');
+            Route::get('/purchases/create', [PurchaseController::class, 'create'])->name('purchases.create');
+            Route::post('/purchases', [PurchaseController::class, 'store'])->name('purchases.store');
+            Route::get('/purchases/{purchase}', [PurchaseController::class, 'show'])->name('purchases.show');
+            Route::delete('/purchases/{purchase}', [PurchaseController::class, 'destroy'])->name('purchases.destroy');
+            Route::get('/purchases/{purchase}/print', [PurchaseController::class, 'print'])->name('purchases.print');
+            Route::post('/purchases/{purchase}/payments', [PurchaseController::class, 'storePayment'])->name('purchases.payments.store');
+            Route::delete('/purchases/{purchase}/payments/{payment}', [PurchaseController::class, 'destroyPayment'])->name('purchases.payments.destroy');
+            Route::get('/purchases/{purchase}/payments/{payment}/receipt', [PurchaseController::class, 'printPaymentReceipt'])->name('purchases.payments.receipt');
 
             // Gestión de Gastos y Facturas de Compra (Exclusivo Administrador)
             Route::get('/expenses', [ExpenseController::class, 'index'])->name('expenses.index');

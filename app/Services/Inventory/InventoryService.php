@@ -20,9 +20,10 @@ class InventoryService
         float|int $quantity,
         ?string $reason = null,
         ?int $userId = null,
-        ?int $saleId = null
+        ?int $saleId = null,
+        ?int $purchaseId = null
     ): InventoryMovement {
-        return DB::transaction(function () use ($product, $type, $quantity, $reason, $userId, $saleId) {
+        return DB::transaction(function () use ($product, $type, $quantity, $reason, $userId, $saleId, $purchaseId) {
             $productId = $product instanceof Product ? $product->id : $product;
 
             // Bloqueo pesimista para evitar condiciones de carrera (ej. stock=1, dos ventas concurrentes)
@@ -67,6 +68,7 @@ class InventoryService
                 'product_id' => $lockedProduct->id,
                 'user_id' => $userId ?? auth()->id(),
                 'sale_id' => $saleId,
+                'purchase_id' => $purchaseId,
                 'type' => $type,
                 'quantity' => $movementQuantity,
                 'previous_stock' => $previousStock,

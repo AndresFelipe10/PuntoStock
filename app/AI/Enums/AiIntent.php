@@ -28,6 +28,8 @@ class AiIntent
     public const TOP_DEBTORS = 'top_debtors';
     public const QUOTATIONS_SUMMARY = 'quotations_summary';
     public const RETURNS_SUMMARY = 'returns_summary';
+    public const PURCHASES_SUMMARY = 'purchases_summary';
+    public const PAYABLES_SUMMARY = 'payables_summary';
 
     /**
      * Complete immutable whitelist of authorized intents.
@@ -57,6 +59,8 @@ class AiIntent
         self::TOP_DEBTORS,
         self::QUOTATIONS_SUMMARY,
         self::RETURNS_SUMMARY,
+        self::PURCHASES_SUMMARY,
+        self::PAYABLES_SUMMARY,
     ];
 
     /**
@@ -347,6 +351,27 @@ class AiIntent
                             'description' => 'Periodo: "today", "yesterday", "week", "month"',
                         ],
                     ],
+                ],
+            ],
+            [
+                'name' => self::PURCHASES_SUMMARY,
+                'description' => 'Consultar resumen de compras a proveedores registradas en el período (total comprado, pagado y saldo pendiente).',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'period' => [
+                            'type' => 'STRING',
+                            'description' => 'Periodo: "today", "yesterday", "week", "month"',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'name' => self::PAYABLES_SUMMARY,
+                'description' => 'Consultar el resumen de cuentas por pagar (CxP) a proveedores: saldo pendiente total, facturas vencidas y próximas a vencer.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => (object) [],
                 ],
             ],
         ];

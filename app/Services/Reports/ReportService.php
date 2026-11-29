@@ -7,6 +7,7 @@ use App\Models\CreditPayment;
 use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\Product;
+use App\Models\PurchasePayment;
 use App\Models\Sale;
 use App\Models\SaleDetail;
 use App\Models\SaleReturn;
@@ -919,6 +920,61 @@ class ReportService
         }
         $totalExpenses = round($cashExpenses + $digitalExpenses, 2);
 
+        // Egresos por pagos y abonos a proveedores (Compras de mercancía / insumos)
+        $purchasePaymentsQuery = PurchasePayment::with(['purchase', 'supplier', 'user', 'lines'])
+            ->where('business_id', $businessId)
+            ->where('status', 'completed')
+            ->whereBetween('payment_date', [$dateFrom, $dateTo]);
+
+        if (! empty($filters['user_id'])) {
+            $purchasePaymentsQuery->where('user_id', (int) $filters['user_id']);
+        }
+
+        $purchasePayments = $purchasePaymentsQuery->orderBy('payment_date')->get();
+
+        $cashPurchasePayments = 0.00;
+        $digitalPurchasePayments = 0.00;
+        $purchasePaymentsByMethod = [
+            'cash' => 0.00,
+            'transfer' => 0.00,
+            'card' => 0.00,
+            'other' => 0.00,
+        ];
+
+        foreach ($purchasePayments as $pp) {
+            if ($pp->lines->isNotEmpty()) {
+                foreach ($pp->lines as $line) {
+                    $m = $line->method instanceof \App\Enums\PaymentMethod ? $line->method->value : (string) $line->method;
+                    $amt = round((float) $line->amount, 2);
+                    if (array_key_exists($m, $purchasePaymentsByMethod)) {
+                        $purchasePaymentsByMethod[$m] = round($purchasePaymentsByMethod[$m] + $amt, 2);
+                    } else {
+                        $purchasePaymentsByMethod['other'] = round($purchasePaymentsByMethod['other'] + $amt, 2);
+                    }
+                    if ($m === 'cash') {
+                        $cashPurchasePayments = round($cashPurchasePayments + $amt, 2);
+                    } else {
+                        $digitalPurchasePayments = round($digitalPurchasePayments + $amt, 2);
+                    }
+                }
+            } else {
+                $m = strtolower(trim((string) $pp->method));
+                $amt = round((float) $pp->amount, 2);
+                if (array_key_exists($m, $purchasePaymentsByMethod)) {
+                    $purchasePaymentsByMethod[$m] = round($purchasePaymentsByMethod[$m] + $amt, 2);
+                } else {
+                    $purchasePaymentsByMethod['other'] = round($purchasePaymentsByMethod['other'] + $amt, 2);
+                }
+                if ($m === 'cash') {
+                    $cashPurchasePayments = round($cashPurchasePayments + $amt, 2);
+                } else {
+                    $digitalPurchasePayments = round($digitalPurchasePayments + $amt, 2);
+                }
+            }
+        }
+
+        $totalPurchasePayments = round($cashPurchasePayments + $digitalPurchasePayments, 2);
+
         // Conciliación de Efectivo Físico (Caja Menor) y Cuentas Digitales (Caja General)
         $cashCollected = round((float) ($byMethod['cash']['amount'] ?? 0.00), 2);
         $digitalCollected = round(
@@ -929,9 +985,9 @@ class ReportService
         );
         $totalCollected = round($cashCollected + $digitalCollected, 2);
 
-        $netCashInDrawer = round($cashCollected - $cashExpenses - $cashRefunds, 2);
-        $netDigitalMoney = round($digitalCollected - $digitalExpenses - $digitalRefunds, 2);
-        $netTurnBalance = round($totalCollected - $totalExpenses - $totalRefunds, 2);
+        $netCashInDrawer = round($cashCollected - $cashExpenses - $cashPurchasePayments - $cashRefunds, 2);
+        $netDigitalMoney = round($digitalCollected - $digitalExpenses - $digitalPurchasePayments - $digitalRefunds, 2);
+        $netTurnBalance = round($totalCollected - $totalExpenses - $totalPurchasePayments - $totalRefunds, 2);
 
         // Trazabilidad de Propinas (Bolsa de Servicio para Personal) e Impuestos
         $totalTips = round((float) $sales->sum('service_fee'), 2);
@@ -1003,6 +1059,12 @@ class ReportService
             'digital_expenses' => $digitalExpenses,
             'total_expenses' => $totalExpenses,
             'expenses_by_method' => $expensesByMethod,
+            'purchase_payments' => $purchasePayments,
+            'purchase_payments_count' => $purchasePayments->count(),
+            'cash_purchase_payments' => $cashPurchasePayments,
+            'digital_purchase_payments' => $digitalPurchasePayments,
+            'total_purchase_payments' => $totalPurchasePayments,
+            'purchase_payments_by_method' => $purchasePaymentsByMethod,
             'net_cash_in_drawer' => $netCashInDrawer,
             'net_digital_money' => $netDigitalMoney,
             'net_turn_balance' => $netTurnBalance,
@@ -1058,6 +1120,11 @@ class ReportService
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Abonos de Cartera Recaudados', $data['credit_payments_total']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Ventas a Credito (Saldo Fiado - No ingresa a caja)', $data['credit_pending_sales']]));
         fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Total Egresos (Gastos Operativos)', $data['total_expenses']]));
+        if (($data['total_purchase_payments'] ?? 0) > 0 || ($data['purchase_payments_count'] ?? 0) > 0) {
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Pagos a Proveedores por Compras (Efectivo)', $data['cash_purchase_payments'] ?? 0]));
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Pagos a Proveedores por Compras (Digital)', $data['digital_purchase_payments'] ?? 0]));
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Total Pagos a Proveedores (Compras)', $data['total_purchase_payments'] ?? 0]));
+        }
         if (($data['total_refunds'] ?? 0) > 0 || ($data['returns_count'] ?? 0) > 0) {
             fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Reembolsos por Devoluciones (Efectivo)', $data['cash_refunds'] ?? 0]));
             fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['Reembolsos por Devoluciones (Digital)', $data['digital_refunds'] ?? 0]));
@@ -1226,6 +1293,35 @@ class ReportService
                     $exp->payment_method_label ?? (string) $exp->payment_method,
                     $isCash ? 'Caja Menor (Efectivo)' : 'Caja General (Digital)',
                     $exp->amount,
+                ];
+                fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], $row));
+            }
+
+            fputcsv($handle, []);
+        }
+
+        // Pagos a Proveedores (Compras)
+        if (! empty($data['purchase_payments']) && count($data['purchase_payments']) > 0) {
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], ['PAGOS A PROVEEDORES (COMPRAS)']));
+            fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], [
+                'Recibo',
+                'Fecha',
+                'Compra',
+                'Factura Prov.',
+                'Proveedor',
+                'Medios de Pago',
+                'Monto',
+            ]));
+
+            foreach ($data['purchase_payments'] as $pp) {
+                $row = [
+                    $pp->receipt_number,
+                    $pp->payment_date->format('Y-m-d H:i'),
+                    $pp->purchase?->purchase_number ?? 'N/A',
+                    $pp->purchase?->supplier_invoice_number ?? 'S/N',
+                    $pp->supplier?->name ?? 'Proveedor',
+                    $pp->paymentSummaryLabel(),
+                    $pp->amount,
                 ];
                 fputcsv($handle, array_map([$this, 'sanitizeCsvCell'], $row));
             }

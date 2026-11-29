@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\Supplier\StoreSupplierRequest;
 use App\Http\Requests\Supplier\UpdateSupplierRequest;
 use App\Models\Supplier;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -58,9 +59,16 @@ class SupplierController extends Controller
     /**
      * Store a newly created supplier in storage.
      */
-    public function store(StoreSupplierRequest $request): RedirectResponse
+    public function store(StoreSupplierRequest $request): RedirectResponse|JsonResponse
     {
         $supplier = Supplier::create($request->validated());
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => "Proveedor '{$supplier->name}' registrado exitosamente.",
+                'supplier' => $supplier,
+            ], 201);
+        }
 
         return redirect()->route('suppliers.index')
             ->with('status', "Proveedor '{$supplier->name}' registrado exitosamente.");
@@ -75,19 +83,38 @@ class SupplierController extends Controller
 
         $pendingAmount = 0.0;
         $totalExpensesAmount = 0.0;
+        $purchasesTotal = 0.0;
+        $purchasesPaid = 0.0;
+        $purchasesBalance = 0.0;
+        $purchasesOverdueCount = 0;
 
         if (auth()->check() && auth()->user()->isCurrentAdmin()) {
-            $supplier->load(['expenses' => function ($q) {
-                $q->latest('issue_date')->latest('id');
-            }]);
+            $supplier->load([
+                'expenses' => function ($q) {
+                    $q->latest('issue_date')->latest('id');
+                },
+                'purchases' => function ($q) {
+                    $q->latest('purchase_date')->latest('id');
+                },
+            ]);
             $pendingAmount = (float) $supplier->expenses->where('status', 'pending')->sum('amount');
             $totalExpensesAmount = (float) $supplier->expenses->sum('amount');
+
+            $completedPurchases = $supplier->purchases->where('status', 'completed');
+            $purchasesTotal = (float) $completedPurchases->sum('total');
+            $purchasesPaid = (float) $completedPurchases->sum('paid_amount');
+            $purchasesBalance = (float) $completedPurchases->sum('balance');
+            $purchasesOverdueCount = $completedPurchases->filter(fn ($p) => $p->isOverdue())->count();
         }
 
         return view('suppliers.show', [
             'supplier' => $supplier,
             'pendingAmount' => $pendingAmount,
             'totalExpensesAmount' => $totalExpensesAmount,
+            'purchasesTotal' => $purchasesTotal,
+            'purchasesPaid' => $purchasesPaid,
+            'purchasesBalance' => $purchasesBalance,
+            'purchasesOverdueCount' => $purchasesOverdueCount,
         ]);
     }
 
@@ -121,11 +148,11 @@ class SupplierController extends Controller
     {
         Gate::authorize('delete', $supplier);
 
-        if ($supplier->expenses()->withTrashed()->exists()) {
+        if ($supplier->expenses()->withTrashed()->exists() || $supplier->purchases()->exists()) {
             $supplier->update(['is_active' => false]);
 
             return redirect()->route('suppliers.index')
-                ->with('info', "El proveedor '{$supplier->name}' tiene gastos o facturas registradas. Ha sido desactivado en lugar de eliminado para conservar la trazabilidad.");
+                ->with('info', "El proveedor '{$supplier->name}' tiene gastos o compras registradas. Ha sido desactivado en lugar de eliminado para conservar la trazabilidad.");
         }
 
         $name = $supplier->name;

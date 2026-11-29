@@ -122,7 +122,14 @@
                 </a>
             </li>
 
-            {{-- 8. Gastos --}}
+            {{-- 8. Compras a Proveedores y CxP --}}
+            <li class="nav-item">
+                <a class="nav-link fw-semibold {{ request()->routeIs('purchases.*') ? 'active text-primary' : 'text-secondary' }}" href="{{ route('purchases.index') }}">
+                    <i class="bi bi-bag-check me-2"></i> Compras
+                </a>
+            </li>
+
+            {{-- 9. Gastos --}}
             <li class="nav-item">
                 <a class="nav-link fw-semibold {{ request()->routeIs('expenses.*') ? 'active text-primary' : 'text-secondary' }}" href="{{ route('expenses.index') }}">
                     <i class="bi bi-receipt-cutoff me-2"></i> Gastos

@@ -140,6 +140,15 @@ class FakeAiProvider implements AiProviderInterface
             return new AiQueryIntent(AiIntent::RESTAURANT_TIPS_COLLECTED);
         }
 
+        if (str_contains($query, 'cuentas por pagar') || str_contains($query, 'cxp') || str_contains($query, 'debo a') || (str_contains($query, 'proveedor') && (str_contains($query, 'vencid') || str_contains($query, 'saldo') || str_contains($query, 'deud')))) {
+            return new AiQueryIntent(AiIntent::PAYABLES_SUMMARY);
+        }
+
+        if (preg_match('/\b(compras?|compr[eéo]|comprad[oa]s?|facturas?\s+de\s+compra)\b/u', $query)) {
+            $period = str_contains($query, 'ayer') ? 'yesterday' : (str_contains($query, 'hoy') ? 'today' : (str_contains($query, 'semana') ? 'week' : 'month'));
+            return new AiQueryIntent(AiIntent::PURCHASES_SUMMARY, ['period' => $period]);
+        }
+
         if (str_contains($query, 'proveedor')) {
             return new AiQueryIntent(AiIntent::LIST_SUPPLIERS);
         }
