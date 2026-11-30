@@ -105,6 +105,9 @@
                     <tr>
                         <td>
                             <strong>{{ $item->product_name }}</strong>
+                            @if ($item->isWholesale())
+                                <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; margin-left:4px;">Por Mayor</span>
+                            @endif
                             @if ($item->product_sku)<br><small style="color:#666; font-family: monospace;">{{ $item->product_sku }}</small>@endif
                         </td>
                         <td class="text-center">{{ $item->quantity }}</td>

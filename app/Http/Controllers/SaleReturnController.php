@@ -51,11 +51,14 @@ class SaleReturnController extends Controller
             ->orderBy('name')
             ->get();
 
+        $isRetail = $business ? $business->isRetail() : true;
         $catalogProducts = $products->map(fn ($p) => [
             'id' => $p->id,
             'name' => $p->name,
             'sku' => $p->sku,
             'sale_price' => (float) $p->sale_price,
+            'wholesale_price' => ($isRetail && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null,
+            'wholesale_min_qty' => ($isRetail && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
             'stock' => (float) $p->stock,
             'effective_tax_rate' => $p->effectiveTaxRate($business),
         ])->values();
@@ -81,6 +84,7 @@ class SaleReturnController extends Controller
                 'returned_qty' => $entry['returned_qty'],
                 'remaining_qty' => $entry['remaining_qty'],
                 'net_unit_value' => $netUnitValue,
+                'price_type' => $detail->price_type ?? 'retail',
             ];
         })->values();
 

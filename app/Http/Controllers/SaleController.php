@@ -101,7 +101,8 @@ class SaleController extends Controller
 
         Product::attachAvailableStock($products);
 
-        $catalogProducts = $products->map(function ($p) use ($business) {
+        $isRetail = $business ? $business->isRetail() : true;
+        $catalogProducts = $products->map(function ($p) use ($business, $isRetail) {
             $insufficient = $p->getInsufficientRecipeIngredients(1);
             return [
                 'id' => $p->id,
@@ -109,6 +110,8 @@ class SaleController extends Controller
                 'sku' => $p->sku,
                 'sale_price' => (float) $p->sale_price,
                 'price' => (float) $p->sale_price,
+                'wholesale_price' => ($isRetail && $p->isStandard() && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null,
+                'wholesale_min_qty' => ($isRetail && $p->isStandard() && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
                 'tax_rate' => $p->tax_rate !== null ? (float) $p->tax_rate : null,
                 'effective_tax_rate' => $p->effectiveTaxRate($business),
                 'stock' => (float) ($p->available_stock ?? $p->stock),

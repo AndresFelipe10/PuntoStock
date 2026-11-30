@@ -193,6 +193,9 @@
                     <tr>
                         <td>
                             <span class="product-name">{{ $detail->product->name }}</span>
+                            @if($detail->isWholesale())
+                                <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; margin-left:4px;">Por Mayor</span>
+                            @endif
                             @if($detail->product->sku)
                                 <br><span class="product-sku">{{ $detail->product->sku }}</span>
                             @endif

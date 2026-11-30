@@ -50,6 +50,8 @@ class StoreProductRequest extends FormRequest
             'cost_price' => [($isRestaurant && $this->input('product_type', 'dish') === 'dish') ? 'nullable' : 'required_without:purchase_price', 'numeric', 'min:0'],
             'purchase_price' => ['nullable', 'numeric', 'min:0'],
             'sale_price' => [$this->input('product_type') === 'raw_material' ? 'nullable' : 'required', 'numeric', 'min:0'],
+            'wholesale_price' => ['nullable', 'numeric', 'gt:0', 'lte:sale_price', 'max:999999999.99'],
+            'wholesale_min_qty' => ['nullable', 'numeric', 'min:2', 'max:999999'],
             'tax_rate' => ['nullable', 'numeric', Rule::in([0, 5, 19])],
             'stock' => [($isRestaurant && $this->input('product_type', 'dish') === 'dish') ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
             'initial_stock' => ['nullable', 'numeric', 'min:0'],
@@ -208,12 +210,33 @@ class StoreProductRequest extends FormRequest
         $rawTaxRate = $this->input('tax_rate');
         $taxRate = ($rawTaxRate === '' || $rawTaxRate === null) ? null : $rawTaxRate;
 
+        $isRetailStandard = ! $isRestaurant && $productType === 'standard';
+        $wholesalePrice = null;
+        $wholesaleMinQty = null;
+
+        if ($isRetailStandard) {
+            $rawWholesale = $this->input('wholesale_price');
+            if ($rawWholesale !== null && trim((string) $rawWholesale) !== '') {
+                $normWholesale = $this->normalizeCopMoney($rawWholesale);
+                $wholesalePrice = ($normWholesale !== null && $normWholesale !== '') ? $normWholesale : null;
+            }
+
+            if ($wholesalePrice !== null) {
+                $rawMinQty = $this->input('wholesale_min_qty');
+                if ($rawMinQty !== null && trim((string) $rawMinQty) !== '') {
+                    $wholesaleMinQty = is_string($rawMinQty) ? str_replace(',', '.', trim($rawMinQty)) : $rawMinQty;
+                }
+            }
+        }
+
         $this->merge([
             'sku' => $sku,
             'is_active' => $this->boolean('is_active', true),
             'cost_price' => $finalCost,
             'purchase_price' => $finalCost,
             'sale_price' => $normalizedSale,
+            'wholesale_price' => $wholesalePrice,
+            'wholesale_min_qty' => $wholesaleMinQty,
             'tax_rate' => $taxRate,
             'stock' => $stock,
             'initial_stock' => $initialStock,
@@ -236,6 +259,9 @@ class StoreProductRequest extends FormRequest
         return [
             'sku.unique' => 'El código SKU ya está registrado en este emprendimiento.',
             'category_id.exists' => 'La categoría seleccionada no es válida.',
+            'wholesale_price.gt' => 'El precio al por mayor debe ser mayor a cero.',
+            'wholesale_price.lte' => 'El precio al por mayor no puede ser superior al precio al detal.',
+            'wholesale_min_qty.min' => 'La cantidad mínima mayorista debe ser de al menos 2 unidades.',
         ];
     }
 }

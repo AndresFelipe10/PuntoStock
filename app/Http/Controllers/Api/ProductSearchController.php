@@ -37,7 +37,7 @@ class ProductSearchController extends Controller
             });
         }
 
-        $products = $query->select(['id', 'business_id', 'name', 'sku', 'sale_price', 'tax_rate', 'stock', 'product_type'])
+        $products = $query->select(['id', 'business_id', 'name', 'sku', 'sale_price', 'wholesale_price', 'wholesale_min_qty', 'tax_rate', 'stock', 'product_type'])
             ->with(['recipeItems.ingredient'])
             ->orderBy('name')
             ->limit(15)
@@ -47,11 +47,14 @@ class ProductSearchController extends Controller
 
         $business = app(TenantManager::class)->get()
             ?? (session('current_business_id') ? Business::find(session('current_business_id')) : null);
+        $isRetail = $business ? $business->isRetail() : true;
 
-        $products->each(function ($p) use ($business) {
+        $products->each(function ($p) use ($business, $isRetail) {
             $insufficient = $p->getInsufficientRecipeIngredients(1);
             $p->append(['price', 'available_stock']);
             $p->setAttribute('price', (float) $p->sale_price);
+            $p->setAttribute('wholesale_price', ($isRetail && $p->isStandard() && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null);
+            $p->setAttribute('wholesale_min_qty', ($isRetail && $p->isStandard() && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null);
             $p->setAttribute('tax_rate', $p->tax_rate !== null ? (float) $p->tax_rate : null);
             $p->setAttribute('effective_tax_rate', $p->effectiveTaxRate($business));
             $p->setAttribute('available_stock', (float) ($p->available_stock ?? $p->stock));

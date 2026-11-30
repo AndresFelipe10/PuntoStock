@@ -57,13 +57,16 @@ class PurchaseProductSearchController extends Controller
             'cost_reference_qty',
             'cost_reference_label',
             'sale_price',
+            'wholesale_price',
+            'wholesale_min_qty',
             'tax_rate',
         ])
             ->orderBy('name')
             ->limit(25)
             ->get();
 
-        $payload = $products->map(function (Product $p) use ($business) {
+        $isRetail = ! $isRestaurant;
+        $payload = $products->map(function (Product $p) use ($business, $isRetail) {
             $isRaw = $p->isRawMaterial();
             $unitCost = round($p->getBaseUnitCost(), 6);
             $effectiveTaxRate = $p->effectiveTaxRate($business);
@@ -82,6 +85,8 @@ class PurchaseProductSearchController extends Controller
                 'cost_reference_qty' => (float) ($p->cost_reference_qty ?? 1),
                 'cost_reference_label' => $p->cost_reference_label,
                 'sale_price' => (float) ($p->sale_price ?? 0),
+                'wholesale_price' => ($isRetail && ! $isRaw && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null,
+                'wholesale_min_qty' => ($isRetail && ! $isRaw && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
                 'tax_rate' => $p->tax_rate !== null ? (float) $p->tax_rate : $effectiveTaxRate,
                 'effective_tax_rate' => $effectiveTaxRate,
             ];

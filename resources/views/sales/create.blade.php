@@ -42,7 +42,22 @@
         {{-- Panel izquierdo: Buscar y agregar productos --}}
         <div class="col-lg-8">
             <div class="card card-custom p-4 mb-4">
-                <h5 class="fw-bold mb-3 border-bottom pb-2"><i class="bi bi-cart-plus me-2 text-primary"></i>Agregar Productos</h5>
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 border-bottom pb-2">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-cart-plus me-2 text-primary"></i>Agregar Productos</h5>
+                    @if (! ($isRestaurantBusiness ?? false))
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <span class="text-muted small fw-semibold d-none d-sm-inline">Tarifa POS:</span>
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Selector global de tarifa POS" id="posGlobalPriceTierToggle">
+                                <button type="button" class="btn btn-primary fw-semibold px-3 active" data-tier="retail" style="min-height: 36px;">
+                                    Al Detal
+                                </button>
+                                <button type="button" class="btn btn-outline-primary fw-semibold px-3" data-tier="wholesale" style="min-height: 36px;">
+                                    <i class="bi bi-tags me-1"></i>Al por Mayor
+                                </button>
+                            </div>
+                        </div>
+                    @endif
+                </div>
 
                 <div id="stock-error-container" class="w-100"></div>
 
@@ -81,6 +96,8 @@
                                                     data-name="{{ $product->name }}"
                                                     data-sku="{{ $product->sku }}"
                                                     data-price="{{ $product->sale_price }}"
+                                                    data-wholesale-price="{{ $product->hasWholesalePrice() ? $product->wholesale_price : '' }}"
+                                                    data-wholesale-min-qty="{{ $product->wholesale_min_qty ?? '' }}"
                                                     data-product-type="{{ $product->product_type ?? 'standard' }}"
                                                     data-is-standard="1"
                                                     data-tax-rate="{{ $product->effectiveTaxRate($currentBusiness ?? null) }}"
@@ -131,6 +148,8 @@
                                                     data-name="{{ $product->name }}"
                                                     data-sku="{{ $product->sku }}"
                                                     data-price="{{ $product->sale_price }}"
+                                                    data-wholesale-price="{{ ($isStd && $product->hasWholesalePrice()) ? $product->wholesale_price : '' }}"
+                                                    data-wholesale-min-qty="{{ $isStd ? ($product->wholesale_min_qty ?? '') : '' }}"
                                                     data-product-type="{{ $product->product_type ?? ($isStd ? 'standard' : 'dish') }}"
                                                     data-is-standard="{{ $isStd ? '1' : '0' }}"
                                                     data-tax-rate="{{ $product->effectiveTaxRate($currentBusiness ?? null) }}"
@@ -464,10 +483,95 @@ document.addEventListener('DOMContentLoaded', function () {
     let highlightedProductIndex = -1;
     const scanIconContainer = document.getElementById('searchScanIconContainer');
 
-    // Configuración tributaria del negocio
+    // Configuración tributaria y comercial del negocio
     const businessTaxEnabled = @json((bool) ($businessTaxEnabled ?? false));
     const businessDefaultTaxRate = @json((float) ($businessDefaultTaxRate ?? 19.0));
     const businessTaxIncluded = @json((bool) ($businessTaxIncluded ?? true));
+    const isRetailPos = @json(! ($isRestaurantBusiness ?? false));
+    let activeGlobalTier = 'retail';
+    let lastSearchTerm = '';
+    let lastSearchProducts = [];
+
+    function getProductWholesalePrice(p) {
+        if (!isRetailPos || !p) return 0;
+        const w = parseFloat(p.wholesale_price !== null && p.wholesale_price !== undefined ? p.wholesale_price : 0);
+        return Number.isFinite(w) && w > 0 ? w : 0;
+    }
+
+    function getProductWholesaleMinQty(p) {
+        if (!isRetailPos || !p) return 0;
+        const q = parseFloat(p.wholesale_min_qty !== null && p.wholesale_min_qty !== undefined ? p.wholesale_min_qty : 0);
+        return Number.isFinite(q) && q >= 2 ? q : 0;
+    }
+
+    function resolveItemUnitPrice(item, tier) {
+        const wp = getProductWholesalePrice(item);
+        if (tier === 'wholesale' && wp > 0) {
+            return wp;
+        }
+        return parseFloat(item.sale_price || 0) || 0;
+    }
+
+    function applyAutoWholesaleRule(item) {
+        if (!isRetailPos || !item.is_standard || item.manual_price_override) return;
+        const wp = getProductWholesalePrice(item);
+        const minQ = getProductWholesaleMinQty(item);
+        if (wp <= 0) {
+            item.price_type = 'retail';
+            item.unit_price = resolveItemUnitPrice(item, 'retail');
+            item.auto_wholesale_applied = false;
+            return;
+        }
+        if (activeGlobalTier === 'wholesale') {
+            item.price_type = 'wholesale';
+            item.unit_price = wp;
+            item.auto_wholesale_applied = false;
+            return;
+        }
+        if (minQ >= 2 && item.quantity >= minQ) {
+            item.price_type = 'wholesale';
+            item.unit_price = wp;
+            item.auto_wholesale_applied = true;
+        } else {
+            item.price_type = 'retail';
+            item.unit_price = resolveItemUnitPrice(item, 'retail');
+            item.auto_wholesale_applied = false;
+        }
+    }
+
+    const globalTierButtons = document.querySelectorAll('#posGlobalPriceTierToggle button[data-tier]');
+    globalTierButtons.forEach(btn => {
+        btn.addEventListener('click', function () {
+            const tier = this.dataset.tier === 'wholesale' ? 'wholesale' : 'retail';
+            activeGlobalTier = tier;
+            globalTierButtons.forEach(b => {
+                const isSel = b.dataset.tier === tier;
+                b.classList.toggle('btn-primary', isSel);
+                b.classList.toggle('btn-outline-primary', !isSel);
+                b.classList.toggle('active', isSel);
+            });
+
+            cart.forEach(item => {
+                if (!item.is_standard) return;
+                item.manual_price_override = false;
+                item.auto_wholesale_applied = false;
+                const wp = getProductWholesalePrice(item);
+                if (tier === 'wholesale' && wp > 0) {
+                    item.price_type = 'wholesale';
+                    item.unit_price = wp;
+                } else {
+                    item.price_type = 'retail';
+                    item.unit_price = resolveItemUnitPrice(item, 'retail');
+                    applyAutoWholesaleRule(item);
+                }
+            });
+
+            renderCart();
+            if (searchResults.style.display === 'block' && lastSearchProducts.length > 0) {
+                renderProductResults(lastSearchProducts, lastSearchTerm);
+            }
+        });
+    });
 
     // Catálogo precargado para filtrado reactivo instantáneo (0ms), excluyendo insumos
     const localCatalog = (@json($catalogProducts ?? [])).filter(p => p && p.product_type !== 'raw_material');
@@ -493,6 +597,8 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function renderProductResults(products, query) {
+        lastSearchTerm = query || '';
+        lastSearchProducts = Array.isArray(products) ? products : [];
         searchResults.innerHTML = '';
         highlightedProductIndex = -1;
 
@@ -527,7 +633,15 @@ document.addEventListener('DOMContentLoaded', function () {
                 stockBadgeHtml = '<span class="badge bg-success-subtle text-success border border-success-subtle mt-1" style="font-size:0.72rem;">Plato</span>';
             }
 
-            const itemPrice = p.sale_price !== undefined ? p.sale_price : (p.price !== undefined ? p.price : 0);
+            const baseRetailPrice = parseFloat(p.sale_price !== undefined ? p.sale_price : (p.price !== undefined ? p.price : 0)) || 0;
+            const wholesalePrice = getProductWholesalePrice(p);
+            const showWholesaleHighlight = isRetailPos && isStandard && activeGlobalTier === 'wholesale';
+            const itemPrice = (showWholesaleHighlight && wholesalePrice > 0) ? wholesalePrice : baseRetailPrice;
+            const tierHintHtml = showWholesaleHighlight
+                ? (wholesalePrice > 0
+                    ? '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1" style="font-size:0.66rem;">Mayor</span>'
+                    : '<span class="badge bg-light text-muted border ms-1" style="font-size:0.66rem;">Solo detal</span>')
+                : '';
 
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -540,6 +654,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 <div class="text-truncate me-2">
                     <span class="fw-semibold text-dark">${escapeHtml(p.name)}</span>
                     <small class="text-muted ms-2 font-monospace">${escapeHtml(p.sku || '')}</small>
+                    ${tierHintHtml}
                     ${inCart ? '<span class="badge bg-secondary-subtle text-secondary border font-monospace ms-1" style="font-size:0.7rem;">En carrito</span>' : ''}
                 </div>
                 <div class="text-end flex-shrink-0 d-flex flex-column align-items-end justify-content-center">
@@ -552,8 +667,10 @@ document.addEventListener('DOMContentLoaded', function () {
                     addToCart({
                         ...p,
                         product_type: prodType,
-                        sale_price: itemPrice,
-                        price: itemPrice,
+                        sale_price: baseRetailPrice,
+                        price: baseRetailPrice,
+                        wholesale_price: wholesalePrice > 0 ? wholesalePrice : null,
+                        wholesale_min_qty: getProductWholesaleMinQty(p) || null,
                         is_standard: isStandard,
                         stock: stockVal,
                         available_stock: stockVal
@@ -781,7 +898,9 @@ document.addEventListener('DOMContentLoaded', function () {
         const prodType = product.product_type || (isStandard ? 'standard' : 'dish');
         const prodStock = parseFloat(product.available_stock !== undefined ? product.available_stock : (product.stock || 0));
         const prodName = product.name || 'Producto';
-        const unitPrice = parseFloat(product.sale_price !== undefined ? product.sale_price : (product.price !== undefined ? product.price : product.unit_price)) || 0;
+        const retailPrice = parseFloat(product.sale_price !== undefined ? product.sale_price : (product.price !== undefined ? product.price : product.unit_price)) || 0;
+        const wholesalePrice = getProductWholesalePrice(product);
+        const wholesaleMinQty = getProductWholesaleMinQty(product);
         const effectiveTaxRate = businessTaxEnabled
             ? (product.effective_tax_rate !== undefined && product.effective_tax_rate !== null
                 ? parseFloat(product.effective_tax_rate)
@@ -806,12 +925,13 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
             existing.quantity += 1;
+            applyAutoWholesaleRule(existing);
         } else {
             if (isStandard && prodStock <= 0) {
                 showStockErrorBanner(prodName, prodStock, 1);
                 return;
             }
-            cart.push({
+            const newItem = {
                 product_id: prodId,
                 name: prodName,
                 sku: product.sku || '',
@@ -820,8 +940,16 @@ document.addEventListener('DOMContentLoaded', function () {
                 is_standard: isStandard,
                 tax_rate: effectiveTaxRate,
                 quantity: 1,
-                unit_price: unitPrice,
-            });
+                sale_price: retailPrice,
+                wholesale_price: wholesalePrice,
+                wholesale_min_qty: wholesaleMinQty,
+                price_type: (isRetailPos && isStandard && activeGlobalTier === 'wholesale' && wholesalePrice > 0) ? 'wholesale' : 'retail',
+                manual_price_override: false,
+                auto_wholesale_applied: false,
+                unit_price: retailPrice,
+            };
+            applyAutoWholesaleRule(newItem);
+            cart.push(newItem);
         }
         searchInput.value = '';
         searchResults.style.display = 'none';
@@ -844,6 +972,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 sku: selectedOpt.dataset.sku,
                 sale_price: parseFloat(selectedOpt.dataset.price),
                 price: parseFloat(selectedOpt.dataset.price),
+                wholesale_price: selectedOpt.dataset.wholesalePrice ? parseFloat(selectedOpt.dataset.wholesalePrice) : null,
+                wholesale_min_qty: selectedOpt.dataset.wholesaleMinQty ? parseFloat(selectedOpt.dataset.wholesaleMinQty) : null,
                 stock: parseFloat(selectedOpt.dataset.stock),
                 available_stock: parseFloat(selectedOpt.dataset.stock),
                 product_type: selectedOpt.dataset.productType || (selectedOpt.dataset.isStandard === '1' ? 'standard' : 'dish'),
@@ -891,6 +1021,20 @@ document.addEventListener('DOMContentLoaded', function () {
             const taxPill = businessTaxEnabled
                 ? `<span class="badge ${rateInt === 19 ? 'bg-primary-subtle text-primary border-primary-subtle' : (rateInt === 5 ? 'bg-info-subtle text-info-emphasis border-info-subtle' : 'bg-light text-secondary')} border ms-1 fw-normal" style="font-size: 0.68rem;">${rateInt === 0 ? 'Exento 0%' : 'IVA ' + rateInt + '%'}</span>`
                 : '';
+            const hasWholesale = isRetailPos && item.is_standard && getProductWholesalePrice(item) > 0;
+            const activeTier = hasWholesale && item.price_type === 'wholesale' ? 'wholesale' : 'retail';
+            const lineTierControls = hasWholesale
+                ? `<div class="btn-group btn-group-sm mt-1" role="group" aria-label="Tarifa línea ${index}">
+                       <button type="button" class="btn ${activeTier !== 'wholesale' ? 'btn-dark active' : 'btn-outline-secondary'} py-0 px-1.5 line-tier-btn" data-index="${index}" data-tier="retail" style="font-size:0.68rem;">Detal</button>
+                       <button type="button" class="btn ${activeTier === 'wholesale' ? 'btn-warning text-dark fw-bold active' : 'btn-outline-secondary'} py-0 px-1.5 line-tier-btn" data-index="${index}" data-tier="wholesale" style="font-size:0.68rem;">Mayor</button>
+                   </div>` +
+                   (item.auto_wholesale_applied && activeTier === 'wholesale'
+                       ? `<div class="text-success fw-semibold mt-1" style="font-size:0.68rem;">Mayor &ge;${item.wholesale_min_qty}</div>`
+                       : '')
+                : ((isRetailPos && item.is_standard && activeGlobalTier === 'wholesale')
+                    ? `<div><span class="badge bg-light text-muted border mt-1" style="font-size:0.66rem;">Solo detal</span></div>`
+                    : '');
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>
@@ -898,7 +1042,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     ${taxPill}
                     <small class="text-muted d-block font-monospace">${escapeHtml(item.sku || '')}</small>
                     <input type="hidden" name="items[${index}][product_id]" value="${item.product_id}">
-                    <input type="hidden" name="items[${index}][unit_price]" value="${item.unit_price}">
+                    <input type="hidden" name="items[${index}][price_type]" value="${activeTier}">
                 </td>
                 <td class="text-center">
                     ${item.is_standard
@@ -921,7 +1065,10 @@ document.addEventListener('DOMContentLoaded', function () {
                         </button>
                     </div>
                 </td>
-                <td class="text-end font-monospace">$${formatNumber(item.unit_price)}</td>
+                <td class="text-end font-monospace">
+                    <div>$${formatNumber(item.unit_price)}</div>
+                    ${lineTierControls}
+                </td>
                 <td class="text-end fw-semibold font-monospace">$${formatNumber(lineSubtotal)}</td>
                 <td class="text-center">
                     <button type="button" class="btn btn-sm btn-outline-danger rounded-circle remove-btn" data-index="${index}" title="Quitar producto">
@@ -932,12 +1079,29 @@ document.addEventListener('DOMContentLoaded', function () {
             cartBody.appendChild(tr);
         });
 
+        // Bind line price tier toggles (Detal / Mayor)
+        document.querySelectorAll('.line-tier-btn').forEach(btn => {
+            btn.addEventListener('click', function () {
+                const idx = parseInt(this.dataset.index);
+                const item = cart[idx];
+                if (!item || !isRetailPos) return;
+                const chosenTier = this.dataset.tier === 'wholesale' ? 'wholesale' : 'retail';
+                if (chosenTier === 'wholesale' && getProductWholesalePrice(item) <= 0) return;
+                item.manual_price_override = true;
+                item.auto_wholesale_applied = false;
+                item.price_type = chosenTier;
+                item.unit_price = resolveItemUnitPrice(item, chosenTier);
+                renderCart();
+            });
+        });
+
         // Bind minus buttons
         document.querySelectorAll('.btn-qty-minus').forEach(btn => {
             btn.addEventListener('click', function () {
                 const idx = parseInt(this.dataset.index);
                 if (cart[idx].quantity > 1) {
                     cart[idx].quantity -= 1;
+                    applyAutoWholesaleRule(cart[idx]);
                     renderCart();
                 }
             });
@@ -953,6 +1117,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     return;
                 }
                 item.quantity += 1;
+                applyAutoWholesaleRule(item);
                 renderCart();
             });
         });
@@ -970,6 +1135,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
                 this.value = val;
                 item.quantity = val;
+                applyAutoWholesaleRule(item);
                 renderCart();
             });
         });

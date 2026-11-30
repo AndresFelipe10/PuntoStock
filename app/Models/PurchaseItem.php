@@ -27,6 +27,7 @@ class PurchaseItem extends Model
         'previous_cost_price',
         'new_cost_price',
         'updated_sale_price',
+        'updated_wholesale_price',
     ];
 
     protected function casts(): array
@@ -41,6 +42,7 @@ class PurchaseItem extends Model
             'previous_cost_price' => 'decimal:2',
             'new_cost_price' => 'decimal:2',
             'updated_sale_price' => 'decimal:2',
+            'updated_wholesale_price' => 'decimal:2',
         ];
     }
 

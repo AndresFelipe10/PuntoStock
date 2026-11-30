@@ -132,6 +132,7 @@ class PurchaseController extends Controller
 
         $isRestaurant = $business->isRestaurant();
 
+        $isRetail = ! $isRestaurant;
         $initialProducts = Product::where('business_id', $business->id)
             ->where('is_active', true)
             ->where(function ($q) use ($isRestaurant) {
@@ -145,7 +146,7 @@ class PurchaseController extends Controller
             ->orderBy('name')
             ->limit(25)
             ->get()
-            ->map(function (Product $p) use ($business) {
+            ->map(function (Product $p) use ($business, $isRetail) {
                 return [
                     'id' => $p->id,
                     'name' => $p->name,
@@ -160,6 +161,8 @@ class PurchaseController extends Controller
                     'cost_reference_qty' => (float) ($p->cost_reference_qty ?? 1),
                     'cost_reference_label' => $p->cost_reference_label,
                     'sale_price' => (float) ($p->sale_price ?? 0),
+                    'wholesale_price' => ($isRetail && ! $p->isRawMaterial() && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null,
+                    'wholesale_min_qty' => ($isRetail && ! $p->isRawMaterial() && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
                     'tax_rate' => $p->tax_rate !== null ? (float) $p->tax_rate : $p->effectiveTaxRate($business),
                     'effective_tax_rate' => $p->effectiveTaxRate($business),
                 ];

@@ -117,8 +117,8 @@
             min-width: 74px;
         }
         #purchaseItemsTable .col-item-pvp {
-            width: 124px;
-            min-width: 118px;
+            width: 136px;
+            min-width: 128px;
         }
         #purchaseItemsTable .col-item-subtotal {
             width: 90px;
@@ -569,6 +569,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const searchInput = document.getElementById('purchaseProductSearch');
     const resultsBox = document.getElementById('purchaseSearchResults');
     const itemsBody = document.getElementById('purchaseItemsBody');
+    const isRetailBusiness = @json(! ($isRestaurant ?? false));
     const itemsCountBadge = document.getElementById('itemsCountBadge');
 
     const summarySubtotalEl = document.getElementById('summarySubtotal');
@@ -686,6 +687,31 @@ document.addEventListener('DOMContentLoaded', function () {
                     marginEl.textContent = `PVP actual: ${fmtCop(item.sale_price)}`;
                 }
             }
+
+            const wholesalePreviewEl = itemsBody.querySelector(`[data-wholesale-preview="${idx}"]`);
+            if (wholesalePreviewEl && isRetailBusiness && !item.is_raw_material) {
+                const refSale = (item.new_sale_price !== '' && item.new_sale_price !== null)
+                    ? parseFloat(item.new_sale_price)
+                    : parseFloat(item.sale_price || 0);
+                const typedWholesale = (item.new_wholesale_price !== '' && item.new_wholesale_price !== null)
+                    ? parseFloat(item.new_wholesale_price)
+                    : null;
+                if (typedWholesale !== null && typedWholesale > 0 && refSale > 0 && typedWholesale > refSale) {
+                    wholesalePreviewEl.className = 'text-danger fw-semibold mt-1';
+                    wholesalePreviewEl.textContent = 'Supera precio al detal';
+                } else if (typedWholesale !== null && typedWholesale > 0) {
+                    const projCost = calculateProjectedUnitCost(item);
+                    const wPct = ((typedWholesale - projCost) / typedWholesale) * 100;
+                    wholesalePreviewEl.className = 'text-success mt-1';
+                    wholesalePreviewEl.textContent = `Mayor est: ${wPct.toFixed(1)}%`;
+                } else if (item.wholesale_price && parseFloat(item.wholesale_price) > 0) {
+                    wholesalePreviewEl.className = 'text-muted mt-1';
+                    wholesalePreviewEl.textContent = `Act. Mayor: ${fmtCop(item.wholesale_price)}`;
+                } else {
+                    wholesalePreviewEl.className = 'text-muted mt-1';
+                    wholesalePreviewEl.textContent = '';
+                }
+            }
         });
 
         currentGrandTotal = total;
@@ -721,6 +747,13 @@ document.addEventListener('DOMContentLoaded', function () {
 
         itemsBody.innerHTML = items.map((item, idx) => {
             const safeSalePrice = item.new_sale_price ?? '';
+            const safeWholesalePrice = item.new_wholesale_price ?? '';
+            const retailWholesaleBlock = (isRetailBusiness && !item.is_raw_material)
+                ? `<input type="number" name="items[${idx}][new_wholesale_price]" step="0.01" min="0.01"
+                          class="form-control form-control-sm font-monospace no-spinners item-wholesaleprice-input mt-1"
+                          data-idx="${idx}" value="${safeWholesalePrice}" placeholder="Nuevo P. Mayor">
+                   <div class="text-muted mt-1" style="font-size: 0.7rem;" data-wholesale-preview="${idx}"></div>`
+                : '';
             return `
             <tr data-item-idx="${idx}">
                 <td class="col-item-product">
@@ -757,8 +790,9 @@ document.addEventListener('DOMContentLoaded', function () {
                         ? `<span class="badge bg-secondary-subtle text-secondary border">Insumo (Receta)</span>`
                         : `<input type="number" name="items[${idx}][new_sale_price]" step="0.01" min="0.01"
                                   class="form-control form-control-sm font-monospace no-spinners item-saleprice-input"
-                                  data-idx="${idx}" value="${safeSalePrice}" placeholder="Mantener">
-                           <div class="text-muted mt-1" style="font-size: 0.72rem;" data-margin-preview="${idx}"></div>`}
+                                  data-idx="${idx}" value="${safeSalePrice}" placeholder="${isRetailBusiness ? 'Nuevo P. Detal' : 'Mantener'}">
+                           <div class="text-muted mt-1" style="font-size: 0.72rem;" data-margin-preview="${idx}"></div>
+                           ${retailWholesaleBlock}`}
                 </td>
                 <td class="col-item-subtotal text-end fw-bold font-monospace" data-label="Subtotal Línea" data-line-total="${idx}">$0</td>
                 <td class="col-item-action text-end">
@@ -790,10 +824,12 @@ document.addEventListener('DOMContentLoaded', function () {
             stock: parseFloat(prod.stock || 0),
             cost_per_unit: defaultUnitCost,
             sale_price: parseFloat(prod.sale_price || 0),
+            wholesale_price: parseFloat(prod.wholesale_price || 0) || null,
             quantity: 1,
             unit_cost: defaultUnitCost,
             tax_rate: parseInt(prod.effective_tax_rate ?? prod.tax_rate ?? 0, 10),
-            new_sale_price: ''
+            new_sale_price: '',
+            new_wholesale_price: ''
         });
         renderItems();
     }
@@ -897,6 +933,8 @@ document.addEventListener('DOMContentLoaded', function () {
             items[idx].unit_cost = e.target.value;
         } else if (e.target.classList.contains('item-saleprice-input')) {
             items[idx].new_sale_price = e.target.value;
+        } else if (e.target.classList.contains('item-wholesaleprice-input')) {
+            items[idx].new_wholesale_price = e.target.value;
         }
         calculateTotalsAndRefreshRows();
     });

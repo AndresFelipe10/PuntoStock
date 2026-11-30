@@ -38,6 +38,7 @@ class StoreSaleReturnRequest extends FormRequest
                 Rule::exists('products', 'id')->where('business_id', $businessId),
             ],
             'exchange_items.*.quantity' => ['required_with:exchange_items.*', 'numeric', 'min:0.001', 'max:99999'],
+            'exchange_items.*.price_type' => ['nullable', Rule::in(['retail', 'wholesale'])],
             'refund_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other'])],
             'refund_reference' => ['nullable', 'string', 'max:60'],
             'additional_payment_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other', 'mixed'])],
@@ -81,6 +82,10 @@ class StoreSaleReturnRequest extends FormRequest
             $filteredEx = [];
             foreach ($this->input('exchange_items') as $ex) {
                 if ((float) ($ex['quantity'] ?? 0) > 0 && ! empty($ex['product_id'])) {
+                    $pt = isset($ex['price_type']) && trim((string) $ex['price_type']) !== ''
+                        ? strtolower(trim((string) $ex['price_type']))
+                        : 'retail';
+                    $ex['price_type'] = $pt;
                     $filteredEx[] = $ex;
                 }
             }
@@ -178,11 +183,25 @@ class StoreSaleReturnRequest extends FormRequest
                 if (! is_array($exItems) || count($exItems) === 0) {
                     $validator->errors()->add('exchange_items', 'Para un cambio de mercancía debes agregar al menos un producto nuevo.');
                 } else {
+                    $business = app(\App\Services\Tenant\TenantManager::class)->get()
+                        ?? \App\Models\Business::find(session('current_business_id'));
+                    $isRestaurant = $business?->isRestaurant() ?? false;
+
                     $prodIds = collect($exItems)->pluck('product_id')->unique();
-                    $raw = Product::whereIn('id', $prodIds)->where('product_type', 'raw_material')->pluck('name', 'id');
+                    $productsMap = Product::whereIn('id', $prodIds)->get()->keyBy('id');
                     foreach ($exItems as $i => $ex) {
-                        if (isset($ex['product_id']) && $raw->has($ex['product_id'])) {
+                        $pid = $ex['product_id'] ?? null;
+                        $prod = $pid ? $productsMap->get($pid) : null;
+                        if ($prod && $prod->product_type === 'raw_material') {
                             $validator->errors()->add("exchange_items.{$i}.product_id", 'Un insumo no puede entregarse como cambio comercial.');
+                            continue;
+                        }
+                        if (($ex['price_type'] ?? 'retail') === 'wholesale') {
+                            if ($isRestaurant) {
+                                $validator->errors()->add("exchange_items.{$i}.price_type", 'La tarifa al por mayor aplica únicamente para comercios Retail.');
+                            } elseif ($prod && (! $prod->isStandard() || ! $prod->hasWholesalePrice())) {
+                                $validator->errors()->add("exchange_items.{$i}.price_type", "El producto '{$prod->name}' no tiene configurado un precio al por mayor.");
+                            }
                         }
                     }
                 }

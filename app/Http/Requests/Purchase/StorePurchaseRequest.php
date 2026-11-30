@@ -71,6 +71,13 @@ class StorePurchaseRequest extends FormRequest
                     $newSalePrice = is_numeric($normSalePrice) ? (float) $normSalePrice : $rawNewSalePrice;
                 }
 
+                $rawNewWholesalePrice = $item['new_wholesale_price'] ?? null;
+                $newWholesalePrice = null;
+                if ($rawNewWholesalePrice !== null && trim((string) $rawNewWholesalePrice) !== '') {
+                    $normWholesalePrice = $this->normalizeCopMoney($rawNewWholesalePrice);
+                    $newWholesalePrice = is_numeric($normWholesalePrice) ? (float) $normWholesalePrice : $rawNewWholesalePrice;
+                }
+
                 $rawTaxRate = $item['tax_rate'] ?? 0;
                 $normTaxRate = is_numeric($rawTaxRate)
                     ? (int) round((float) $rawTaxRate)
@@ -85,6 +92,7 @@ class StorePurchaseRequest extends FormRequest
                     'unit_cost' => $unitCost,
                     'tax_rate' => $normTaxRate,
                     'new_sale_price' => $newSalePrice,
+                    'new_wholesale_price' => $newWholesalePrice,
                 ];
             }
         }
@@ -242,6 +250,7 @@ class StorePurchaseRequest extends FormRequest
             'items.*.unit_cost' => ['required', 'numeric', 'min:0'],
             'items.*.tax_rate' => ['required', 'integer', Rule::in([0, 5, 19])],
             'items.*.new_sale_price' => ['nullable', 'numeric', 'gt:0'],
+            'items.*.new_wholesale_price' => ['nullable', 'numeric', 'gt:0', 'max:999999999.99'],
 
             'payments' => $paymentRules,
             'payments.*.method' => ['required_with:payments', Rule::in(PaymentMethod::values())],
@@ -276,17 +285,39 @@ class StorePurchaseRequest extends FormRequest
                 }
             }
 
-            // Calcular total esperado para validar cuadre de pagos
+            // Calcular total esperado y validar consistencia de precios opcionales
             $items = $this->input('items', []);
+            $business = app(TenantManager::class)->get();
+            $isRestaurant = $business?->isRestaurant() ?? false;
+            $prodIds = is_array($items) ? collect($items)->pluck('product_id')->filter()->unique() : collect();
+            $productsMap = $prodIds->isNotEmpty()
+                ? \App\Models\Product::withoutGlobalScopes()->where('business_id', $businessId)->whereIn('id', $prodIds)->get()->keyBy('id')
+                : collect();
+
             $expectedTotal = 0.0;
             if (is_array($items)) {
-                foreach ($items as $item) {
+                foreach ($items as $idx => $item) {
                     $qty = is_numeric($item['quantity'] ?? null) ? (float) $item['quantity'] : 0.0;
                     $cost = is_numeric($item['unit_cost'] ?? null) ? (float) $item['unit_cost'] : 0.0;
                     $rate = is_numeric($item['tax_rate'] ?? null) ? (float) $item['tax_rate'] : 0.0;
                     $base = round($qty * $cost, 2);
                     $tax = round($base * ($rate / 100), 2);
                     $expectedTotal += round($base + $tax, 2);
+
+                    if (isset($item['new_wholesale_price']) && is_numeric($item['new_wholesale_price']) && (float) $item['new_wholesale_price'] > 0) {
+                        $prod = $productsMap->get($item['product_id'] ?? 0);
+                        if (! $isRestaurant && $prod && $prod->isStandard()) {
+                            $effectiveSale = (isset($item['new_sale_price']) && is_numeric($item['new_sale_price']) && (float) $item['new_sale_price'] > 0)
+                                ? (float) $item['new_sale_price']
+                                : (float) $prod->sale_price;
+                            if ((float) $item['new_wholesale_price'] > $effectiveSale) {
+                                $validator->errors()->add(
+                                    "items.{$idx}.new_wholesale_price",
+                                    "El nuevo precio al por mayor de '{$prod->name}' no puede superar su precio al detal."
+                                );
+                            }
+                        }
+                    }
                 }
             }
             $expectedTotal = round($expectedTotal, 2);
@@ -351,6 +382,7 @@ class StorePurchaseRequest extends FormRequest
             'items.*.unit_cost.min' => 'El costo unitario no puede ser negativo.',
             'items.*.tax_rate.in' => 'La tarifa de IVA debe ser 0%, 5% o 19%.',
             'items.*.new_sale_price.gt' => 'El nuevo precio de venta debe ser mayor a cero.',
+            'items.*.new_wholesale_price.gt' => 'El nuevo precio al por mayor debe ser mayor a cero.',
             'payments.required' => 'Debes ingresar al menos un medio de pago para compras de contado.',
             'payments.min' => 'Debes ingresar al menos un medio de pago.',
             'payments.max' => 'Se permiten máximo 5 líneas de pago por comprobante.',

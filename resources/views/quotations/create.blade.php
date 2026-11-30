@@ -31,7 +31,20 @@
         {{-- Panel izquierdo: Catálogo --}}
         <div class="col-lg-8">
             <div class="card card-custom p-4 mb-4">
-                <h5 class="fw-bold mb-3 border-bottom pb-2"><i class="bi bi-box-seam me-2 text-primary"></i>Productos a Cotizar</h5>
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 border-bottom pb-2">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-box-seam me-2 text-primary"></i>Productos a Cotizar</h5>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span class="text-muted small fw-semibold d-none d-sm-inline">Tarifa:</span>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Selector global de tarifa cotización" id="quotationGlobalPriceTierToggle">
+                            <button type="button" class="btn btn-primary fw-semibold px-3 active" data-tier="retail" style="min-height: 36px;">
+                                Al Detal
+                            </button>
+                            <button type="button" class="btn btn-outline-primary fw-semibold px-3" data-tier="wholesale" style="min-height: 36px;">
+                                <i class="bi bi-tags me-1"></i>Al por Mayor
+                            </button>
+                        </div>
+                    </div>
+                </div>
 
                 <div class="row g-2 mb-3">
                     <div class="col-md-6 position-relative">
@@ -204,6 +217,78 @@ document.addEventListener('DOMContentLoaded', function () {
     const validUntilInput = document.getElementById('valid_until');
 
     let cart = [];
+    let activeGlobalTier = 'retail';
+
+    function getWholesalePrice(p) {
+        const w = parseFloat(p && p.wholesale_price !== null && p.wholesale_price !== undefined ? p.wholesale_price : 0);
+        return Number.isFinite(w) && w > 0 ? w : 0;
+    }
+    function getWholesaleMinQty(p) {
+        const q = parseFloat(p && p.wholesale_min_qty !== null && p.wholesale_min_qty !== undefined ? p.wholesale_min_qty : 0);
+        return Number.isFinite(q) && q >= 2 ? q : 0;
+    }
+    function resolveUnitPrice(item, tier) {
+        const wp = getWholesalePrice(item);
+        if (tier === 'wholesale' && wp > 0) return wp;
+        return parseFloat(item.sale_price || 0) || 0;
+    }
+    function applyAutoWholesaleRule(item) {
+        if (item.manual_price_override) return;
+        const wp = getWholesalePrice(item);
+        const minQ = getWholesaleMinQty(item);
+        if (wp <= 0) {
+            item.price_type = 'retail';
+            item.unit_price = resolveUnitPrice(item, 'retail');
+            item.auto_wholesale_applied = false;
+            return;
+        }
+        if (activeGlobalTier === 'wholesale') {
+            item.price_type = 'wholesale';
+            item.unit_price = wp;
+            item.auto_wholesale_applied = false;
+            return;
+        }
+        if (minQ >= 2 && item.quantity >= minQ) {
+            item.price_type = 'wholesale';
+            item.unit_price = wp;
+            item.auto_wholesale_applied = true;
+        } else {
+            item.price_type = 'retail';
+            item.unit_price = resolveUnitPrice(item, 'retail');
+            item.auto_wholesale_applied = false;
+        }
+    }
+
+    const qTierButtons = document.querySelectorAll('#quotationGlobalPriceTierToggle button[data-tier]');
+    qTierButtons.forEach(btn => {
+        btn.addEventListener('click', function () {
+            const tier = this.dataset.tier === 'wholesale' ? 'wholesale' : 'retail';
+            activeGlobalTier = tier;
+            qTierButtons.forEach(b => {
+                const isSel = b.dataset.tier === tier;
+                b.classList.toggle('btn-primary', isSel);
+                b.classList.toggle('btn-outline-primary', !isSel);
+                b.classList.toggle('active', isSel);
+            });
+            cart.forEach(item => {
+                item.manual_price_override = false;
+                item.auto_wholesale_applied = false;
+                const wp = getWholesalePrice(item);
+                if (tier === 'wholesale' && wp > 0) {
+                    item.price_type = 'wholesale';
+                    item.unit_price = wp;
+                } else {
+                    item.price_type = 'retail';
+                    item.unit_price = resolveUnitPrice(item, 'retail');
+                    applyAutoWholesaleRule(item);
+                }
+            });
+            renderCart();
+            if (searchResults.style.display === 'block' && searchInput.value.trim()) {
+                searchInput.dispatchEvent(new Event('input'));
+            }
+        });
+    });
 
     function esc(s) {
         return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -220,16 +305,28 @@ document.addEventListener('DOMContentLoaded', function () {
         const existing = cart.find(c => c.product_id === prodId);
         if (existing) {
             existing.quantity += 1;
+            applyAutoWholesaleRule(existing);
         } else {
-            cart.push({
+            const retailPrice = parseFloat(p.sale_price ?? p.price ?? 0);
+            const wholesalePrice = getWholesalePrice(p);
+            const wholesaleMinQty = getWholesaleMinQty(p);
+            const newItem = {
                 product_id: prodId,
                 name: p.name,
                 sku: p.sku || '',
                 stock: parseFloat(p.stock || 0),
-                unit_price: parseFloat(p.sale_price ?? p.price ?? 0),
+                sale_price: retailPrice,
+                wholesale_price: wholesalePrice,
+                wholesale_min_qty: wholesaleMinQty,
+                price_type: (activeGlobalTier === 'wholesale' && wholesalePrice > 0) ? 'wholesale' : 'retail',
+                manual_price_override: false,
+                auto_wholesale_applied: false,
+                unit_price: retailPrice,
                 tax_rate: taxEnabled ? parseFloat(p.effective_tax_rate ?? p.tax_rate ?? defaultTaxRate) : 0,
                 quantity: 1
-            });
+            };
+            applyAutoWholesaleRule(newItem);
+            cart.push(newItem);
         }
         searchInput.value = '';
         searchResults.style.display = 'none';
@@ -297,12 +394,27 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         btnSubmit.disabled = false;
         cart.forEach((item, idx) => {
+            const wp = getWholesalePrice(item);
+            const activeTier = (wp > 0 && item.price_type === 'wholesale') ? 'wholesale' : 'retail';
+            const tierToggleHtml = wp > 0
+                ? `<div class="btn-group btn-group-sm mt-1" role="group">
+                       <button type="button" class="btn ${activeTier !== 'wholesale' ? 'btn-dark active' : 'btn-outline-secondary'} py-0 px-1.5 q-tier-btn" data-idx="${idx}" data-tier="retail" style="font-size:0.68rem;">Detal</button>
+                       <button type="button" class="btn ${activeTier === 'wholesale' ? 'btn-warning text-dark fw-bold active' : 'btn-outline-secondary'} py-0 px-1.5 q-tier-btn" data-idx="${idx}" data-tier="wholesale" style="font-size:0.68rem;">Mayor</button>
+                   </div>` +
+                   (item.auto_wholesale_applied && activeTier === 'wholesale'
+                       ? `<div class="text-success fw-semibold mt-1" style="font-size:0.68rem;">Mayor &ge;${item.wholesale_min_qty}</div>`
+                       : '')
+                : (activeGlobalTier === 'wholesale'
+                    ? `<div><span class="badge bg-light text-muted border mt-1" style="font-size:0.66rem;">Solo detal</span></div>`
+                    : '');
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>
                     <span class="fw-semibold">${esc(item.name)}</span>
                     <small class="text-muted d-block font-monospace">${esc(item.sku)}</small>
                     <input type="hidden" name="items[${idx}][product_id]" value="${item.product_id}">
+                    <input type="hidden" name="items[${idx}][price_type]" value="${activeTier}">
                 </td>
                 <td class="text-center">
                     <span class="badge ${item.stock <= 0 ? 'bg-warning-subtle text-warning-emphasis border-warning-subtle' : 'bg-light text-dark'} border rounded-pill">${item.stock}</span>
@@ -314,7 +426,10 @@ document.addEventListener('DOMContentLoaded', function () {
                         <button type="button" class="btn btn-outline-secondary q-plus" data-idx="${idx}"><i class="bi bi-plus"></i></button>
                     </div>
                 </td>
-                <td class="text-end font-monospace">$${fmtCop(item.unit_price)}</td>
+                <td class="text-end font-monospace">
+                    <div>$${fmtCop(item.unit_price)}</div>
+                    ${tierToggleHtml}
+                </td>
                 <td class="text-end font-monospace fw-semibold">$${fmtCop(item.quantity * item.unit_price)}</td>
                 <td class="text-center">
                     <button type="button" class="btn btn-sm btn-outline-danger rounded-circle q-rem" data-idx="${idx}"><i class="bi bi-trash3"></i></button>
@@ -323,17 +438,36 @@ document.addEventListener('DOMContentLoaded', function () {
             cartBody.appendChild(tr);
         });
 
+        cartBody.querySelectorAll('.q-tier-btn').forEach(b => b.addEventListener('click', function () {
+            const idx = parseInt(this.dataset.idx, 10);
+            const item = cart[idx];
+            if (!item) return;
+            const tier = this.dataset.tier === 'wholesale' ? 'wholesale' : 'retail';
+            if (tier === 'wholesale' && getWholesalePrice(item) <= 0) return;
+            item.manual_price_override = true;
+            item.auto_wholesale_applied = false;
+            item.price_type = tier;
+            item.unit_price = resolveUnitPrice(item, tier);
+            renderCart();
+        }));
         cartBody.querySelectorAll('.q-minus').forEach(b => b.addEventListener('click', function () {
             const idx = parseInt(this.dataset.idx, 10);
-            if (cart[idx].quantity > 1) { cart[idx].quantity -= 1; renderCart(); }
+            if (cart[idx].quantity > 1) {
+                cart[idx].quantity -= 1;
+                applyAutoWholesaleRule(cart[idx]);
+                renderCart();
+            }
         }));
         cartBody.querySelectorAll('.q-plus').forEach(b => b.addEventListener('click', function () {
             const idx = parseInt(this.dataset.idx, 10);
-            cart[idx].quantity += 1; renderCart();
+            cart[idx].quantity += 1;
+            applyAutoWholesaleRule(cart[idx]);
+            renderCart();
         }));
         cartBody.querySelectorAll('.q-qty').forEach(inp => inp.addEventListener('change', function () {
             const idx = parseInt(this.dataset.idx, 10);
             cart[idx].quantity = Math.max(1, parseInt(this.value, 10) || 1);
+            applyAutoWholesaleRule(cart[idx]);
             renderCart();
         }));
         cartBody.querySelectorAll('.q-rem').forEach(b => b.addEventListener('click', function () {
@@ -352,10 +486,17 @@ document.addEventListener('DOMContentLoaded', function () {
             searchResults.innerHTML = '<div class="list-group-item text-muted small">Sin coincidencias</div>';
         } else {
             matches.forEach(p => {
+                const wp = getWholesalePrice(p);
+                const dispPrice = (activeGlobalTier === 'wholesale' && wp > 0) ? wp : p.sale_price;
+                const badgeHtml = activeGlobalTier === 'wholesale'
+                    ? (wp > 0
+                        ? '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1" style="font-size:0.66rem;">Mayor</span>'
+                        : '<span class="badge bg-light text-muted border ms-1" style="font-size:0.66rem;">Solo detal</span>')
+                    : '';
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2';
-                btn.innerHTML = `<span><strong>${esc(p.name)}</strong> <small class="text-muted font-monospace ms-1">${esc(p.sku)}</small></span><span class="fw-bold font-monospace text-primary">$${fmtCop(p.sale_price)}</span>`;
+                btn.innerHTML = `<span><strong>${esc(p.name)}</strong> <small class="text-muted font-monospace ms-1">${esc(p.sku)}</small>${badgeHtml}</span><span class="fw-bold font-monospace text-primary">$${fmtCop(dispPrice)}</span>`;
                 btn.addEventListener('click', () => addToQuotation(p));
                 searchResults.appendChild(btn);
             });

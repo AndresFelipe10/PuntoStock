@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasPriceType;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class QuotationItem extends Model
 {
-    use HasFactory;
+    use HasFactory, HasPriceType;
 
     protected $table = 'quotation_items';
 
@@ -19,6 +20,7 @@ class QuotationItem extends Model
         'product_sku',
         'quantity',
         'unit_price',
+        'price_type',
         'subtotal',
         'tax_rate',
         'base_amount',

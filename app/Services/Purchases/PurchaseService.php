@@ -81,6 +81,8 @@ class PurchaseService
     {
         return DB::transaction(function () use ($data, $user, $business) {
             $tenantId = $business?->id ?? app(TenantManager::class)->id() ?? $user->business_id;
+            $resolvedBusiness = $business ?? Business::withoutGlobalScopes()->find($tenantId);
+            $isRestaurant = $resolvedBusiness?->isRestaurant() ?? false;
 
             $supplier = Supplier::withoutGlobalScopes()
                 ->where('business_id', $tenantId)
@@ -180,6 +182,20 @@ class PurchaseService
                     }
                 }
 
+                $newWholesalePrice = null;
+                if (! $isRestaurant && $lockedProduct->isStandard() && isset($rawItem['new_wholesale_price']) && $rawItem['new_wholesale_price'] !== null && $rawItem['new_wholesale_price'] !== '') {
+                    $parsedWholesalePrice = round((float) $rawItem['new_wholesale_price'], 2);
+                    if ($parsedWholesalePrice > 0) {
+                        $effectiveSalePrice = $newSalePrice ?? round((float) $lockedProduct->sale_price, 2);
+                        if ($parsedWholesalePrice > $effectiveSalePrice) {
+                            throw new InvalidPurchaseException(
+                                "El nuevo precio al por mayor para '{$lockedProduct->name}' no puede superar su precio al detal."
+                            );
+                        }
+                        $newWholesalePrice = $parsedWholesalePrice;
+                    }
+                }
+
                 $preparedItems[] = [
                     'product' => $lockedProduct,
                     'quantity' => $quantity,
@@ -189,6 +205,7 @@ class PurchaseService
                     'tax_amount' => $taxAmount,
                     'total_amount' => $totalAmount,
                     'new_sale_price' => $newSalePrice,
+                    'new_wholesale_price' => $newWholesalePrice,
                 ];
             }
 
@@ -319,6 +336,11 @@ class PurchaseService
                     $dirtyCostOrPrice = true;
                 }
 
+                if ($itemData['new_wholesale_price'] !== null) {
+                    $product->wholesale_price = $itemData['new_wholesale_price'];
+                    $dirtyCostOrPrice = true;
+                }
+
                 if ($dirtyCostOrPrice) {
                     $product->save();
                 }
@@ -342,6 +364,7 @@ class PurchaseService
                     'previous_cost_price' => $previousCostPrice,
                     'new_cost_price' => $newCostPrice,
                     'updated_sale_price' => $itemData['new_sale_price'],
+                    'updated_wholesale_price' => $itemData['new_wholesale_price'],
                 ]);
             }
 

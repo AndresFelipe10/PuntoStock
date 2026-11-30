@@ -188,6 +188,7 @@ class SaleReturnService
                     'product' => $detail->product ?? Product::withoutGlobalScopes()->findOrFail($detail->product_id),
                     'quantity' => $qty,
                     'unit_price' => (float) $detail->unit_price,
+                    'price_type' => $detail->price_type ?? 'retail',
                     'tax_rate' => (float) ($detail->tax_rate ?? 0),
                     'base_amount' => $lineBase,
                     'tax_amount' => $lineTax,
@@ -231,7 +232,16 @@ class SaleReturnService
                         throw new InvalidSaleItemException('Uno de los productos seleccionados para el cambio no existe o no es vendible.');
                     }
 
-                    $unitPrice = (float) $newProd->sale_price;
+                    $priceType = strtolower(trim((string) ($exInput['price_type'] ?? 'retail'))) ?: 'retail';
+                    if (! in_array($priceType, ['retail', 'wholesale'], true)) {
+                        throw new InvalidSaleItemException("La tarifa '{$priceType}' no es válida.");
+                    }
+
+                    if ($priceType === 'wholesale' && (! $newProd->isStandard() || ! $newProd->hasWholesalePrice())) {
+                        throw new InvalidSaleItemException("El producto {$newProd->name} no tiene configurado un precio al por mayor.");
+                    }
+
+                    $unitPrice = $newProd->resolveUnitPrice($priceType);
                     $lineNet = round($qty * $unitPrice, 2);
 
                     if ($isVatResponsible) {
@@ -255,6 +265,7 @@ class SaleReturnService
                         'product' => $newProd,
                         'quantity' => $qty,
                         'unit_price' => $unitPrice,
+                        'price_type' => $priceType,
                         'subtotal' => $lineNet,
                         'tax_rate' => $rate,
                         'base_amount' => $lineBase,
@@ -482,6 +493,7 @@ class SaleReturnService
                     'product_id' => $rItem['product']->id,
                     'quantity' => $rItem['quantity'],
                     'unit_price' => $rItem['unit_price'],
+                    'price_type' => $rItem['price_type'],
                     'tax_rate' => $rItem['tax_rate'],
                     'base_amount' => $rItem['base_amount'],
                     'tax_amount' => $rItem['tax_amount'],
@@ -506,6 +518,7 @@ class SaleReturnService
                     'product_id' => $exItem['product']->id,
                     'quantity' => $exItem['quantity'],
                     'unit_price' => $exItem['unit_price'],
+                    'price_type' => $exItem['price_type'],
                     'subtotal' => $exItem['subtotal'],
                     'tax_rate' => $exItem['tax_rate'],
                     'base_amount' => $exItem['base_amount'],

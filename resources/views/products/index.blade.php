@@ -308,6 +308,11 @@
                                     @endphp
                                     <span class="badge {{ $vatBadgeClass }} border ms-1 fw-normal" style="font-size: 0.7rem;">{{ $vatLabel }}</span>
                                 @endif
+                                @if (!$isRestaurant && $product->isStandard() && $product->hasWholesalePrice())
+                                    <div class="text-muted small fw-normal" style="font-size: 0.76rem;">
+                                        Mayor: ${{ number_format((float) $product->wholesale_price, fmod((float) $product->wholesale_price, 1.0) == 0.0 ? 0 : 2, ',', '.') }}
+                                    </div>
+                                @endif
                             @endif
                         </td>
                         <td>

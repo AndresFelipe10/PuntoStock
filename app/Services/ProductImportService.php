@@ -309,6 +309,40 @@ class ProductImportService
                     }
                 }
 
+                // Precio al por Mayor y Cant. Mínima Mayorista (opcionales en Retail estándar)
+                $hasWholesalePriceCol = isset($columnMap['wholesale_price']);
+                $parsedWholesalePrice = null;
+                if ($hasWholesalePriceCol && ! $isRestaurant && $productType === 'standard') {
+                    $rawWholesale = $row[$columnMap['wholesale_price']] ?? null;
+                    if ($rawWholesale !== null && trim((string) $rawWholesale) !== '') {
+                        $parsedWholesalePrice = $this->parseCopCurrency($rawWholesale);
+                        if ($parsedWholesalePrice === null || $parsedWholesalePrice <= 0) {
+                            $errors[] = "Fila {$visualRowNumber}: El Precio al por Mayor '{$rawWholesale}' debe ser un número mayor a cero.";
+                            $skipped++;
+                            continue;
+                        }
+                        if ($parsedWholesalePrice > $parsedSalePrice) {
+                            $errors[] = "Fila {$visualRowNumber}: El Precio al por Mayor ($" . number_format($parsedWholesalePrice, 0, ',', '.') . ") no puede ser superior al Precio de Venta Al Detal ($" . number_format($parsedSalePrice, 0, ',', '.') . ").";
+                            $skipped++;
+                            continue;
+                        }
+                    }
+                }
+
+                $hasWholesaleMinQtyCol = isset($columnMap['wholesale_min_qty']);
+                $parsedWholesaleMinQty = null;
+                if ($hasWholesaleMinQtyCol && ! $isRestaurant && $productType === 'standard') {
+                    $rawWholesaleMinQty = $row[$columnMap['wholesale_min_qty']] ?? null;
+                    if ($rawWholesaleMinQty !== null && trim((string) $rawWholesaleMinQty) !== '') {
+                        $parsedWholesaleMinQty = $this->parseStock($rawWholesaleMinQty);
+                        if ($parsedWholesaleMinQty === null || $parsedWholesaleMinQty < 2) {
+                            $errors[] = "Fila {$visualRowNumber}: La Cant. Mínima Mayorista '{$rawWholesaleMinQty}' debe ser mayor o igual a 2.";
+                            $skipped++;
+                            continue;
+                        }
+                    }
+                }
+
                 // Blindaje Anti-Sobrescritura por SKU y Búsqueda de Coincidencia
                 $existingProduct = null;
 
@@ -347,8 +381,28 @@ class ProductImportService
 
                 if ($existingProduct) {
                     if ($updateExisting) {
+                        if (! $isRestaurant && $productType === 'standard' && $hasWholesaleMinQtyCol && $parsedWholesaleMinQty !== null) {
+                            $effectiveWholesale = $hasWholesalePriceCol ? $parsedWholesalePrice : $existingProduct->wholesale_price;
+                            if ($effectiveWholesale === null || (float) $effectiveWholesale <= 0) {
+                                $errors[] = "Fila {$visualRowNumber}: Para asignar Cant. Mínima Mayorista debe especificar también un Precio al por Mayor válido.";
+                                $skipped++;
+                                continue;
+                            }
+                        }
+
                         $existingProduct->name = $normName;
                         $existingProduct->sale_price = $parsedSalePrice;
+                        if (! $isRestaurant && $productType === 'standard') {
+                            if ($hasWholesalePriceCol) {
+                                $existingProduct->wholesale_price = $parsedWholesalePrice;
+                                if ($parsedWholesalePrice === null) {
+                                    $existingProduct->wholesale_min_qty = null;
+                                }
+                            }
+                            if ($hasWholesaleMinQtyCol && $existingProduct->wholesale_price !== null && (float) $existingProduct->wholesale_price > 0) {
+                                $existingProduct->wholesale_min_qty = $parsedWholesaleMinQty;
+                            }
+                        }
                         $existingProduct->cost_price = $parsedPurchasePrice;
                         $existingProduct->cost_per_unit = $costPerUnit;
                         $existingProduct->cost_reference_qty = $costReferenceQty;
@@ -390,6 +444,12 @@ class ProductImportService
                     }
                 } else {
                     // Producto nuevo
+                    if (! $isRestaurant && $productType === 'standard' && $hasWholesaleMinQtyCol && $parsedWholesaleMinQty !== null && ($parsedWholesalePrice === null || $parsedWholesalePrice <= 0)) {
+                        $errors[] = "Fila {$visualRowNumber}: Para asignar Cant. Mínima Mayorista debe especificar también un Precio al por Mayor válido.";
+                        $skipped++;
+                        continue;
+                    }
+
                     $finalSku = $sku ?: Product::generateUniqueSku($business->id, $productType);
 
                     $newProduct = Product::create([
@@ -399,6 +459,8 @@ class ProductImportService
                         'product_type' => $productType,
                         'sku' => $finalSku,
                         'sale_price' => $parsedSalePrice,
+                        'wholesale_price' => (! $isRestaurant && $productType === 'standard' && $hasWholesalePriceCol) ? $parsedWholesalePrice : null,
+                        'wholesale_min_qty' => (! $isRestaurant && $productType === 'standard' && $hasWholesaleMinQtyCol && $parsedWholesalePrice !== null && $parsedWholesalePrice > 0) ? $parsedWholesaleMinQty : null,
                         'cost_price' => $parsedPurchasePrice,
                         'cost_per_unit' => $costPerUnit,
                         'cost_reference_qty' => $costReferenceQty,
@@ -1042,6 +1104,26 @@ class ProductImportService
             return 'category';
         }
 
+        if (
+            str_contains($clean, 'minima mayorista') ||
+            str_contains($clean, 'minimo mayorista') ||
+            str_contains($clean, 'cant minima') ||
+            str_contains($clean, 'cantidad minima') ||
+            str_contains($clean, 'wholesale min qty') ||
+            str_contains($clean, 'wholesale_min_qty')
+        ) {
+            return 'wholesale_min_qty';
+        }
+
+        if (
+            str_contains($clean, 'por mayor') ||
+            str_contains($clean, 'mayorista') ||
+            str_contains($clean, 'wholesale price') ||
+            str_contains($clean, 'wholesale_price')
+        ) {
+            return 'wholesale_price';
+        }
+
         if (str_contains($clean, 'precio de venta') || str_contains($clean, 'precio venta') || $clean === 'pvp' || $clean === 'precio') {
             return 'sale_price';
         }
@@ -1538,6 +1620,8 @@ class ProductImportService
                 'G4' => 'Código / SKU',
                 'H4' => 'Descripción / Notas',
                 'I4' => 'Tarifa IVA (%)',
+                'J4' => 'Precio al por Mayor',
+                'K4' => 'Cant. Mínima Mayorista',
             ];
             foreach ($headers as $cell => $val) {
                 $sheet1->setCellValue($cell, $val);
@@ -1553,6 +1637,8 @@ class ProductImportService
             $sheet1->setCellValue('G5', 'SUP-001');
             $sheet1->setCellValue('H5', 'Sabor Vainilla presentación tarro');
             $sheet1->setCellValue('I5', '19% (General)');
+            $sheet1->setCellValue('J5', 115000);
+            $sheet1->setCellValue('K5', 6);
 
             $ivaVal = new DataValidation();
             $ivaVal->setType(DataValidation::TYPE_LIST);
@@ -1568,10 +1654,12 @@ class ProductImportService
             $ivaVal->setFormula1('"Heredar del negocio,19% (General),5% (Reducido),0% (Exento)"');
             $sheet1->setDataValidation('I5:I500', $ivaVal);
 
-            $sheet1->getStyle('A4:I4')->applyFromArray($headerStyleNavy);
-            $sheet1->getStyle('A4:I5')->applyFromArray($borderStyle);
+            $sheet1->getStyle('A4:K4')->applyFromArray($headerStyleNavy);
+            $sheet1->getStyle('A4:K5')->applyFromArray($borderStyle);
             $sheet1->getStyle('C5:D5')->getNumberFormat()->setFormatCode('#,##0');
+            $sheet1->getStyle('J5')->getNumberFormat()->setFormatCode('#,##0');
             $sheet1->getStyle('E5:F5')->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet1->getStyle('K5')->getNumberFormat()->setFormatCode('#,##0');
             $sheet1->getRowDimension(1)->setRowHeight(26.0);
             $sheet1->getRowDimension(4)->setRowHeight(36.0);
             $sheet1->freezePane('A5');
@@ -1586,6 +1674,8 @@ class ProductImportService
                 'G' => 15.3,
                 'H' => 40.0,
                 'I' => 22.0,
+                'J' => 22.5,
+                'K' => 24.5,
             ];
             foreach ($retailWidths as $col => $w) {
                 $sheet1->getColumnDimension($col)->setWidth($w);
@@ -1604,6 +1694,7 @@ class ProductImportService
             $sheet2->setCellValue('A4', '2. Si deja el Código / SKU vacío, PuntoStock generará automáticamente un código consecutivo único.');
             $sheet2->setCellValue('A5', '3. Los precios y existencias deben ser números enteros o decimales sin formatos especiales.');
             $sheet2->setCellValue('A6', '4. Columna I (Tarifa IVA % - Opcional): Seleccione 19% (General), 5% (Reducido), 0% (Exento) o déjela vacía para heredar la tarifa configurada en Mi Negocio.');
+            $sheet2->setCellValue('A7', '5. Columnas J y K (Opcionales): Ingrese Precio al por Mayor (menor o igual al precio detal) y Cant. Mínima Mayorista (mínimo 2 unidades para aplicación automática en caja).');
 
             $sheet2->getRowDimension(1)->setRowHeight(24.6);
             $sheet2->freezePane('A4');

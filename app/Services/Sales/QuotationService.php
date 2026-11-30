@@ -65,7 +65,21 @@ class QuotationService
                     throw new InvalidSaleItemException('Uno de los productos seleccionados no está disponible para cotización.');
                 }
 
-                $unitPrice = (float) $product->sale_price;
+                $priceType = strtolower(trim((string) ($item['price_type'] ?? 'retail'))) ?: 'retail';
+                if (! in_array($priceType, ['retail', 'wholesale'], true)) {
+                    throw new InvalidSaleItemException("La tarifa '{$priceType}' no es válida.");
+                }
+
+                if ($priceType === 'wholesale') {
+                    if ($business->isRestaurant()) {
+                        throw new InvalidSaleItemException('La tarifa al por mayor aplica únicamente para comercios Retail.');
+                    }
+                    if (! $product->isStandard() || ! $product->hasWholesalePrice()) {
+                        throw new InvalidSaleItemException("El producto {$product->name} no tiene configurado un precio al por mayor.");
+                    }
+                }
+
+                $unitPrice = $product->resolveUnitPrice($priceType);
                 $quantity = round((float) $item['quantity'], 3);
                 $lineSubtotal = round($quantity * $unitPrice, 2);
                 $subtotal = round($subtotal + $lineSubtotal, 2);
@@ -74,6 +88,7 @@ class QuotationService
                     'product' => $product,
                     'quantity' => $quantity,
                     'unit_price' => $unitPrice,
+                    'price_type' => $priceType,
                     'subtotal' => $lineSubtotal,
                 ];
             }
@@ -210,6 +225,7 @@ class QuotationService
                     'product_sku' => $resolved['product']->sku,
                     'quantity' => $resolved['quantity'],
                     'unit_price' => $resolved['unit_price'],
+                    'price_type' => $resolved['price_type'],
                     'subtotal' => $resolved['subtotal'],
                     'tax_rate' => $resolved['tax_rate'],
                     'base_amount' => $resolved['base_amount'],
@@ -302,6 +318,7 @@ class QuotationService
                 'items' => $locked->items->map(fn (QuotationItem $it) => [
                     'product_id' => $it->product_id,
                     'quantity' => $it->quantity,
+                    'price_type' => $it->price_type ?? 'retail',
                 ])->all(),
             ];
 

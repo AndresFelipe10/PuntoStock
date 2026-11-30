@@ -90,6 +90,9 @@
                                 <tr>
                                     <td>
                                         <span class="fw-semibold">{{ $rItem['name'] }}</span>
+                                        @if (($rItem['price_type'] ?? 'retail') === 'wholesale')
+                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1" style="font-size: 0.68rem;">Por Mayor</span>
+                                        @endif
                                         <small class="text-muted d-block font-monospace">{{ $rItem['sku'] }} · Vlr neto/u: ${{ number_format($rItem['net_unit_value'], 0, ',', '.') }}</small>
                                         <input type="hidden" name="items[{{ $idx }}][sale_detail_id]" value="{{ $rItem['sale_detail_id'] }}">
                                     </td>
@@ -582,7 +585,12 @@ document.addEventListener('DOMContentLoaded', function () {
         const isEx = typeInput.value === 'exchange';
         let exchangeTotal = 0;
         if (isEx) {
-            exchangeRows.forEach(r => { exchangeTotal += r.quantity * r.sale_price; });
+            exchangeRows.forEach(r => {
+                const uPrice = (r.price_type === 'wholesale' && parseFloat(r.wholesale_price || 0) > 0)
+                    ? parseFloat(r.wholesale_price)
+                    : parseFloat(r.sale_price || 0);
+                exchangeTotal += r.quantity * uPrice;
+            });
             exchangeTotal = round2(exchangeTotal);
         }
 
@@ -690,20 +698,35 @@ document.addEventListener('DOMContentLoaded', function () {
             return;
         }
         exchangeRows.forEach((row, idx) => {
+            const wPrice = parseFloat(row.wholesale_price || 0);
+            const hasWholesale = Number.isFinite(wPrice) && wPrice > 0;
+            const activePrice = (row.price_type === 'wholesale' && hasWholesale) ? wPrice : parseFloat(row.sale_price || 0);
+            const activeType = (row.price_type === 'wholesale' && hasWholesale) ? 'wholesale' : 'retail';
+            const tierToggleHtml = hasWholesale
+                ? `<div class="btn-group btn-group-sm mt-1" role="group">
+                       <button type="button" class="btn ${activeType !== 'wholesale' ? 'btn-dark active' : 'btn-outline-secondary'} py-0 px-1 ex-tier-btn" data-idx="${idx}" data-tier="retail" style="font-size:0.68rem;">Detal</button>
+                       <button type="button" class="btn ${activeType === 'wholesale' ? 'btn-warning text-dark fw-bold active' : 'btn-outline-secondary'} py-0 px-1 ex-tier-btn" data-idx="${idx}" data-tier="wholesale" style="font-size:0.68rem;">Mayor</button>
+                   </div>`
+                : '';
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>
                     <span class="fw-semibold">${esc(row.name)}</span>
                     <small class="text-muted d-block font-monospace">${esc(row.sku)}</small>
                     <input type="hidden" name="exchange_items[${idx}][product_id]" value="${row.id}">
+                    <input type="hidden" name="exchange_items[${idx}][price_type]" value="${activeType}">
                 </td>
                 <td class="text-center font-monospace">${row.stock}</td>
                 <td class="text-center">
                     <input type="number" name="exchange_items[${idx}][quantity]" value="${row.quantity}" min="1" max="${row.stock}"
                            class="form-control form-control-sm text-center font-monospace ex-qty" data-idx="${idx}">
                 </td>
-                <td class="text-end font-monospace">$${fmtCop(row.sale_price)}</td>
-                <td class="text-end font-monospace fw-semibold">$${fmtCop(row.quantity * row.sale_price)}</td>
+                <td class="text-end font-monospace">
+                    <div>$${fmtCop(activePrice)}</div>
+                    ${tierToggleHtml}
+                </td>
+                <td class="text-end font-monospace fw-semibold">$${fmtCop(row.quantity * activePrice)}</td>
                 <td class="text-center">
                     <button type="button" class="btn btn-sm btn-outline-danger rounded-circle ex-rem" data-idx="${idx}"><i class="bi bi-trash3"></i></button>
                 </td>
@@ -713,6 +736,12 @@ document.addEventListener('DOMContentLoaded', function () {
         exBody.querySelectorAll('.ex-qty').forEach(inp => inp.addEventListener('change', function () {
             const i = parseInt(this.dataset.idx, 10);
             exchangeRows[i].quantity = Math.max(1, Math.min(exchangeRows[i].stock, parseInt(this.value, 10) || 1));
+            renderExchange();
+        }));
+        exBody.querySelectorAll('.ex-tier-btn').forEach(btn => btn.addEventListener('click', function () {
+            const i = parseInt(this.dataset.idx, 10);
+            if (!exchangeRows[i]) return;
+            exchangeRows[i].price_type = this.dataset.tier === 'wholesale' ? 'wholesale' : 'retail';
             renderExchange();
         }));
         exBody.querySelectorAll('.ex-rem').forEach(b => b.addEventListener('click', function () {
@@ -748,7 +777,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (prod) {
                 const ex = exchangeRows.find(r => r.id === id);
                 if (ex) { ex.quantity = Math.min(prod.stock, ex.quantity + 1); }
-                else { exchangeRows.push({ ...prod, quantity: 1 }); }
+                else { exchangeRows.push({ ...prod, price_type: 'retail', quantity: 1 }); }
                 renderExchange();
             }
             this.selectedIndex = 0;

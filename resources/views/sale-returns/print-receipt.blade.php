@@ -54,7 +54,7 @@
     <div class="section-head">PRODUCTOS DEVUELTOS</div>
     @foreach ($saleReturn->items as $item)
         <div class="item-line">
-            <div><strong>{{ $item->product?->name ?? 'Producto' }}</strong></div>
+            <div><strong>{{ $item->product?->name ?? 'Producto' }}</strong>@if($item->isWholesale()) <strong>(Mayor)</strong>@endif</div>
             <div class="row">
                 <span>{{ $item->quantity }} u. (IVA {{ (int) round((float) $item->tax_rate) }}%)</span>
                 <span>${{ number_format($item->total_amount, 0, ',', '.') }}</span>
@@ -66,7 +66,7 @@
         <div class="section-head">PRODUCTOS ENTREGADOS (CAMBIO)</div>
         @foreach ($saleReturn->exchangeItems as $ex)
             <div class="item-line">
-                <div><strong>{{ $ex->product?->name ?? 'Producto' }}</strong></div>
+                <div><strong>{{ $ex->product?->name ?? 'Producto' }}</strong>@if($ex->isWholesale()) <strong>(Mayor)</strong>@endif</div>
                 <div class="row">
                     <span>{{ $ex->quantity }} x ${{ number_format($ex->unit_price, 0, ',', '.') }}</span>
                     <span>${{ number_format($ex->total_amount, 0, ',', '.') }}</span>

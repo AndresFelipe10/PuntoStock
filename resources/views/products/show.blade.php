@@ -97,6 +97,37 @@
                     </div>
                 </div>
             </div>
+
+            @if (!($currentBusiness?->isRestaurant() ?? false) && $product->isStandard() && $product->hasWholesalePrice())
+                @php
+                    $wPrice = (float) $product->wholesale_price;
+                    $wCost = (float) ($product->cost_price ?? 0);
+                    $wMargin = $wPrice - $wCost;
+                    $wMarginPct = $wCost > 0 ? ($wMargin / $wCost) * 100 : 0;
+                    $wMinQty = $product->wholesale_min_qty !== null ? \App\Models\Product::formatQuantityValue($product->wholesale_min_qty) : null;
+                @endphp
+                <div class="row g-3 text-center mt-2 pt-3 border-top">
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-warning-subtle rounded-3 border border-warning-subtle">
+                            <span class="text-warning-emphasis small d-block fw-semibold">Precio al por Mayor</span>
+                            <span class="fs-5 fw-bold text-warning-emphasis">${{ number_format($wPrice, 2) }}</span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-light rounded-3 border">
+                            <span class="text-muted small d-block fw-semibold">Cant. Mínima Sugerida</span>
+                            <span class="fs-5 fw-bold text-dark">{{ $wMinQty ? $wMinQty . ' und' : 'Manual' }}</span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-light rounded-3 border">
+                            <span class="text-secondary small d-block fw-semibold">Margen Bruto Mayorista</span>
+                            <span class="fs-5 fw-bold text-dark">${{ number_format($wMargin, 2) }}</span>
+                            <span class="small d-block text-muted">({{ number_format($wMarginPct, 1) }}%)</span>
+                        </div>
+                    </div>
+                </div>
+            @endif
         </div>
 
         @if ($product->recipeItems->isNotEmpty())

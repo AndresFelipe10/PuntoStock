@@ -55,6 +55,8 @@ class UpdateProductRequest extends FormRequest
             'cost_price' => [($isRestaurant && $this->input('product_type', $product?->product_type ?? 'dish') === 'dish') ? 'nullable' : 'required_without:purchase_price', 'numeric', 'min:0'],
             'purchase_price' => ['nullable', 'numeric', 'min:0'],
             'sale_price' => [$this->input('product_type', $product?->product_type) === 'raw_material' ? 'nullable' : 'required', 'numeric', 'min:0'],
+            'wholesale_price' => ['nullable', 'numeric', 'gt:0', 'lte:sale_price', 'max:999999999.99'],
+            'wholesale_min_qty' => ['nullable', 'numeric', 'min:2', 'max:999999'],
             'tax_rate' => ['nullable', 'numeric', Rule::in([0, 5, 19])],
             'stock' => [($isRestaurant && $this->input('product_type', $product?->product_type ?? 'dish') === 'dish') ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
             'initial_stock' => ['nullable', 'numeric', 'min:0'],
@@ -245,6 +247,37 @@ class UpdateProductRequest extends FormRequest
             $mergeData['tax_rate'] = ($rawTaxRate === '' || $rawTaxRate === null) ? null : $rawTaxRate;
         }
 
+        $isRetailStandard = ! $isRestaurant && $productType === 'standard';
+        if (! $isRetailStandard) {
+            $mergeData['wholesale_price'] = null;
+            $mergeData['wholesale_min_qty'] = null;
+        } else {
+            if ($this->has('wholesale_price')) {
+                $rawWholesale = $this->input('wholesale_price');
+                if ($rawWholesale !== null && trim((string) $rawWholesale) !== '') {
+                    $normWholesale = $this->normalizeCopMoney($rawWholesale);
+                    $mergeData['wholesale_price'] = ($normWholesale !== null && $normWholesale !== '') ? $normWholesale : null;
+                } else {
+                    $mergeData['wholesale_price'] = null;
+                }
+            } else {
+                $mergeData['wholesale_price'] = $product?->wholesale_price;
+            }
+
+            if ($mergeData['wholesale_price'] === null || $mergeData['wholesale_price'] === '') {
+                $mergeData['wholesale_min_qty'] = null;
+            } elseif ($this->has('wholesale_min_qty')) {
+                $rawMinQty = $this->input('wholesale_min_qty');
+                if ($rawMinQty !== null && trim((string) $rawMinQty) !== '') {
+                    $mergeData['wholesale_min_qty'] = is_string($rawMinQty) ? str_replace(',', '.', trim($rawMinQty)) : $rawMinQty;
+                } else {
+                    $mergeData['wholesale_min_qty'] = null;
+                }
+            } else {
+                $mergeData['wholesale_min_qty'] = $product?->wholesale_min_qty;
+            }
+        }
+
         $this->merge($mergeData);
     }
 
@@ -258,6 +291,9 @@ class UpdateProductRequest extends FormRequest
         return [
             'sku.unique' => 'El código SKU ya está en uso por otro producto de este emprendimiento.',
             'category_id.exists' => 'La categoría seleccionada no es válida.',
+            'wholesale_price.gt' => 'El precio al por mayor debe ser mayor a cero.',
+            'wholesale_price.lte' => 'El precio al por mayor no puede ser superior al precio al detal.',
+            'wholesale_min_qty.min' => 'La cantidad mínima mayorista debe ser de al menos 2 unidades.',
         ];
     }
 }

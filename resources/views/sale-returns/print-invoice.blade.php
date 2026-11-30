@@ -85,7 +85,12 @@
             <tbody>
                 @foreach ($saleReturn->items as $item)
                     <tr>
-                        <td>{{ $item->product?->name ?? 'Producto' }}</td>
+                        <td>
+                            {{ $item->product?->name ?? 'Producto' }}
+                            @if ($item->isWholesale())
+                                <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; margin-left:4px;">Por Mayor</span>
+                            @endif
+                        </td>
                         <td class="text-center">{{ $item->quantity }}</td>
                         <td class="text-center">{{ (int) round((float) $item->tax_rate) }}%</td>
                         <td class="text-end">${{ number_format($item->base_amount, 2, ',', '.') }}</td>
@@ -110,7 +115,12 @@
                 <tbody>
                     @foreach ($saleReturn->exchangeItems as $ex)
                         <tr>
-                            <td>{{ $ex->product?->name ?? 'Producto' }}</td>
+                            <td>
+                                {{ $ex->product?->name ?? 'Producto' }}
+                                @if ($ex->isWholesale())
+                                    <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; margin-left:4px;">Por Mayor</span>
+                                @endif
+                            </td>
                             <td class="text-center">{{ $ex->quantity }}</td>
                             <td class="text-center">{{ (int) round((float) $ex->tax_rate) }}%</td>
                             <td class="text-end">${{ number_format($ex->unit_price, 0, ',', '.') }}</td>

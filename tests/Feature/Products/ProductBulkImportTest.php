@@ -1278,6 +1278,27 @@ class ProductBulkImportTest extends TestCase
         $this->assertEquals(19.0, (float) $polo->tax_rate);
         $this->assertNull($termo->tax_rate);
     }
+
+    public function test_retail_template_download_includes_optional_wholesale_columns_j_and_k(): void
+    {
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('products.template.download', ['type' => 'retail']));
+
+        $response->assertOk();
+        $this->assertStringContainsString('Plantilla_Comercio_Retail_PuntoStock.xlsx', $response->headers->get('content-disposition') ?? '');
+
+        $tempFile = tempnam(sys_get_temp_dir(), 'test_dl_retail_') . '.xlsx';
+        file_put_contents($tempFile, $response->getFile()->getContent());
+
+        $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tempFile);
+        $sheet1 = $spreadsheet->getSheetByName('Inventario_Retail');
+        $this->assertNotNull($sheet1);
+        $this->assertSame('Nombre del Producto *', $sheet1->getCell('A4')->getValue());
+        $this->assertSame('Tarifa IVA (%)', $sheet1->getCell('I4')->getValue());
+        $this->assertSame('Precio al por Mayor', $sheet1->getCell('J4')->getValue());
+        $this->assertSame('Cant. Mínima Mayorista', $sheet1->getCell('K4')->getValue());
+    }
 }
 
 

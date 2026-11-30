@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasPriceType;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SaleReturnItem extends Model
 {
-    use HasFactory;
+    use HasFactory, HasPriceType;
 
     protected $table = 'sale_return_items';
 
@@ -18,6 +19,7 @@ class SaleReturnItem extends Model
         'product_id',
         'quantity',
         'unit_price',
+        'price_type',
         'tax_rate',
         'base_amount',
         'tax_amount',

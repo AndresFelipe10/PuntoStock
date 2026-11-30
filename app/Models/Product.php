@@ -31,6 +31,8 @@ class Product extends Model
         'purchase_price',
         'price',
         'sale_price',
+        'wholesale_price',
+        'wholesale_min_qty',
         'tax_rate',
         'stock',
         'initial_stock',
@@ -45,6 +47,8 @@ class Product extends Model
             'cost_per_unit' => 'float',
             'cost_reference_qty' => 'float',
             'sale_price' => 'decimal:2',
+            'wholesale_price' => 'decimal:2',
+            'wholesale_min_qty' => 'decimal:3',
             'tax_rate' => 'float',
             'stock' => 'float',
             'initial_stock' => 'float',
@@ -96,6 +100,35 @@ class Product extends Model
     public function isStandard(): bool
     {
         return $this->product_type === 'standard' || empty($this->product_type);
+    }
+
+    public function hasWholesalePrice(): bool
+    {
+        return $this->wholesale_price !== null && (float) $this->wholesale_price > 0;
+    }
+
+    /**
+     * Resuelve autoritativamente el precio unitario según la tarifa solicitada ('retail' | 'wholesale').
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function resolveUnitPrice(string $priceType = 'retail'): float
+    {
+        $normalized = strtolower(trim($priceType)) ?: 'retail';
+
+        if ($normalized === 'wholesale') {
+            if (! $this->isStandard() || ! $this->hasWholesalePrice()) {
+                throw new \InvalidArgumentException("El producto {$this->name} no tiene configurado un precio al por mayor.");
+            }
+
+            return (float) $this->wholesale_price;
+        }
+
+        if ($normalized === 'retail') {
+            return (float) $this->sale_price;
+        }
+
+        throw new \InvalidArgumentException("La tarifa '{$priceType}' no es válida.");
     }
 
     /**

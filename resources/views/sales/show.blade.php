@@ -176,6 +176,9 @@
                             <tr>
                                 <td class="ps-4">
                                     <span class="fw-semibold">{{ $detail->product->name }}</span>
+                                    @if ($detail->isWholesale())
+                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1" style="font-size: 0.7rem;">Por Mayor</span>
+                                    @endif
                                     @if ($detail->product->sku)
                                         <small class="text-muted font-monospace ms-2">{{ $detail->product->sku }}</small>
                                     @endif

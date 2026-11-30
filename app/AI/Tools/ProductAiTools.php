@@ -3,6 +3,7 @@
 namespace App\AI\Tools;
 
 use App\AI\DTOs\AiQueryResult;
+use App\Models\Business;
 use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 
@@ -36,15 +37,28 @@ class ProductAiTools
         }
 
         $products = (clone $query)->orderBy('name')->limit(15)->get();
+        $business = Business::find($businessId);
+        $isRetail = $business ? $business->isRetail() : true;
 
-        $data = $products->map(fn($p) => [
-            'id' => $p->id,
-            'name' => $p->name,
-            'sku' => $p->sku,
-            'category' => $p->category ? $p->category->name : 'Sin categoría',
-            'stock' => $p->stock,
-            'sale_price' => '$' . number_format($p->sale_price, 0, ',', '.'),
-        ])->toArray();
+        $data = $products->map(function ($p) use ($isRetail) {
+            $row = [
+                'id' => $p->id,
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'category' => $p->category ? $p->category->name : 'Sin categoría',
+                'stock' => $p->stock,
+                'sale_price' => '$' . number_format($p->sale_price, 0, ',', '.'),
+            ];
+
+            if ($isRetail && $p->isStandard() && $p->hasWholesalePrice()) {
+                $row['wholesale_price'] = '$' . number_format((float) $p->wholesale_price, 0, ',', '.');
+                if ($p->wholesale_min_qty !== null) {
+                    $row['wholesale_min_qty'] = Product::formatQuantityValue($p->wholesale_min_qty);
+                }
+            }
+
+            return $row;
+        })->toArray();
 
         return new AiQueryResult(
             intent: 'list_products',
@@ -71,7 +85,7 @@ class ProductAiTools
         $limit = isset($filters['limit']) ? min(20, max(1, (int) $filters['limit'])) : 5;
 
         $products = $query
-            ->select('id', 'name', 'sku', 'product_type', 'cost_price', 'sale_price')
+            ->select('id', 'name', 'sku', 'product_type', 'cost_price', 'sale_price', 'wholesale_price', 'wholesale_min_qty')
             ->orderByRaw('(sale_price - cost_price) ' . $direction)
             ->limit($limit)
             ->get();
@@ -84,15 +98,17 @@ class ProductAiTools
             );
         }
 
+        $business = Business::find($businessId);
+        $isRetail = $business ? $business->isRetail() : true;
         $zeroCostCount = $products->filter(fn($p) => (float) ($p->cost_price ?? 0) <= 0)->count();
 
-        $data = $products->map(function ($p) {
+        $data = $products->map(function ($p) use ($isRetail) {
             $cost = (float) ($p->cost_price ?? 0);
             $price = (float) ($p->sale_price ?? 0);
             $unitMargin = $price - $cost;
             $marginPct = $price > 0 ? round(($unitMargin / $price) * 100, 1) : 0.0;
 
-            return [
+            $row = [
                 'name' => $p->name,
                 'sku' => $p->sku,
                 'cost' => '$' . number_format($cost, 0, ',', '.'),
@@ -100,6 +116,17 @@ class ProductAiTools
                 'margin_amount' => '$' . number_format($unitMargin, 0, ',', '.'),
                 'margin_percent' => number_format($marginPct, 1, ',', '.') . '%',
             ];
+
+            if ($isRetail && $p->isStandard() && $p->hasWholesalePrice()) {
+                $wholesale = (float) $p->wholesale_price;
+                $wMargin = $wholesale - $cost;
+                $wMarginPct = $wholesale > 0 ? round(($wMargin / $wholesale) * 100, 1) : 0.0;
+                $row['wholesale_price'] = '$' . number_format($wholesale, 0, ',', '.');
+                $row['wholesale_margin_amount'] = '$' . number_format($wMargin, 0, ',', '.');
+                $row['wholesale_margin_percent'] = number_format($wMarginPct, 1, ',', '.') . '%';
+            }
+
+            return $row;
         })->toArray();
 
         $typeName = (!empty($filters['product_type']) && $filters['product_type'] === 'dish') ? 'platos' : 'productos';

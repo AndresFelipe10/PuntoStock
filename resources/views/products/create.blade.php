@@ -316,7 +316,7 @@
                         </div>
 
                         <div class="col-md-3">
-                            <label for="sale_price_retail" class="form-label small fw-semibold text-secondary">Precio de Venta <span class="text-danger">*</span></label>
+                            <label for="sale_price_retail" class="form-label small fw-semibold text-secondary">Precio de Venta (Al Detal) <span class="text-danger">*</span></label>
                             <div class="input-group">
                                 <span class="input-group-text">$</span>
                                 <input type="text" 
@@ -336,6 +336,8 @@
                             @endif
                         </div>
                     </div>
+
+                    @include('products.partials.wholesale-fields', ['product' => null])
 
                     @if ($currentBusiness?->isVatResponsible())
                         @php

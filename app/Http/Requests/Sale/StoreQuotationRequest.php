@@ -40,6 +40,7 @@ class StoreQuotationRequest extends FormRequest
                 Rule::exists('products', 'id')->where('business_id', $businessId),
             ],
             'items.*.quantity' => ['required', 'numeric', 'min:0.001', 'max:99999'],
+            'items.*.price_type' => ['nullable', Rule::in(['retail', 'wholesale'])],
         ];
     }
 
@@ -52,6 +53,20 @@ class StoreQuotationRequest extends FormRequest
         if (! $this->filled('discount_percentage')) {
             $this->merge(['discount_percentage' => 0]);
         }
+
+        if ($this->has('items') && is_array($this->input('items'))) {
+            $normalizedItems = [];
+            foreach ($this->input('items') as $it) {
+                if (is_array($it)) {
+                    $pt = isset($it['price_type']) && trim((string) $it['price_type']) !== ''
+                        ? strtolower(trim((string) $it['price_type']))
+                        : 'retail';
+                    $it['price_type'] = $pt;
+                }
+                $normalizedItems[] = $it;
+            }
+            $this->merge(['items' => $normalizedItems]);
+        }
     }
 
     public function withValidator($validator): void
@@ -59,18 +74,30 @@ class StoreQuotationRequest extends FormRequest
         $validator->after(function ($validator) {
             $items = $this->input('items', []);
             if (is_array($items) && count($items) > 0) {
+                $business = app(\App\Services\Tenant\TenantManager::class)->get()
+                    ?? \App\Models\Business::find(session('current_business_id'));
+                $isRestaurant = $business?->isRestaurant() ?? false;
+
                 $productIds = collect($items)->pluck('product_id')->filter()->unique();
                 if ($productIds->isNotEmpty()) {
-                    $rawMaterials = Product::whereIn('id', $productIds)
-                        ->where('product_type', 'raw_material')
-                        ->pluck('name', 'id');
+                    $productsMap = Product::whereIn('id', $productIds)->get()->keyBy('id');
 
                     foreach ($items as $index => $item) {
-                        if (isset($item['product_id']) && $rawMaterials->has($item['product_id'])) {
+                        $pid = $item['product_id'] ?? null;
+                        $prod = $pid ? $productsMap->get($pid) : null;
+                        if ($prod && $prod->product_type === 'raw_material') {
                             $validator->errors()->add(
                                 "items.{$index}.product_id",
-                                "El producto '{$rawMaterials->get($item['product_id'])}' es un insumo y no puede cotizarse."
+                                "El producto '{$prod->name}' es un insumo y no puede cotizarse."
                             );
+                            continue;
+                        }
+                        if (($item['price_type'] ?? 'retail') === 'wholesale') {
+                            if ($isRestaurant) {
+                                $validator->errors()->add("items.{$index}.price_type", 'La tarifa al por mayor aplica únicamente para comercios Retail.');
+                            } elseif ($prod && (! $prod->isStandard() || ! $prod->hasWholesalePrice())) {
+                                $validator->errors()->add("items.{$index}.price_type", "El producto '{$prod->name}' no tiene configurado un precio al por mayor.");
+                            }
                         }
                     }
                 }

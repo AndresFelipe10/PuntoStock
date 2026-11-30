@@ -76,7 +76,21 @@ class SaleService
                     );
                 }
 
-                $unitPrice = (float) $product->sale_price;
+                $priceType = strtolower(trim((string) ($item['price_type'] ?? 'retail'))) ?: 'retail';
+                if (! in_array($priceType, ['retail', 'wholesale'], true)) {
+                    throw new InvalidSaleItemException("La tarifa de venta '{$priceType}' no es válida.");
+                }
+
+                if ($priceType === 'wholesale') {
+                    if ($isRestaurantSale || ! ($business && $business->isRetail())) {
+                        throw new InvalidSaleItemException('La tarifa al por mayor aplica únicamente para comercios Retail.');
+                    }
+                    if (! $product->isStandard() || ! $product->hasWholesalePrice()) {
+                        throw new InvalidSaleItemException("El producto {$product->name} no tiene configurado un precio al por mayor.");
+                    }
+                }
+
+                $unitPrice = $product->resolveUnitPrice($priceType);
                 $quantity = round((float) $item['quantity'], 3);
                 $lineSubtotal = round($quantity * $unitPrice, 2);
                 $subtotal += $lineSubtotal;
@@ -85,6 +99,7 @@ class SaleService
                     'product' => $product,
                     'quantity' => $quantity,
                     'unit_price' => $unitPrice,
+                    'price_type' => $priceType,
                     'subtotal' => $lineSubtotal,
                 ];
             }
@@ -495,6 +510,7 @@ class SaleService
                     'product_id' => $resolved['product']->id,
                     'quantity' => $resolved['quantity'],
                     'unit_price' => $resolved['unit_price'],
+                    'price_type' => $resolved['price_type'],
                     'subtotal' => $resolved['subtotal'],
                     'tax_rate' => $resolved['tax_rate'],
                     'base_amount' => $resolved['base_amount'],

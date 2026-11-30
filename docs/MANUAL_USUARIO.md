@@ -6,7 +6,11 @@
 
 1. En el sidebar, haz clic en **Ventas** y luego en **Nueva Venta**.
 2. Busca productos por nombre o SKU en la barra de búsqueda — haz clic para agregarlos al carrito.
-3. Ajusta la cantidad de cada producto según la venta real.
+3. **Precios al Detal y al por Mayor (solo comercios Retail)**:
+   - Al crear o editar productos en el catálogo (o mediante las columnas opcionales `J` y `K` de la plantilla Excel Retail), puedes definir un **Precio al por Mayor** y opcionalmente una **Cant. Mínima Sugerida** (mínimo `2`).
+   - En **Nueva Venta** y **Nueva Cotización**, usa el selector global **Al Detal / Al por Mayor** para aplicar tarifa mayorista a todos los ítems configurados (los que no tengan tarifa mayorista permanecen con indicador `"Solo detal"`).
+   - También puedes alternar individualmente **`Detal` / `Mayor`** en cualquier línea del carrito; si el producto tiene cantidad mínima sugerida (ej. `6`), el sistema aplicará automáticamente tarifa mayorista al alcanzar esa cantidad, respetando cualquier cambio manual que realices.
+4. Ajusta la cantidad de cada producto según la venta real.
 4. **Selección del cliente**:
    - Por defecto está seleccionado el chip **"Consumidor Final — 222222222222"** (conforme a los estándares de la DIAN).
    - Para asociar un cliente registrado, escribe al menos 3 caracteres de su nombre o documento en el buscador interactivo y selecciónalo de los resultados.
@@ -76,7 +80,7 @@ Después de registrar una venta (o desde el detalle de cualquier venta completad
 2. **Registrar Nueva Compra (`COM-YYYYMM-XXXX`)**:
    - Selecciona el proveedor (o créalo al instante sin perder los ítems cargados con el botón **"+ Nuevo"**; el campo NIT / Cédula admite puntos y guion con dígito de verificación, p. ej. `800.850.473-7`).
    - Opcionalmente ingresa el **N.º de Factura del Proveedor** y elige la **Política de Actualización de Costos** (*Promedio Ponderado*, *Último Costo* o *Mantener Costo Actual*).
-   - Busca mercancía o insumos (`raw_material` en restaurantes) por nombre o SKU — incluso productos agotados con stock `0` — ajusta cantidad, costo neto unitario, IVA (`0%`, `5%`, `19%`) y opcionalmente el nuevo PVP revisando el margen proyectado.
+   - Busca mercancía o insumos (`raw_material` en restaurantes) por nombre o SKU — incluso productos agotados con stock `0` — ajusta cantidad, costo neto unitario, IVA (`0%`, `5%`, `19%`) y opcionalmente el nuevo PVP al detal (y nuevo precio al por mayor en comercios Retail) revisando el margen proyectado.
    - Elige modalidad **Contado** (1 a 5 medios de pago) o **Crédito (CxP)** con fecha de vencimiento rápida (`+8`, `+15`, `+30 días`) y abono inicial `$0` o parcial mixto.
 3. **Gestión de Pagos y Abonos (`PAG-YYYYMM-XXXX`)**:
    - Desde **Compras** o **Proveedores**, abre la factura pendiente y presiona **"Registrar Pago / Abono"** para liquidar saldo total o abonos parciales en efectivo, transferencia/Nequi, tarjeta o pago mixto.
