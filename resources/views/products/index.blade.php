@@ -18,7 +18,7 @@
                 <p class="mb-2 text-dark" style="font-size: 0.95rem;">
                     Se registraron con éxito <strong>{{ session('import_result')['created_count'] }}</strong> producto(s) nuevo(s)
                     y se actualizaron <strong>{{ session('import_result')['updated_count'] }}</strong> existente(s).
-                    @if(isset(session('import_result')['dishes_count']) || isset(session('import_result')['recipes_count']))
+                    @if($isRestaurant && (isset(session('import_result')['dishes_count']) || isset(session('import_result')['recipes_count'])))
                         <div class="d-flex flex-wrap gap-2 mt-2">
                             @if(!empty(session('import_result')['dishes_count']))
                                 <span class="badge bg-primary-subtle text-primary border border-primary-subtle py-1 px-2">

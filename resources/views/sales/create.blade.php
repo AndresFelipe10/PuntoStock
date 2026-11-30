@@ -419,51 +419,7 @@
     </div>
 </form>
 
-{{-- Modal de creación rápida de cliente --}}
-<div class="modal fade" id="quickCustomerModal" tabindex="-1" aria-labelledby="quickCustomerModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content rounded-4 border-0 shadow">
-            <div class="modal-header border-bottom">
-                <h5 class="modal-title fw-bold" id="quickCustomerModalLabel">
-                    <i class="bi bi-person-plus text-primary me-2"></i>Crear Cliente Rápido
-                </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-            </div>
-            <div class="modal-body p-4">
-                <div id="quickCustomerErrors" class="alert alert-danger d-none small mb-3"></div>
-
-                <div class="mb-3">
-                    <label for="quick_customer_name" class="form-label small fw-semibold text-muted">Nombre o Razón Social <span class="text-danger">*</span></label>
-                    <input type="text" id="quick_customer_name" class="form-control" placeholder="Nombre completo o razón social" required>
-                    <div class="form-text small">Debe contener letras (no se permiten únicamente números).</div>
-                </div>
-
-                <div class="mb-3">
-                    <label for="quick_customer_document" class="form-label small fw-semibold text-muted">Cédula o NIT <span class="text-muted">(opcional)</span></label>
-                    <input type="text" id="quick_customer_document" class="form-control font-monospace" placeholder="Ej: 1144001234 o 900123456-1" inputmode="numeric">
-                    <div class="form-text small">Solo dígitos (5-15) y guión opcional con dígito de verificación.</div>
-                </div>
-
-                <div class="mb-3">
-                    <label for="quick_customer_phone" class="form-label small fw-semibold text-muted">Teléfono <span class="text-muted">(opcional)</span></label>
-                    <input type="tel" id="quick_customer_phone" class="form-control font-monospace" placeholder="Ej: 3151234567" inputmode="tel">
-                    <div class="form-text small">Solo números y símbolos telefónicos (+, -).</div>
-                </div>
-
-                <div class="mb-3">
-                    <label for="quick_customer_email" class="form-label small fw-semibold text-muted">Correo Electrónico <span class="text-muted">(opcional)</span></label>
-                    <input type="email" id="quick_customer_email" class="form-control" placeholder="cliente@ejemplo.com">
-                </div>
-            </div>
-            <div class="modal-footer border-top bg-light">
-                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" id="btn_save_quick_customer" class="btn btn-primary btn-sm rounded-pill px-4">
-                    <i class="bi bi-save me-1"></i> Guardar Cliente
-                </button>
-            </div>
-        </div>
-    </div>
-</div>
+@include('customers.partials.quick-create-modal')
 
 @include('partials.customer-search-autocomplete-script')
 
@@ -2079,113 +2035,16 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
-    // Modal de creación rápida de cliente
-    const btnSaveQuickCustomer = document.getElementById('btn_save_quick_customer');
-    const quickCustomerErrors = document.getElementById('quickCustomerErrors');
-    const quickCustomerModalEl = document.getElementById('quickCustomerModal');
-
-    btnSaveQuickCustomer.addEventListener('click', function() {
-        quickCustomerErrors.classList.add('d-none');
-        quickCustomerErrors.innerHTML = '';
-
-        const docVal = document.getElementById('quick_customer_document').value.trim();
-        const nameVal = document.getElementById('quick_customer_name').value.trim();
-        const phoneVal = document.getElementById('quick_customer_phone').value.trim();
-        const emailVal = document.getElementById('quick_customer_email').value.trim();
-
-        const csrfToken = document.querySelector('input[name="_token"]')?.value;
-
-        btnSaveQuickCustomer.disabled = true;
-
-        fetch('{{ route("customers.store") }}', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'X-CSRF-TOKEN': csrfToken,
-                'X-Requested-With': 'XMLHttpRequest'
-            },
-            body: JSON.stringify({
-                document: docVal || null,
-                name: nameVal,
-                phone: phoneVal || null,
-                email: emailVal || null,
-                is_active: true
-            })
-        })
-        .then(async response => {
-            const data = await response.json();
-            btnSaveQuickCustomer.disabled = false;
-
-            if (!response.ok) {
-                const ul = document.createElement('ul');
-                ul.className = 'mb-0 ps-3';
-
-                if (data.errors) {
-                    Object.values(data.errors).forEach(errArr => {
-                        errArr.forEach(errText => {
-                            const li = document.createElement('li');
-                            li.textContent = errText;
-                            ul.appendChild(li);
-                        });
-                    });
-                } else if (data.message) {
-                    const li = document.createElement('li');
-                    li.textContent = data.message;
-                    ul.appendChild(li);
-                }
-
-                quickCustomerErrors.appendChild(ul);
-                quickCustomerErrors.classList.remove('d-none');
-                return;
-            }
-
-            // Éxito: seleccionar el cliente creado e invalidar caché del buscador
+    // Modal estandarizado de creación rápida de cliente
+    const quickCustomerController = window.initQuickCustomerModal({
+        storeUrl: @json(route('customers.store')),
+        onSuccess: function (data) {
             if (customerSearchController) {
                 customerSearchController.invalidateCache();
             }
             selectCustomer(data.id, data.name, data.document, data.credit_limit, data.active_debt || 0);
-
-            // Limpiar inputs del modal
-            document.getElementById('quick_customer_document').value = '';
-            document.getElementById('quick_customer_name').value = '';
-            document.getElementById('quick_customer_phone').value = '';
-            document.getElementById('quick_customer_email').value = '';
-
-            const modalInstance = bootstrap.Modal.getInstance(quickCustomerModalEl);
-            if (modalInstance) {
-                modalInstance.hide();
-            }
-        })
-        .catch(err => {
-            btnSaveQuickCustomer.disabled = false;
-            const p = document.createElement('p');
-            p.className = 'mb-0';
-            p.textContent = 'Ocurrió un error al procesar la solicitud. Intente nuevamente.';
-            quickCustomerErrors.appendChild(p);
-            quickCustomerErrors.classList.remove('d-none');
-        });
+        }
     });
-
-    // Restricciones en tiempo real para el modal de cliente rápido
-    const quickDocInput = document.getElementById('quick_customer_document');
-    if (quickDocInput) {
-        quickDocInput.addEventListener('input', function() {
-            let val = this.value.replace(/[^0-9-]/g, '');
-            const parts = val.split('-');
-            if (parts.length > 2) {
-                val = parts[0] + '-' + parts.slice(1).join('');
-            }
-            this.value = val;
-        });
-    }
-
-    const quickPhoneInput = document.getElementById('quick_customer_phone');
-    if (quickPhoneInput) {
-        quickPhoneInput.addEventListener('input', function() {
-            this.value = this.value.replace(/[^\d\s+\-()]/g, '');
-        });
-    }
 
     // ── Utilities ──
     function formatNumber(n) {

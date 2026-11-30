@@ -125,8 +125,17 @@
                         <div class="input-group input-group-sm">
                             <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
                             <input type="text" id="q_customer_search" class="form-control" placeholder="Buscar o seleccionar cliente..." autocomplete="off">
-                            <button type="button" id="q_clear_customer" class="btn btn-outline-secondary {{ old('customer_id') ? '' : 'd-none' }}" title="Limpiar cliente">
+                            <button type="button" id="q_clear_customer" class="btn btn-outline-secondary {{ old('customer_id') ? '' : 'd-none' }}" title="Limpiar cliente" aria-label="Limpiar cliente">
                                 <i class="bi bi-x"></i>
+                            </button>
+                            <button type="button"
+                                    id="btnOpenQuickCustomer"
+                                    class="btn btn-outline-primary bg-white text-primary d-inline-flex align-items-center justify-content-center px-3 flex-shrink-0 btn-quick-customer-trigger btn-open-quick-customer"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#quickCustomerModal"
+                                    title="Crear cliente rápido"
+                                    aria-label="Crear cliente rápido">
+                                <i class="bi bi-person-plus fs-5" style="line-height: 1;"></i>
                             </button>
                         </div>
                         <div id="q_customer_results" class="list-group position-absolute shadow w-100 mt-1 d-none customer-search-dropdown" style="z-index: 1060; max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;"></div>
@@ -199,6 +208,8 @@
         </div>
     </div>
 </form>
+
+@include('customers.partials.quick-create-modal')
 
 @include('partials.customer-search-autocomplete-script')
 
@@ -540,7 +551,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    // Búsqueda rápida de clientes (desplegable automático + caché + teclado)
+    // Búsqueda rápida de clientes (desplegable automático + caché + teclado + creación rápida)
     const cSearch = document.getElementById('q_customer_search');
     const cResults = document.getElementById('q_customer_results');
     const cIdInput = document.getElementById('q_customer_id');
@@ -549,20 +560,46 @@ document.addEventListener('DOMContentLoaded', function () {
     const cName = document.getElementById('customer_name');
     const cDoc = document.getElementById('customer_document');
     const cPhone = document.getElementById('customer_phone');
+    let qCustomerController = null;
 
-    const qCustomerController = (cSearch && cResults)
+    function applyQuotationCustomer(c) {
+        if (!c || !c.id) {
+            return;
+        }
+        cIdInput.value = c.id;
+        cName.value = c.name || '';
+        cDoc.value = c.document || '';
+        cPhone.value = c.phone || '';
+        cLabel.textContent = 'Cliente vinculado: ' + c.name;
+        cClear.classList.remove('d-none');
+        if (cSearch) {
+            cSearch.value = '';
+        }
+        if (qCustomerController) {
+            qCustomerController.close();
+        }
+    }
+
+    const qQuickCustomerController = window.initQuickCustomerModal({
+        storeUrl: @json(route('customers.store')),
+        onSuccess: function (data) {
+            if (qCustomerController) {
+                qCustomerController.invalidateCache();
+            }
+            applyQuotationCustomer(data);
+        }
+    });
+
+    qCustomerController = (cSearch && cResults)
         ? window.initCustomerSearchAutocomplete({
             input: cSearch,
             resultsContainer: cResults,
             searchUrl: @json(route('customers.search')),
-            onSelect: function (c) {
-                cIdInput.value = c.id;
-                cName.value = c.name || '';
-                cDoc.value = c.document || '';
-                cPhone.value = c.phone || '';
-                cLabel.textContent = 'Cliente vinculado: ' + c.name;
-                cClear.classList.remove('d-none');
-                cSearch.value = '';
+            onSelect: applyQuotationCustomer,
+            onQuickCreate: function (queryText) {
+                if (qQuickCustomerController) {
+                    qQuickCustomerController.openWithPrefill(queryText);
+                }
             }
         })
         : null;

@@ -1338,6 +1338,62 @@ class ProductBulkImportTest extends TestCase
         $this->assertSame(3, $sheet1->getCell('I5')->getValue());
         $this->assertSame('SUP-001', $sheet1->getCell('J5')->getValue());
     }
+
+    public function test_retail_import_summary_banner_never_shows_recipe_badge_even_with_row_warnings(): void
+    {
+        $sheetsData = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — RETAIL'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Camisa Oxford Retail', 'Ropa', 35000, 75000, 65000, 4, '19%', 10, 2, 'OXF-001', 'Correcto'],
+                ['Fila Incompleta Retail', 'Ropa', 10000, '', '', '', '19%', 5, 1, 'ERR-001', 'Sin PVP'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('retail_con_advertencia.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertSame(1, $result['created_count']);
+        $this->assertSame(1, $result['skipped_count']);
+        $this->assertArrayHasKey('recipes_count', $result);
+
+        $indexResponse = $this->actingAs($this->retailAdmin)
+            ->withSession([
+                'current_business_id' => $this->retailBusiness->id,
+                'import_result' => $result,
+            ])
+            ->get(route('products.index'));
+
+        $indexResponse->assertOk()
+            ->assertSee('Importación de Catálogo Finalizada')
+            ->assertSee('Ver detalles y advertencias (1)', false)
+            ->assertDontSee('recetas vinculadas')
+            ->assertDontSee('receta(s) vinculada(s)')
+            ->assertDontSee('plato(s)')
+            ->assertDontSee('insumo(s)');
+    }
 }
 
 

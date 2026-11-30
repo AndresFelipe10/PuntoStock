@@ -1021,4 +1021,91 @@ class RetailCommercialDifferentialsTest extends TestCase
         $this->assertNull($payment->cash_received);
         $this->assertNull($payment->change_given);
     }
+
+    public function test_quotations_create_renders_quick_customer_button_and_modal_and_supports_registered_or_manual_prospect(): void
+    {
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_type' => 'standard',
+            'name' => 'Bolso Urbano',
+            'sku' => 'BOL-100',
+            'cost_price' => 45000,
+            'sale_price' => 95000,
+            'tax_rate' => 0,
+            'stock' => 12,
+            'min_stock' => 2,
+            'is_active' => true,
+        ]);
+
+        // Vista quotations/create renderiza el botón estándar + modal reutilizable + autocompletado
+        $createResp = $this->actingAs($this->employee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('quotations.create'));
+
+        $createResp->assertOk()
+            ->assertSee('id="btnOpenQuickCustomer"', false)
+            ->assertSee('bi-person-plus', false)
+            ->assertSee('data-bs-target="#quickCustomerModal"', false)
+            ->assertSee('id="quickCustomerModal"', false)
+            ->assertSee('initQuickCustomerModal')
+            ->assertSee('initCustomerSearchAutocomplete');
+
+        // 1. Crear cliente rápido vía POST /customers (JSON) y cotizar asociando ese cliente
+        $quickResp = $this->actingAs($this->employee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->postJson(route('customers.store'), [
+                'name' => 'Valentina Rojas Rápida',
+                'document' => '1144887766',
+                'phone' => '3175554433',
+                'email' => 'valentina@cali.co',
+                'is_active' => true,
+            ]);
+
+        $quickResp->assertCreated()
+            ->assertJsonFragment([
+                'name' => 'Valentina Rojas Rápida',
+                'document' => '1144887766',
+                'phone' => '3175554433',
+            ]);
+
+        $registeredCustomerId = (int) $quickResp->json('id');
+
+        $this->actingAs($this->employee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('quotations.store'), [
+                'customer_id' => $registeredCustomerId,
+                'customer_name' => 'Valentina Rojas Rápida',
+                'customer_document' => '1144887766',
+                'customer_phone' => '3175554433',
+                'valid_until' => now('America/Bogota')->addDays(15)->toDateString(),
+                'items' => [
+                    ['product_id' => $product->id, 'quantity' => 2],
+                ],
+            ])
+            ->assertRedirect();
+
+        $registeredQuotation = Quotation::withoutGlobalScopes()->latest('id')->firstOrFail();
+        $this->assertSame($registeredCustomerId, $registeredQuotation->customer_id);
+        $this->assertSame('Valentina Rojas Rápida', $registeredQuotation->customer_name);
+
+        // 2. Cotización a prospecto manual sin cliente registrado sigue funcionando normalmente
+        $this->actingAs($this->employee)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('quotations.store'), [
+                'customer_id' => '',
+                'customer_name' => 'Prospecto Manual Feria',
+                'customer_document' => '901222333-4',
+                'customer_phone' => '3160009988',
+                'valid_until' => now('America/Bogota')->addDays(7)->toDateString(),
+                'items' => [
+                    ['product_id' => $product->id, 'quantity' => 1],
+                ],
+            ])
+            ->assertRedirect();
+
+        $manualQuotation = Quotation::withoutGlobalScopes()->latest('id')->firstOrFail();
+        $this->assertNull($manualQuotation->customer_id);
+        $this->assertSame('Prospecto Manual Feria', $manualQuotation->customer_name);
+        $this->assertEquals(12.0, (float) $product->fresh()->stock);
+    }
 }
