@@ -329,12 +329,13 @@ class RetailWholesalePricingTest extends TestCase
         $this->assertEquals(50000.00, (float) $detailR->unit_price);
         $this->assertEquals(50000.00, (float) $detailR->subtotal);
 
-        // 4. Vistas de detalle y comprobantes 80mm / Carta muestran insignia Mayor
+        // 4. Vistas de detalle y comprobantes 80mm / Carta muestran insignia Mayor sobria
         $this->actingAs($this->retailCashier)
             ->withSession(['current_business_id' => $this->retailBusiness->id])
             ->get(route('sales.show', $sale))
             ->assertOk()
-            ->assertSee('Por Mayor');
+            ->assertSee('<span class="badge bg-light text-dark border ms-1" style="font-size: 0.7rem;">Por Mayor</span>', false)
+            ->assertDontSee('border-warning-subtle ms-1" style="font-size: 0.7rem;">Por Mayor', false);
 
         $this->actingAs($this->retailCashier)
             ->withSession(['current_business_id' => $this->retailBusiness->id])
@@ -346,7 +347,9 @@ class RetailWholesalePricingTest extends TestCase
             ->withSession(['current_business_id' => $this->retailBusiness->id])
             ->get(route('sales.print.invoice', $sale))
             ->assertOk()
-            ->assertSee('Por Mayor');
+            ->assertSee('Por Mayor')
+            ->assertSee('wholesale-print-tag')
+            ->assertDontSee('#fef3c7');
 
         // 5. Buscador POS y AI Tools exponen wholesale_price para Retail
         $apiSearch = $this->actingAs($this->retailCashier)
@@ -415,18 +418,21 @@ class RetailWholesalePricingTest extends TestCase
         $this->assertSame('wholesale', $qItem->price_type);
         $this->assertEquals(38000.00, (float) $qItem->unit_price);
 
-        // Verificar badge Por Mayor en detalle e impresión de cotización
+        // Verificar badge Por Mayor sobrio en detalle e impresión de cotización
         $this->actingAs($this->retailAdmin)
             ->withSession(['current_business_id' => $this->retailBusiness->id])
             ->get(route('quotations.show', $quotation))
             ->assertOk()
-            ->assertSee('Por Mayor');
+            ->assertSee('<span class="badge bg-light text-dark border ms-1" style="font-size: 0.7rem;">Por Mayor</span>', false)
+            ->assertDontSee('border-warning-subtle ms-1" style="font-size: 0.7rem;">Por Mayor', false);
 
         $this->actingAs($this->retailAdmin)
             ->withSession(['current_business_id' => $this->retailBusiness->id])
             ->get(route('quotations.print', $quotation))
             ->assertOk()
-            ->assertSee('Por Mayor');
+            ->assertSee('Por Mayor')
+            ->assertSee('wholesale-print-tag')
+            ->assertDontSee('#fef3c7');
 
         // Convertir cotización a venta (pagando exactamente $380.000 mayoristas)
         $convertResp = $this->actingAs($this->retailAdmin)
@@ -545,7 +551,9 @@ class RetailWholesalePricingTest extends TestCase
             ->withSession(['current_business_id' => $this->retailBusiness->id])
             ->get(route('sale-returns.print-invoice', $saleReturn))
             ->assertOk()
-            ->assertSee('Por Mayor');
+            ->assertSee('Por Mayor')
+            ->assertSee('wholesale-print-tag')
+            ->assertDontSee('#fef3c7');
     }
 
     public function test_purchase_optionally_updates_wholesale_price_and_excel_import_supports_optional_wholesale_columns_with_backward_compatibility(): void
@@ -603,7 +611,7 @@ class RetailWholesalePricingTest extends TestCase
         $purchaseItem = PurchaseItem::where('product_id', $product->id)->firstOrFail();
         $this->assertEquals(18500.00, (float) $purchaseItem->updated_wholesale_price);
 
-        // 2. Importación Excel con columnas opcionales J (Precio al por Mayor) y K (Cant. Mínima Mayorista)
+        // 2. Importación Excel con NUEVO orden comercial oficial A..K
         $excelNew = $this->createExcelFile('retail_con_mayorista.xlsx', [
             ['PUNTOSTOCK'],
             ['Subtítulo'],
@@ -611,19 +619,19 @@ class RetailWholesalePricingTest extends TestCase
             [
                 'Nombre del Producto *',
                 'Categoría *',
-                'Precio de Venta *',
                 'Precio de Compra / Costo',
+                'Precio de Venta (Al Detal) *',
+                'Precio al por Mayor',
+                'Cant. Mínima Mayorista',
+                'Tarifa IVA (%)',
                 'Stock Inicial *',
                 'Stock Mínimo',
                 'Código / SKU',
                 'Descripción / Notas',
-                'Tarifa IVA (%)',
-                'Precio al por Mayor',
-                'Cant. Mínima Mayorista',
             ],
-            ['Buso Hoodie Cali', 'Ropa', 90000, 48000, 12, 3, 'HOO-001', 'Algodón perchado', '19%', 72000, 6],
-            ['Gorra Clásica', 'Accesorios', 35000, 18000, 10, 2, 'GOR-002', 'Sin mayorista', '0%', '', ''],
-            ['Fila Mayorista Inválida', 'Ropa', 40000, 20000, 5, 1, 'INV-001', 'Mayor > Detal', '19%', 45000, 4],
+            ['Buso Hoodie Cali', 'Ropa', 48000, 90000, 72000, 6, '19%', 12, 3, 'HOO-001', 'Algodón perchado'],
+            ['Gorra Clásica', 'Accesorios', 18000, 35000, '', '', '0%', 10, 2, 'GOR-002', 'Sin mayorista'],
+            ['Fila Mayorista Inválida', 'Ropa', 20000, 40000, 45000, 4, '19%', 5, 1, 'INV-001', 'Mayor > Detal'],
         ]);
 
         $impResp = $this->actingAs($this->retailAdmin)
@@ -640,6 +648,7 @@ class RetailWholesalePricingTest extends TestCase
         $this->assertCount(1, $result['errors']);
 
         $hoodie = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('sku', 'HOO-001')->firstOrFail();
+        $this->assertEquals(48000.00, (float) $hoodie->purchase_price);
         $this->assertEquals(90000.00, (float) $hoodie->sale_price);
         $this->assertEquals(72000.00, (float) $hoodie->wholesale_price);
         $this->assertEquals(6.0, (float) $hoodie->wholesale_min_qty);
@@ -647,6 +656,39 @@ class RetailWholesalePricingTest extends TestCase
         $gorra = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('sku', 'GOR-002')->firstOrFail();
         $this->assertNull($gorra->wholesale_price);
         $this->assertNull($gorra->wholesale_min_qty);
+
+        // 2b. Retrocompatibilidad con formato anterior de 11 columnas (J=Mayor, K=Cant. Min)
+        $excelPrevOrder = $this->createExcelFile('retail_prev_order_11col.xlsx', [
+            ['PUNTOSTOCK'],
+            ['Subtítulo'],
+            [],
+            [
+                'Nombre del Producto *',
+                'Categoría *',
+                'Precio de Venta *',
+                'Precio de Compra / Costo',
+                'Stock Inicial *',
+                'Stock Mínimo',
+                'Código / SKU',
+                'Descripción / Notas',
+                'Tarifa IVA (%)',
+                'Precio al por Mayor',
+                'Cant. Mínima Mayorista',
+            ],
+            ['Chaqueta Denim', 'Ropa', 140000, 75000, 8, 2, 'CHA-001', 'Retrocompatible J/K', '19%', 118000, 4],
+        ]);
+
+        $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $excelPrevOrder,
+                'update_existing' => '1',
+            ])->assertRedirect(route('products.index'));
+
+        $chaqueta = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('sku', 'CHA-001')->firstOrFail();
+        $this->assertEquals(140000.00, (float) $chaqueta->sale_price);
+        $this->assertEquals(118000.00, (float) $chaqueta->wholesale_price);
+        $this->assertEquals(4.0, (float) $chaqueta->wholesale_min_qty);
 
         // 3. Archivo clásico de 9 columnas conserva intactos wholesale_price y wholesale_min_qty al actualizar
         $excelLegacy = $this->createExcelFile('retail_clasica_9col.xlsx', [

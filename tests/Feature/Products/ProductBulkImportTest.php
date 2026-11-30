@@ -1186,11 +1186,11 @@ class ProductBulkImportTest extends TestCase
     }
 
     /**
-     * Test 19: Plantilla Retail incluye columna I (Tarifa IVA %) y el importador mantiene retrocompatibilidad con 8 columnas.
+     * Test 19: Plantilla Retail incluye columna G (Tarifa IVA %) y el importador mantiene retrocompatibilidad con 8 columnas.
      */
     public function test_retail_excel_template_includes_vat_column_and_importer_remains_compatible_with_legacy_8_column_file(): void
     {
-        // 1. Verificar descarga de plantilla Retail real (Columna I4 = Tarifa IVA (%))
+        // 1. Verificar descarga de plantilla Retail real (Columna G4 = Tarifa IVA (%))
         $downloadResponse = $this->actingAs($this->retailAdmin)
             ->withSession(['current_business_id' => $this->retailBusiness->id])
             ->get(route('products.template.download'));
@@ -1202,7 +1202,8 @@ class ProductBulkImportTest extends TestCase
         $readerSpreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($templatePath);
         $catalogSheet = $readerSpreadsheet->getSheetByName('Inventario_Retail');
         $this->assertNotNull($catalogSheet);
-        $this->assertSame('Tarifa IVA (%)', trim((string) $catalogSheet->getCell('I4')->getValue()));
+        $this->assertSame('Tarifa IVA (%)', trim((string) $catalogSheet->getCell('G4')->getValue()));
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST, $catalogSheet->getDataValidation('G5')->getType());
 
         // 2. Importar archivo Retail nuevo de 9 columnas (con Tarifa IVA %)
         $sheetsDataVat = [
@@ -1279,7 +1280,7 @@ class ProductBulkImportTest extends TestCase
         $this->assertNull($termo->tax_rate);
     }
 
-    public function test_retail_template_download_includes_optional_wholesale_columns_j_and_k(): void
+    public function test_retail_template_download_uses_reordered_commercial_columns_a_through_k(): void
     {
         $response = $this->actingAs($this->retailAdmin)
             ->withSession(['current_business_id' => $this->retailBusiness->id])
@@ -1294,10 +1295,38 @@ class ProductBulkImportTest extends TestCase
         $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tempFile);
         $sheet1 = $spreadsheet->getSheetByName('Inventario_Retail');
         $this->assertNotNull($sheet1);
-        $this->assertSame('Nombre del Producto *', $sheet1->getCell('A4')->getValue());
-        $this->assertSame('Tarifa IVA (%)', $sheet1->getCell('I4')->getValue());
-        $this->assertSame('Precio al por Mayor', $sheet1->getCell('J4')->getValue());
-        $this->assertSame('Cant. Mínima Mayorista', $sheet1->getCell('K4')->getValue());
+
+        $expectedHeaders = [
+            'A4' => 'Nombre del Producto *',
+            'B4' => 'Categoría *',
+            'C4' => 'Precio de Compra / Costo',
+            'D4' => 'Precio de Venta (Al Detal) *',
+            'E4' => 'Precio al por Mayor',
+            'F4' => 'Cant. Mínima Mayorista',
+            'G4' => 'Tarifa IVA (%)',
+            'H4' => 'Stock Inicial *',
+            'I4' => 'Stock Mínimo',
+            'J4' => 'Código / SKU',
+            'K4' => 'Descripción / Notas',
+        ];
+        foreach ($expectedHeaders as $cell => $label) {
+            $this->assertSame($label, $sheet1->getCell($cell)->getValue());
+        }
+
+        // Validación IVA en G5 (no en I5) y formato texto '@' para SKU en J5
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST, $sheet1->getDataValidation('G5')->getType());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_NONE, $sheet1->getDataValidation('I5')->getType());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('J5')->getNumberFormat()->getFormatCode());
+
+        // Fila ejemplo coherente
+        $this->assertSame(85000, $sheet1->getCell('C5')->getValue());
+        $this->assertSame(130000, $sheet1->getCell('D5')->getValue());
+        $this->assertSame(115000, $sheet1->getCell('E5')->getValue());
+        $this->assertSame(6, $sheet1->getCell('F5')->getValue());
+        $this->assertSame('19% (General)', $sheet1->getCell('G5')->getValue());
+        $this->assertSame(15, $sheet1->getCell('H5')->getValue());
+        $this->assertSame(3, $sheet1->getCell('I5')->getValue());
+        $this->assertSame('SUP-001', $sheet1->getCell('J5')->getValue());
     }
 }
 

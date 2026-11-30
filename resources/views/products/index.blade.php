@@ -476,7 +476,7 @@
                                     @if($isRestaurant)
                                         Descarga la plantilla oficial para Restaurantes. Incluye la columna <strong>Modalidad</strong> para diferenciar platos de <strong>Carta / Cocina</strong> y artículos de <strong>Mercancía</strong>.
                                     @else
-                                        Descarga la plantilla oficial para Comercio Retail con columnas listas para precios, costos, códigos SKU y existencias de inventario.
+                                        Descarga la plantilla oficial para Comercio Retail con columnas ordenadas para costo, venta al detal, precio al por mayor, tarifa IVA, existencias y código SKU.
                                     @endif
                                 </p>
                                 <a href="{{ route('products.template.download', ['type' => $isRestaurant ? 'restaurant' : 'retail']) }}" 

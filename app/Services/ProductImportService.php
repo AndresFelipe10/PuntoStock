@@ -17,6 +17,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as XlsxWriter;
 
 class ProductImportService
@@ -1124,7 +1125,13 @@ class ProductImportService
             return 'wholesale_price';
         }
 
-        if (str_contains($clean, 'precio de venta') || str_contains($clean, 'precio venta') || $clean === 'pvp' || $clean === 'precio') {
+        if (
+            str_contains($clean, 'precio de venta') ||
+            str_contains($clean, 'precio venta') ||
+            str_contains($clean, 'al detal') ||
+            $clean === 'pvp' ||
+            $clean === 'precio'
+        ) {
             return 'sale_price';
         }
 
@@ -1605,40 +1612,44 @@ class ProductImportService
             $sheet1->setTitle('Inventario_Retail');
 
             $sheet1->setCellValue('A1', 'PUNTOSTOCK — PLANTILLA OFICIAL DE PRODUCTOS E INVENTARIO (COMERCIO RETAIL)');
+            $sheet1->mergeCells('A1:K1');
             $sheet1->getStyle('A1')->getFont()->setSize(16)->setBold(true)->getColor()->setRGB('0F172A');
+            $sheet1->getStyle('A1')->getAlignment()->setVertical(Alignment::VERTICAL_CENTER);
 
             $sheet1->setCellValue('A2', 'Diligencie sus productos a partir de la fila 5. No modifique los encabezados de la fila 4. Los campos con (*) son obligatorios.');
+            $sheet1->mergeCells('A2:K2');
             $sheet1->getStyle('A2')->getFont()->setSize(11)->setItalic(true)->getColor()->setRGB('475569');
+            $sheet1->getStyle('A2')->getAlignment()->setVertical(Alignment::VERTICAL_CENTER);
 
             $headers = [
                 'A4' => 'Nombre del Producto *',
                 'B4' => 'Categoría *',
-                'C4' => 'Precio de Venta *',
-                'D4' => 'Precio de Compra / Costo',
-                'E4' => 'Stock Inicial *',
-                'F4' => 'Stock Mínimo',
-                'G4' => 'Código / SKU',
-                'H4' => 'Descripción / Notas',
-                'I4' => 'Tarifa IVA (%)',
-                'J4' => 'Precio al por Mayor',
-                'K4' => 'Cant. Mínima Mayorista',
+                'C4' => 'Precio de Compra / Costo',
+                'D4' => 'Precio de Venta (Al Detal) *',
+                'E4' => 'Precio al por Mayor',
+                'F4' => 'Cant. Mínima Mayorista',
+                'G4' => 'Tarifa IVA (%)',
+                'H4' => 'Stock Inicial *',
+                'I4' => 'Stock Mínimo',
+                'J4' => 'Código / SKU',
+                'K4' => 'Descripción / Notas',
             ];
             foreach ($headers as $cell => $val) {
                 $sheet1->setCellValue($cell, $val);
             }
 
-            // Ejemplos
+            // Fila de ejemplo representativa
             $sheet1->setCellValue('A5', 'Proteína Whey Gold 2lb');
             $sheet1->setCellValue('B5', 'Suplementos');
-            $sheet1->setCellValue('C5', 130000);
-            $sheet1->setCellValue('D5', 85000);
-            $sheet1->setCellValue('E5', 15);
-            $sheet1->setCellValue('F5', 3);
-            $sheet1->setCellValue('G5', 'SUP-001');
-            $sheet1->setCellValue('H5', 'Sabor Vainilla presentación tarro');
-            $sheet1->setCellValue('I5', '19% (General)');
-            $sheet1->setCellValue('J5', 115000);
-            $sheet1->setCellValue('K5', 6);
+            $sheet1->setCellValue('C5', 85000);
+            $sheet1->setCellValue('D5', 130000);
+            $sheet1->setCellValue('E5', 115000);
+            $sheet1->setCellValue('F5', 6);
+            $sheet1->setCellValue('G5', '19% (General)');
+            $sheet1->setCellValue('H5', 15);
+            $sheet1->setCellValue('I5', 3);
+            $sheet1->setCellValue('J5', 'SUP-001');
+            $sheet1->setCellValue('K5', 'Sabor Vainilla presentación tarro');
 
             $ivaVal = new DataValidation();
             $ivaVal->setType(DataValidation::TYPE_LIST);
@@ -1652,30 +1663,31 @@ class ProductImportService
             $ivaVal->setPromptTitle('Tarifa de IVA (%)');
             $ivaVal->setPrompt('Opcional: elija 19%, 5%, 0% o deje vacío para heredar la tarifa configurada en Mi Negocio.');
             $ivaVal->setFormula1('"Heredar del negocio,19% (General),5% (Reducido),0% (Exento)"');
-            $sheet1->setDataValidation('I5:I500', $ivaVal);
+            $sheet1->setDataValidation('G5:G500', $ivaVal);
 
             $sheet1->getStyle('A4:K4')->applyFromArray($headerStyleNavy);
             $sheet1->getStyle('A4:K5')->applyFromArray($borderStyle);
-            $sheet1->getStyle('C5:D5')->getNumberFormat()->setFormatCode('#,##0');
-            $sheet1->getStyle('J5')->getNumberFormat()->setFormatCode('#,##0');
-            $sheet1->getStyle('E5:F5')->getNumberFormat()->setFormatCode('#,##0.00');
-            $sheet1->getStyle('K5')->getNumberFormat()->setFormatCode('#,##0');
+            $sheet1->getStyle('C5:E500')->getNumberFormat()->setFormatCode('#,##0');
+            $sheet1->getStyle('F5:F500')->getNumberFormat()->setFormatCode('#,##0');
+            $sheet1->getStyle('H5:I500')->getNumberFormat()->setFormatCode('#,##0.00');
+            $sheet1->getStyle('J5:J500')->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
             $sheet1->getRowDimension(1)->setRowHeight(26.0);
+            $sheet1->getRowDimension(2)->setRowHeight(22.0);
             $sheet1->getRowDimension(4)->setRowHeight(36.0);
             $sheet1->freezePane('A5');
 
             $retailWidths = [
                 'A' => 41.7,
-                'B' => 14.0,
-                'C' => 21.1,
-                'D' => 29.4,
-                'E' => 18.7,
-                'F' => 15.3,
-                'G' => 15.3,
-                'H' => 40.0,
-                'I' => 22.0,
-                'J' => 22.5,
-                'K' => 24.5,
+                'B' => 18.0,
+                'C' => 26.0,
+                'D' => 28.0,
+                'E' => 22.0,
+                'F' => 24.5,
+                'G' => 22.0,
+                'H' => 18.7,
+                'I' => 16.0,
+                'J' => 18.0,
+                'K' => 40.0,
             ];
             foreach ($retailWidths as $col => $w) {
                 $sheet1->getColumnDimension($col)->setWidth($w);
@@ -1690,11 +1702,11 @@ class ProductImportService
             $sheet2->setCellValue('A1', 'INSTRUCCIONES DE LLENADO — COMERCIO RETAIL');
             $sheet2->getStyle('A1')->getFont()->setSize(16)->setBold(true)->getColor()->setRGB('0F172A');
 
-            $sheet2->setCellValue('A3', '1. Diligencie Nombre, Categoría, Precio de Venta y Stock Inicial como campos obligatorios.');
-            $sheet2->setCellValue('A4', '2. Si deja el Código / SKU vacío, PuntoStock generará automáticamente un código consecutivo único.');
-            $sheet2->setCellValue('A5', '3. Los precios y existencias deben ser números enteros o decimales sin formatos especiales.');
-            $sheet2->setCellValue('A6', '4. Columna I (Tarifa IVA % - Opcional): Seleccione 19% (General), 5% (Reducido), 0% (Exento) o déjela vacía para heredar la tarifa configurada en Mi Negocio.');
-            $sheet2->setCellValue('A7', '5. Columnas J y K (Opcionales): Ingrese Precio al por Mayor (menor o igual al precio detal) y Cant. Mínima Mayorista (mínimo 2 unidades para aplicación automática en caja).');
+            $sheet2->setCellValue('A3', '1. Diligencie Nombre (Columna A), Categoría (Columna B), Precio de Venta Al Detal (Columna D) y Stock Inicial (Columna H) como campos obligatorios.');
+            $sheet2->setCellValue('A4', '2. Precios y Margen (Columnas C, D, E, F): Ingrese Precio de Compra / Costo (C), Precio de Venta Al Detal (D) y opcionalmente Precio al por Mayor (E, menor o igual a D) con Cant. Mínima Mayorista (F, mínimo 2 unidades para aplicación automática en caja).');
+            $sheet2->setCellValue('A5', '3. Columna G (Tarifa IVA % - Opcional): Seleccione 19% (General), 5% (Reducido), 0% (Exento) o déjela vacía para heredar la tarifa configurada en Mi Negocio.');
+            $sheet2->setCellValue('A6', '4. Existencias y Código SKU (Columnas H, I, J): Indique Stock Inicial (H) y Stock Mínimo (I). Si deja el Código / SKU (J) vacío, PuntoStock generará automáticamente un código consecutivo único.');
+            $sheet2->setCellValue('A7', '5. Columna K (Descripción / Notas - Opcional) y formato: Todos los precios y existencias deben ser números enteros o decimales limpios sin símbolos especiales.');
 
             $sheet2->getRowDimension(1)->setRowHeight(24.6);
             $sheet2->freezePane('A4');

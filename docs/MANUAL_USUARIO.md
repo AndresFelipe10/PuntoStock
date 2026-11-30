@@ -7,14 +7,14 @@
 1. En el sidebar, haz clic en **Ventas** y luego en **Nueva Venta**.
 2. Busca productos por nombre o SKU en la barra de búsqueda — haz clic para agregarlos al carrito.
 3. **Precios al Detal y al por Mayor (solo comercios Retail)**:
-   - Al crear o editar productos en el catálogo (o mediante las columnas opcionales `J` y `K` de la plantilla Excel Retail), puedes definir un **Precio al por Mayor** y opcionalmente una **Cant. Mínima Sugerida** (mínimo `2`).
+   - Al crear o editar productos en el catálogo (o mediante la **plantilla Excel Retail**, ordenada comercialmente de la columna `A` a la `K`: `A` Nombre, `B` Categoría, `C` Precio de Compra / Costo, `D` Precio de Venta (Al Detal), `E` Precio al por Mayor, `F` Cant. Mínima Mayorista, `G` Tarifa IVA, `H` Stock Inicial, `I` Stock Mínimo, `J` Código / SKU y `K` Descripción / Notas), puedes definir un **Precio al por Mayor** y opcionalmente una **Cant. Mínima Sugerida** (mínimo `2`).
    - En **Nueva Venta** y **Nueva Cotización**, usa el selector global **Al Detal / Al por Mayor** para aplicar tarifa mayorista a todos los ítems configurados (los que no tengan tarifa mayorista permanecen con indicador `"Solo detal"`).
    - También puedes alternar individualmente **`Detal` / `Mayor`** en cualquier línea del carrito; si el producto tiene cantidad mínima sugerida (ej. `6`), el sistema aplicará automáticamente tarifa mayorista al alcanzar esa cantidad, respetando cualquier cambio manual que realices.
 4. Ajusta la cantidad de cada producto según la venta real.
 4. **Selección del cliente**:
    - Por defecto está seleccionado el chip **"Consumidor Final — 222222222222"** (conforme a los estándares de la DIAN).
-   - Para asociar un cliente registrado, escribe al menos 3 caracteres de su nombre o documento en el buscador interactivo y selecciónalo de los resultados.
-   - Si el cliente no existe aún, haz clic en el botón **"+"** para abrir el modal de creación rápida, completa los datos y se vinculará automáticamente.
+   - Para asociar un cliente registrado, **haz clic o toca el buscador** para desplegar automáticamente la lista de clientes activos del negocio, o escribe 1 o más caracteres de su nombre, cédula/NIT o teléfono para filtrar en vivo (navegable con flechas/Enter/Esc o pulsación táctil).
+   - Si el cliente no existe aún, haz clic en el botón **"+"** (o en **+ Crear cliente rápido** desde el desplegable) para abrir el modal de creación rápida, completa los datos y se vinculará automáticamente.
    - Para volver a Consumidor Final, haz clic en el botón **"X"** del chip del cliente.
 5. Si aplica un descuento, ingresa el **porcentaje (%)** en el campo "Descuento" — el sistema calcula automáticamente el monto en pesos y lo muestra debajo del campo.
 6. **Métodos de pago y cálculo de vuelto**:
@@ -134,7 +134,7 @@ Si tu negocio tiene habilitado el perfil de **Restaurante**, dispondrás de mód
 
 ### 3. Domicilios y Pedidos Para Llevar
 1. En el menú lateral, accede a **Domicilios**.
-2. **Nuevo Pedido**: Haz clic en **"Nuevo Domicilio / Llevar"** e ingresa el cliente, teléfono, dirección de entrega, observaciones y el valor pactado del **Flete de Domicilio ($)**.
+2. **Nuevo Pedido**: Haz clic en **"Nuevo Domicilio / Llevar"**; puedes hacer clic o enfocar el buscador de clientes para ver la lista desplegable al instante (o filtrar desde 1 carácter / usar el selector complementario), e ingresar cliente, teléfono, dirección de entrega, observaciones y el valor pactado del **Flete de Domicilio ($)**.
 3. **Tablero Kanban de Despacho**: Gestiona las órdenes activas en tres columnas operativas:
    - **En Cocina / Preparación**
    - **En Despacho / Con Repartidor**

@@ -337,6 +337,8 @@
     </div>
 </div>
 
+@include('partials.customer-search-autocomplete-script')
+
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const typeDelivery = document.getElementById('type_delivery');
@@ -865,27 +867,6 @@ document.addEventListener('DOMContentLoaded', function () {
     const selectedCustomerBadge = document.getElementById('selected_customer_badge');
     const selectedCustomerNameLabel = document.getElementById('selected_customer_name_label');
 
-    let searchTimeout = null;
-    let highlightedCustomerIndex = -1;
-
-    function updateCustomerHighlight(items) {
-        items.forEach((item, idx) => {
-            if (idx === highlightedCustomerIndex) {
-                item.classList.add('active', 'bg-primary', 'text-white');
-                item.querySelectorAll('.text-dark, .text-muted').forEach(el => {
-                    el.classList.add('text-white');
-                    el.classList.remove('text-dark', 'text-muted');
-                });
-                item.scrollIntoView({ block: 'nearest' });
-            } else {
-                item.classList.remove('active', 'bg-primary', 'text-white');
-                item.querySelectorAll('.text-white').forEach(el => {
-                    el.classList.remove('text-white');
-                });
-            }
-        });
-    }
-
     // Sincronización del Selector Desplegable Complementario
     if (customerSelectDropdown) {
         customerSelectDropdown.addEventListener('change', function () {
@@ -898,19 +879,27 @@ document.addEventListener('DOMContentLoaded', function () {
                 const address = selectedOpt.dataset.address || '';
 
                 if (customerIdInput) customerIdInput.value = customerId;
-                if (customerNameInput) customerNameInput.value = name;
-                if (deliveryPhoneInput && phone) deliveryPhoneInput.value = phone;
-                if (deliveryAddress && address) deliveryAddress.value = address;
+                if (customerNameInput) {
+                    customerNameInput.value = name;
+                    customerNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                if (deliveryPhoneInput && phone) {
+                    deliveryPhoneInput.value = phone;
+                    deliveryPhoneInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                if (deliveryAddress && address) {
+                    deliveryAddress.value = address;
+                    deliveryAddress.dispatchEvent(new Event('input', { bubbles: true }));
+                }
 
                 if (customerSearchInput) customerSearchInput.value = name;
                 if (selectedCustomerNameLabel) selectedCustomerNameLabel.textContent = name;
                 if (selectedCustomerBadge) selectedCustomerBadge.classList.remove('d-none');
                 if (btnClearCustomer) btnClearCustomer.classList.remove('d-none');
                 if (customerSearchResults) customerSearchResults.classList.add('d-none');
-                highlightedCustomerIndex = -1;
 
                 // Foco al siguiente campo lógico según ergonomía POS
-                if (deliveryAddress && !deliveryAddress.value) {
+                if (deliveryAddress && !deliveryAddress.value && typeDelivery && typeDelivery.checked) {
                     deliveryAddress.focus();
                 } else if (deliveryPhoneInput && !deliveryPhoneInput.value) {
                     deliveryPhoneInput.focus();
@@ -922,197 +911,91 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (selectedCustomerBadge) selectedCustomerBadge.classList.add('d-none');
                 if (btnClearCustomer) btnClearCustomer.classList.add('d-none');
                 if (customerSearchResults) customerSearchResults.classList.add('d-none');
-                highlightedCustomerIndex = -1;
             }
         });
     }
 
-    if (customerSearchInput && customerSearchResults) {
-        customerSearchInput.addEventListener('keydown', function (e) {
-            const items = customerSearchResults.querySelectorAll('button.customer-result-item');
-            const isVisible = !customerSearchResults.classList.contains('d-none') && items.length > 0;
-
-            if (e.key === 'Enter' || e.keyCode === 13) {
-                e.preventDefault(); // Prevenir incondicionalmente el envío del formulario
-                if (isVisible) {
-                    const targetBtn = (highlightedCustomerIndex >= 0 && items[highlightedCustomerIndex])
-                        ? items[highlightedCustomerIndex]
-                        : items[0];
-                    if (targetBtn) {
-                        targetBtn.click();
-                    }
-                } else {
-                    if (deliveryAddress && !deliveryAddress.value) {
-                        deliveryAddress.focus();
-                    } else if (deliveryPhoneInput && !deliveryPhoneInput.value) {
-                        deliveryPhoneInput.focus();
-                    }
+    const customerSearchController = (customerSearchInput && customerSearchResults)
+        ? window.initCustomerSearchAutocomplete({
+            input: customerSearchInput,
+            resultsContainer: customerSearchResults,
+            searchUrl: @json(route('customers.search')),
+            showAddress: true,
+            onSelect: function (cust) {
+                if (customerIdInput) customerIdInput.value = cust.id;
+                if (customerNameInput) {
+                    customerNameInput.value = cust.name || '';
+                    customerNameInput.dispatchEvent(new Event('input', { bubbles: true }));
                 }
-            } else if (e.key === 'ArrowDown' || e.keyCode === 40) {
-                if (isVisible) {
-                    e.preventDefault();
-                    highlightedCustomerIndex = (highlightedCustomerIndex + 1) % items.length;
-                    updateCustomerHighlight(items);
+                if (deliveryPhoneInput && cust.phone) {
+                    deliveryPhoneInput.value = cust.phone;
+                    deliveryPhoneInput.dispatchEvent(new Event('input', { bubbles: true }));
                 }
-            } else if (e.key === 'ArrowUp' || e.keyCode === 38) {
-                if (isVisible) {
-                    e.preventDefault();
-                    highlightedCustomerIndex = (highlightedCustomerIndex - 1 + items.length) % items.length;
-                    updateCustomerHighlight(items);
+                if (deliveryAddress && cust.address) {
+                    deliveryAddress.value = cust.address;
+                    deliveryAddress.dispatchEvent(new Event('input', { bubbles: true }));
                 }
-            } else if (e.key === 'Escape' || e.keyCode === 27) {
-                customerSearchResults.classList.add('d-none');
-                highlightedCustomerIndex = -1;
-            }
-        });
 
-        customerSearchInput.addEventListener('input', function () {
-            clearTimeout(searchTimeout);
-            highlightedCustomerIndex = -1;
-            const query = this.value.trim();
+                if (customerSearchInput) customerSearchInput.value = cust.name || '';
+                if (selectedCustomerNameLabel) selectedCustomerNameLabel.textContent = cust.name || '';
+                if (selectedCustomerBadge) selectedCustomerBadge.classList.remove('d-none');
+                if (btnClearCustomer) btnClearCustomer.classList.remove('d-none');
 
-            if (query.length < 3) {
-                customerSearchResults.innerHTML = '';
-                customerSearchResults.classList.add('d-none');
-                return;
-            }
-
-            searchTimeout = setTimeout(() => {
-                fetch(`{{ route('customers.search') }}?q=${encodeURIComponent(query)}`)
-                    .then(res => res.json())
-                    .then(customers => {
-                        customerSearchResults.innerHTML = '';
-                        highlightedCustomerIndex = -1;
-                        if (!customers || customers.length === 0) {
-                            const emptyDiv = document.createElement('div');
-                            emptyDiv.className = 'list-group-item text-muted small py-2 px-3';
-                            emptyDiv.textContent = 'No se encontraron clientes coincidentes';
-                            customerSearchResults.appendChild(emptyDiv);
-                            customerSearchResults.classList.remove('d-none');
-                            return;
-                        }
-
-                        customers.forEach((cust, idx) => {
-                            const btn = document.createElement('button');
-                            btn.type = 'button';
-                            btn.className = 'list-group-item list-group-item-action py-2 px-3 text-start border-bottom customer-result-item';
-                            btn.dataset.index = idx;
-
-                            const headerDiv = document.createElement('div');
-                            headerDiv.className = 'd-flex justify-content-between align-items-center';
-
-                            const nameStrong = document.createElement('strong');
-                            nameStrong.className = 'text-dark';
-                            nameStrong.textContent = cust.name;
-                            headerDiv.appendChild(nameStrong);
-
-                            const docBadge = document.createElement('span');
-                            docBadge.className = 'badge bg-light text-dark border font-monospace';
-                            docBadge.textContent = cust.document || 'Sin doc';
-                            headerDiv.appendChild(docBadge);
-
-                            btn.appendChild(headerDiv);
-
-                            if (cust.phone || cust.address) {
-                                const detailDiv = document.createElement('div');
-                                detailDiv.className = 'small text-muted mt-1';
-
-                                if (cust.phone) {
-                                    const phoneIcon = document.createElement('i');
-                                    phoneIcon.className = 'bi bi-telephone me-1';
-                                    detailDiv.appendChild(phoneIcon);
-                                    detailDiv.appendChild(document.createTextNode(cust.phone));
-                                }
-
-                                if (cust.phone && cust.address) {
-                                    detailDiv.appendChild(document.createTextNode(' • '));
-                                }
-
-                                if (cust.address) {
-                                    const geoIcon = document.createElement('i');
-                                    geoIcon.className = 'bi bi-geo-alt me-1';
-                                    detailDiv.appendChild(geoIcon);
-                                    detailDiv.appendChild(document.createTextNode(cust.address));
-                                }
-
-                                btn.appendChild(detailDiv);
-                            }
-
-                            btn.addEventListener('mouseenter', function () {
-                                highlightedCustomerIndex = idx;
-                                const items = customerSearchResults.querySelectorAll('button.customer-result-item');
-                                updateCustomerHighlight(items);
-                            });
-
-                            btn.addEventListener('click', function (e) {
-                                e.preventDefault();
-                                e.stopPropagation();
-
-                                if (customerIdInput) customerIdInput.value = cust.id;
-                                if (customerNameInput) customerNameInput.value = cust.name;
-                                if (deliveryPhoneInput && cust.phone) deliveryPhoneInput.value = cust.phone;
-                                if (deliveryAddress && cust.address) deliveryAddress.value = cust.address;
-
-                                if (customerSearchInput) customerSearchInput.value = cust.name;
-                                if (selectedCustomerNameLabel) selectedCustomerNameLabel.textContent = cust.name;
-                                if (selectedCustomerBadge) selectedCustomerBadge.classList.remove('d-none');
-                                if (btnClearCustomer) btnClearCustomer.classList.remove('d-none');
-
-                                // Sincronizar selector desplegable complementario
-                                if (customerSelectDropdown) {
-                                    customerSelectDropdown.value = cust.id;
-                                }
-
-                                customerSearchResults.classList.add('d-none');
-                                highlightedCustomerIndex = -1;
-
-                                // Foco al siguiente campo lógico
-                                if (deliveryAddress && !deliveryAddress.value) {
-                                    deliveryAddress.focus();
-                                } else if (deliveryPhoneInput && !deliveryPhoneInput.value) {
-                                    deliveryPhoneInput.focus();
-                                } else if (deliveryAddress) {
-                                    deliveryAddress.focus();
-                                }
-                            });
-
-                            customerSearchResults.appendChild(btn);
-                        });
-
-                        customerSearchResults.classList.remove('d-none');
-                    })
-                    .catch(() => {
-                        customerSearchResults.classList.add('d-none');
-                    });
-            }, 250);
-        });
-
-        if (btnClearCustomer) {
-            btnClearCustomer.addEventListener('click', function () {
-                if (customerIdInput) customerIdInput.value = '';
-                if (customerNameInput) customerNameInput.value = '';
-                if (deliveryPhoneInput) deliveryPhoneInput.value = '';
-                if (deliveryAddress) deliveryAddress.value = '';
-                if (customerSearchInput) customerSearchInput.value = '';
-
-                // Resetear selector desplegable
                 if (customerSelectDropdown) {
-                    customerSelectDropdown.value = '';
+                    customerSelectDropdown.value = cust.id;
                 }
 
-                if (selectedCustomerBadge) selectedCustomerBadge.classList.add('d-none');
-                btnClearCustomer.classList.add('d-none');
-                customerSearchResults.classList.add('d-none');
-                highlightedCustomerIndex = -1;
-
-                if (customerNameInput) customerNameInput.focus();
-            });
-        }
-
-        document.addEventListener('click', function (e) {
-            if (!customerSearchInput.contains(e.target) && !customerSearchResults.contains(e.target)) {
-                customerSearchResults.classList.add('d-none');
+                if (deliveryAddress && !deliveryAddress.value && typeDelivery && typeDelivery.checked) {
+                    deliveryAddress.focus();
+                } else if (deliveryPhoneInput && !deliveryPhoneInput.value) {
+                    deliveryPhoneInput.focus();
+                } else if (deliveryAddress && typeDelivery && typeDelivery.checked) {
+                    deliveryAddress.focus();
+                }
+            },
+            onEmptySubmit: function () {
+                if (deliveryAddress && !deliveryAddress.value && typeDelivery && typeDelivery.checked) {
+                    deliveryAddress.focus();
+                } else if (deliveryPhoneInput && !deliveryPhoneInput.value) {
+                    deliveryPhoneInput.focus();
+                }
+            },
+            onQuickCreate: function (queryText) {
+                const modalEl = document.getElementById('quickCustomerModal');
+                if (!modalEl || typeof bootstrap === 'undefined') {
+                    return;
+                }
+                const docEl = document.getElementById('quick_customer_document');
+                const nameEl = document.getElementById('quick_customer_name');
+                if (queryText) {
+                    if (/^[0-9-]+$/.test(queryText) && docEl && !docEl.value) {
+                        docEl.value = queryText;
+                    } else if (nameEl && !nameEl.value) {
+                        nameEl.value = queryText;
+                    }
+                }
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
             }
+        })
+        : null;
+
+    if (btnClearCustomer) {
+        btnClearCustomer.addEventListener('click', function () {
+            if (customerIdInput) customerIdInput.value = '';
+            if (customerNameInput) customerNameInput.value = '';
+            if (deliveryPhoneInput) deliveryPhoneInput.value = '';
+            if (deliveryAddress) deliveryAddress.value = '';
+            if (customerSearchInput) customerSearchInput.value = '';
+
+            if (customerSelectDropdown) {
+                customerSelectDropdown.value = '';
+            }
+
+            if (selectedCustomerBadge) selectedCustomerBadge.classList.add('d-none');
+            btnClearCustomer.classList.add('d-none');
+            if (customerSearchController) customerSearchController.close();
+
+            if (customerNameInput) customerNameInput.focus();
         });
     }
 
@@ -1230,7 +1113,8 @@ document.addEventListener('DOMContentLoaded', function () {
                     deliveryAddress.value = data.address || addressVal;
                 }
 
-                // 3. Sincronizar badge y buscador
+                // 3. Sincronizar badge, buscador e invalidar caché de búsqueda
+                if (customerSearchController) customerSearchController.invalidateCache();
                 if (customerSearchInput) customerSearchInput.value = data.name;
                 if (selectedCustomerNameLabel) selectedCustomerNameLabel.textContent = data.name;
                 if (selectedCustomerBadge) selectedCustomerBadge.classList.remove('d-none');

@@ -9,7 +9,7 @@
     'clearBtnId' => 'btn_clear_customer',
     'badgeId' => 'selected_customer_badge',
     'badgeNameId' => 'selected_customer_name_label',
-    'placeholder' => 'Escribe al menos 3 caracteres para buscar clientes registrados...',
+    'placeholder' => 'Buscar o seleccionar cliente (nombre, cédula o teléfono)...',
     'selectPlaceholder' => '-- O selecciona directamente de la lista de clientes --',
     'withQuickButton' => true,
 ])
@@ -44,7 +44,7 @@
                    placeholder="{{ $placeholder }}" 
                    autocomplete="off">
         </div>
-        <div id="{{ $resultsId }}" class="list-group position-absolute w-100 shadow-lg border rounded-3 overflow-auto d-none" style="max-height: 220px; z-index: 1060; top: 100%; left: 0; background: #fff;"></div>
+        <div id="{{ $resultsId }}" class="list-group position-absolute w-100 shadow-lg border rounded-3 overflow-auto d-none customer-search-dropdown" style="max-height: 260px; z-index: 1060; top: 100%; left: 0; background: #fff; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;"></div>
     </div>
 
     <!-- Selector Desplegable Complementario -->

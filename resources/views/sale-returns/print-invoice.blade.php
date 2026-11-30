@@ -32,7 +32,28 @@
         .no-print { text-align: center; margin-bottom: 20px; }
         .no-print button { padding: 10px 26px; font-size: 14px; background: #1B2A49; color: #fff; border: none; border-radius: 8px; cursor: pointer; margin: 0 5px; }
         .no-print button.secondary { background: #6c757d; }
-        @media print { .no-print { display: none !important; } }
+        .wholesale-print-tag {
+            display: inline-block;
+            margin-left: 6px;
+            padding: 1px 6px;
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            text-transform: uppercase;
+            color: #1f2937;
+            background: #f8fafc;
+            border: 1px solid #94a3b8;
+            border-radius: 3px;
+            vertical-align: middle;
+        }
+        @media print {
+            .no-print { display: none !important; }
+            .wholesale-print-tag {
+                color: #000000 !important;
+                border-color: #000000 !important;
+                background: transparent !important;
+            }
+        }
     </style>
 </head>
 <body>
@@ -88,7 +109,7 @@
                         <td>
                             {{ $item->product?->name ?? 'Producto' }}
                             @if ($item->isWholesale())
-                                <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; margin-left:4px;">Por Mayor</span>
+                                <span class="wholesale-print-tag">Por Mayor</span>
                             @endif
                         </td>
                         <td class="text-center">{{ $item->quantity }}</td>
@@ -118,7 +139,7 @@
                             <td>
                                 {{ $ex->product?->name ?? 'Producto' }}
                                 @if ($ex->isWholesale())
-                                    <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; margin-left:4px;">Por Mayor</span>
+                                    <span class="wholesale-print-tag">Por Mayor</span>
                                 @endif
                             </td>
                             <td class="text-center">{{ $ex->quantity }}</td>

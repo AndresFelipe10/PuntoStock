@@ -360,4 +360,100 @@ class CustomerTest extends TestCase
         $showResponse->assertStatus(200);
         $showResponse->assertSee('Sin documento');
     }
+
+    public function test_customer_search_returns_initial_active_list_up_to_20_and_filters_from_1_char(): void
+    {
+        for ($i = 1; $i <= 23; $i++) {
+            Customer::withoutGlobalScopes()->create([
+                'business_id' => $this->businessA->id,
+                'name' => sprintf('Cliente Activo %02d', $i),
+                'document' => sprintf('10000%03d', $i),
+                'phone' => sprintf('310000%04d', $i),
+                'email' => sprintf('cliente%d@test.co', $i),
+                'is_active' => true,
+            ]);
+        }
+
+        Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Consumidor Final',
+            'document' => '222222222222',
+            'identification_number' => '222222222222',
+            'is_active' => true,
+        ]);
+
+        Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Zulema Inactiva',
+            'document' => '99999999',
+            'is_active' => false,
+        ]);
+
+        Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->businessB->id,
+            'name' => 'Cliente Exclusivo B',
+            'document' => '88888888',
+            'is_active' => true,
+        ]);
+
+        // Consulta vacía: devuelve los primeros 20 activos del tenant actual ordenados por nombre
+        $initialResp = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->getJson(route('customers.search'));
+
+        $initialResp->assertOk();
+        $initialData = $initialResp->json();
+        $this->assertCount(20, $initialData);
+        $this->assertSame('Cliente Activo 01', $initialData[0]['name']);
+        $this->assertArrayHasKey('email', $initialData[0]);
+        $initialResp->assertJsonMissing(['document' => '222222222222']);
+        $initialResp->assertJsonMissing(['name' => 'Zulema Inactiva']);
+        $initialResp->assertJsonMissing(['name' => 'Cliente Exclusivo B']);
+
+        // Consulta de 1 carácter: filtra al vuelo por nombre o documento
+        $oneCharResp = $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->getJson(route('customers.search', ['q' => '23']));
+
+        $oneCharResp->assertOk();
+        $oneCharResp->assertJsonCount(1);
+        $oneCharResp->assertJsonFragment(['name' => 'Cliente Activo 23']);
+    }
+
+    public function test_customer_search_autocomplete_views_render_cleanly_for_retail_and_restaurant(): void
+    {
+        $this->businessA->update(['business_type' => 'retail']);
+
+        $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('sales.create'))
+            ->assertOk()
+            ->assertSee('initCustomerSearchAutocomplete')
+            ->assertSee('customer-search-dropdown');
+
+        $this->actingAs($this->adminUser)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->get(route('quotations.create'))
+            ->assertOk()
+            ->assertSee('initCustomerSearchAutocomplete')
+            ->assertSee('customer-search-dropdown');
+
+        $restaurant = Business::create([
+            'name' => 'Restaurante Prueba Autocomplete',
+            'business_type' => 'restaurant',
+        ]);
+        $restaurantAdmin = User::factory()->create();
+        $restaurant->users()->attach($restaurantAdmin->id, [
+            'role_id' => $this->adminRole->id,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($restaurantAdmin)
+            ->withSession(['current_business_id' => $restaurant->id])
+            ->get(route('restaurant.orders.create-delivery'))
+            ->assertOk()
+            ->assertSee('initCustomerSearchAutocomplete')
+            ->assertSee('customer-search-dropdown')
+            ->assertSee('Buscar o seleccionar cliente');
+    }
 }

@@ -124,12 +124,12 @@
                     <div class="position-relative">
                         <div class="input-group input-group-sm">
                             <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
-                            <input type="text" id="q_customer_search" class="form-control" placeholder="Buscar cliente por nombre o documento..." autocomplete="off">
+                            <input type="text" id="q_customer_search" class="form-control" placeholder="Buscar o seleccionar cliente..." autocomplete="off">
                             <button type="button" id="q_clear_customer" class="btn btn-outline-secondary {{ old('customer_id') ? '' : 'd-none' }}" title="Limpiar cliente">
                                 <i class="bi bi-x"></i>
                             </button>
                         </div>
-                        <div id="q_customer_results" class="list-group position-absolute shadow w-100 mt-1 d-none" style="z-index: 1060; max-height: 200px; overflow-y: auto;"></div>
+                        <div id="q_customer_results" class="list-group position-absolute shadow w-100 mt-1 d-none customer-search-dropdown" style="z-index: 1060; max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;"></div>
                     </div>
                     <small class="text-muted d-block mt-1" id="q_selected_customer_label">
                         {{ $selectedCustomer ? ('Seleccionado: ' . $selectedCustomer->name) : 'O escribe los datos del prospecto debajo:' }}
@@ -199,6 +199,8 @@
         </div>
     </div>
 </form>
+
+@include('partials.customer-search-autocomplete-script')
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -538,7 +540,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    // Búsqueda rápida de clientes
+    // Búsqueda rápida de clientes (desplegable automático + caché + teclado)
     const cSearch = document.getElementById('q_customer_search');
     const cResults = document.getElementById('q_customer_results');
     const cIdInput = document.getElementById('q_customer_id');
@@ -547,52 +549,34 @@ document.addEventListener('DOMContentLoaded', function () {
     const cName = document.getElementById('customer_name');
     const cDoc = document.getElementById('customer_document');
     const cPhone = document.getElementById('customer_phone');
-    let cTimer = null;
 
-    if (cSearch) {
-        cSearch.addEventListener('input', function () {
-            clearTimeout(cTimer);
-            const q = this.value.trim();
-            if (q.length < 2) { cResults.classList.add('d-none'); return; }
-            cTimer = setTimeout(() => {
-                fetch(`{{ route('customers.search') }}?q=${encodeURIComponent(q)}`, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-                    .then(r => r.json())
-                    .then(list => {
-                        cResults.innerHTML = '';
-                        if (!Array.isArray(list) || list.length === 0) {
-                            cResults.classList.add('d-none');
-                            return;
-                        }
-                        list.forEach(c => {
-                            const b = document.createElement('button');
-                            b.type = 'button';
-                            b.className = 'list-group-item list-group-item-action py-2 small';
-                            b.innerHTML = `<strong>${esc(c.name)}</strong> <span class="text-muted font-monospace ms-1">${esc(c.document || 'Sin doc')}</span>`;
-                            b.addEventListener('click', () => {
-                                cIdInput.value = c.id;
-                                cName.value = c.name || '';
-                                cDoc.value = c.document || '';
-                                cPhone.value = c.phone || '';
-                                cLabel.textContent = 'Cliente vinculado: ' + c.name;
-                                cClear.classList.remove('d-none');
-                                cResults.classList.add('d-none');
-                                cSearch.value = '';
-                            });
-                            cResults.appendChild(b);
-                        });
-                        cResults.classList.remove('d-none');
-                    });
-            }, 220);
-        });
-    }
+    const qCustomerController = (cSearch && cResults)
+        ? window.initCustomerSearchAutocomplete({
+            input: cSearch,
+            resultsContainer: cResults,
+            searchUrl: @json(route('customers.search')),
+            onSelect: function (c) {
+                cIdInput.value = c.id;
+                cName.value = c.name || '';
+                cDoc.value = c.document || '';
+                cPhone.value = c.phone || '';
+                cLabel.textContent = 'Cliente vinculado: ' + c.name;
+                cClear.classList.remove('d-none');
+                cSearch.value = '';
+            }
+        })
+        : null;
+
     if (cClear) {
         cClear.addEventListener('click', () => {
             cIdInput.value = '';
             cName.value = '';
             cDoc.value = '';
             cPhone.value = '';
+            if (cSearch) cSearch.value = '';
             cLabel.textContent = 'O escribe los datos del prospecto debajo:';
             cClear.classList.add('d-none');
+            if (qCustomerController) qCustomerController.close();
         });
     }
 });

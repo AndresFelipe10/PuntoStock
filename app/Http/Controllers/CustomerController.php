@@ -22,34 +22,47 @@ class CustomerController extends Controller
 
         $q = trim((string) $request->input('q', ''));
 
-        if (mb_strlen($q) < 3) {
-            return response()->json([]);
+        $query = Customer::query()
+            ->where('is_active', true)
+            ->where(function ($sub) {
+                $sub->whereNull('document')
+                    ->orWhere('document', '!=', '222222222222');
+            })
+            ->where(function ($sub) {
+                $sub->whereNull('identification_number')
+                    ->orWhere('identification_number', '!=', '222222222222');
+            });
+
+        if ($q !== '') {
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q);
+
+            $query->where(function ($sub) use ($escaped) {
+                $sub->whereRaw("document LIKE ? ESCAPE '!'", ["%{$escaped}%"])
+                    ->orWhereRaw("identification_number LIKE ? ESCAPE '!'", ["%{$escaped}%"])
+                    ->orWhereRaw("name LIKE ? ESCAPE '!'", ["%{$escaped}%"])
+                    ->orWhereRaw("phone LIKE ? ESCAPE '!'", ["%{$escaped}%"]);
+            })->orderByRaw(
+                "CASE
+                    WHEN document LIKE ? ESCAPE '!' THEN 1
+                    WHEN identification_number LIKE ? ESCAPE '!' THEN 2
+                    WHEN name LIKE ? ESCAPE '!' THEN 3
+                    ELSE 4
+                END",
+                ["{$escaped}%", "{$escaped}%", "{$escaped}%"]
+            );
         }
 
-        $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q);
-
-        $customers = Customer::query()
-            ->where('is_active', true)
-            ->where(function ($query) use ($escaped) {
-                $query->whereRaw("document LIKE ? ESCAPE '!'", ["{$escaped}%"])
-                      ->orWhereRaw("identification_number LIKE ? ESCAPE '!'", ["{$escaped}%"])
-                      ->orWhereRaw("name LIKE ? ESCAPE '!'", ["%{$escaped}%"])
-                      ->orWhereRaw("phone LIKE ? ESCAPE '!'", ["%{$escaped}%"]);
-            })
-            ->orderByRaw("CASE 
-                WHEN document LIKE ? ESCAPE '!' THEN 1 
-                WHEN identification_number LIKE ? ESCAPE '!' THEN 2 
-                ELSE 3 
-            END", ["{$escaped}%", "{$escaped}%"])
+        $customers = $query
             ->orderBy('name')
-            ->limit(10)
-            ->get(['id', 'name', 'document', 'phone', 'address', 'credit_limit'])
+            ->limit(20)
+            ->get(['id', 'name', 'document', 'phone', 'email', 'address', 'credit_limit'])
             ->map(function (Customer $c) {
                 return [
                     'id' => $c->id,
                     'name' => $c->name,
                     'document' => $c->document,
                     'phone' => $c->phone,
+                    'email' => $c->email,
                     'address' => $c->address,
                     'credit_limit' => $c->credit_limit !== null ? (float) $c->credit_limit : null,
                     'active_debt' => $c->activeDebt(),

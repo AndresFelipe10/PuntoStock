@@ -219,6 +219,14 @@ class RestaurantSecurityAuditTest extends TestCase
         ]);
 
         Customer::create([
+            'business_id' => $this->tenantA->id,
+            'name' => 'Juan Sin Simbolo Tenant A',
+            'document' => '7777888999',
+            'phone' => '3007778899',
+            'is_active' => true,
+        ]);
+
+        Customer::create([
             'business_id' => $this->tenantB->id,
             'name' => 'Carlos Mendoza % Tenant B',
             'document' => '4444555666',
@@ -236,11 +244,13 @@ class RestaurantSecurityAuditTest extends TestCase
         $response->assertJsonFragment(['name' => 'Carlos Mendoza % Tenant A']);
         $response->assertJsonMissing(['name' => 'Carlos Mendoza % Tenant B']);
 
-        // Búsqueda con comodines SQL ('%', '_', '!'):
+        // Búsqueda con comodín SQL ('%') de 1 carácter: se escapa literalmente y NO actúa como comodín
         $wildcardResponse = $this->getJson(route('customers.search', ['q' => '%']));
         $wildcardResponse->assertOk();
-        // Menor a 3 caracteres devuelve array vacío
-        $this->assertEquals([], $wildcardResponse->json());
+        $wildcardResponse->assertJsonCount(1);
+        $wildcardResponse->assertJsonFragment(['name' => 'Carlos Mendoza % Tenant A']);
+        $wildcardResponse->assertJsonMissing(['name' => 'Juan Sin Simbolo Tenant A']);
+        $wildcardResponse->assertJsonMissing(['name' => 'Carlos Mendoza % Tenant B']);
 
         $wildcardQueryResponse = $this->getJson(route('customers.search', ['q' => 'Mendoza %']));
         $wildcardQueryResponse->assertOk();

@@ -257,14 +257,14 @@
                             <div class="input-group input-group-sm">
                                 <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
                                 <input type="text" id="customer_search" class="form-control" 
-                                       placeholder="Buscar cliente (Cédula/NIT o nombre)..." 
+                                       placeholder="Buscar o seleccionar cliente..." 
                                        autocomplete="off">
                                 <button type="button" id="btnOpenQuickCustomer" class="btn btn-outline-primary bg-white text-primary d-inline-flex align-items-center justify-content-center px-3 flex-shrink-0 btn-quick-customer-trigger btn-open-quick-customer" data-bs-toggle="modal" data-bs-target="#quickCustomerModal" title="Crear Cliente Rápido" aria-label="Crear Cliente Rápido">
                                     <i class="bi bi-person-plus fs-5" style="line-height: 1;"></i>
                                 </button>
                             </div>
                             {{-- Dropdown de resultados --}}
-                            <div id="customer_search_results" class="list-group position-absolute shadow w-100 mt-1 d-none" style="z-index: 1060; max-height: 220px; overflow-y: auto;"></div>
+                            <div id="customer_search_results" class="list-group position-absolute shadow w-100 mt-1 d-none customer-search-dropdown" style="z-index: 1060; max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;"></div>
                         </div>
                     </div>
 
@@ -464,6 +464,8 @@
         </div>
     </div>
 </div>
+
+@include('partials.customer-search-autocomplete-script')
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -2000,8 +2002,6 @@ document.addEventListener('DOMContentLoaded', function () {
     const defaultCustomerName = @json($defaultCustomerName ?? config('sales.default_customer_name'));
     const defaultCustomerDoc = @json($defaultCustomerDocument ?? config('sales.default_customer_document'));
 
-    let highlightedCustomerIndex = -1;
-
     function selectCustomer(id, name, doc, creditLimit = null, activeDebt = 0) {
         if (id) {
             customerIdInput.value = id;
@@ -2027,7 +2027,6 @@ document.addEventListener('DOMContentLoaded', function () {
         customerSearchInput.value = '';
         customerSearchResults.classList.add('d-none');
         customerSearchResults.innerHTML = '';
-        highlightedCustomerIndex = -1;
 
         updateCreditUiState();
         updatePaymentsFeedback();
@@ -2049,172 +2048,34 @@ document.addEventListener('DOMContentLoaded', function () {
         selectCustomer('', '', '');
     });
 
-    let customerSearchTimeout = null;
-    let activeCustomerAbort = null;
-    const customerSearchCache = new Map();
-
-    function updateCustomerHighlight(items) {
-        items.forEach((item, idx) => {
-            if (idx === highlightedCustomerIndex) {
-                item.classList.add('active', 'bg-primary', 'text-white');
-                item.querySelectorAll('.text-dark, .text-muted').forEach(el => {
-                    el.classList.add('text-white');
-                    el.classList.remove('text-dark', 'text-muted');
-                });
-                item.scrollIntoView({ block: 'nearest' });
-            } else {
-                item.classList.remove('active', 'bg-primary', 'text-white');
-                item.querySelectorAll('.text-white').forEach(el => {
-                    el.classList.remove('text-white');
-                });
+    const customerSearchController = window.initCustomerSearchAutocomplete({
+        input: customerSearchInput,
+        resultsContainer: customerSearchResults,
+        searchUrl: @json(route('customers.search')),
+        onSelect: function (cust) {
+            selectCustomer(cust.id, cust.name, cust.document, cust.credit_limit, cust.active_debt);
+        },
+        onEmptySubmit: function () {
+            const productSearch = document.getElementById('productSearch');
+            if (productSearch) {
+                productSearch.focus();
             }
-        });
-    }
-
-    customerSearchInput.addEventListener('keydown', function(e) {
-        const items = customerSearchResults.querySelectorAll('button.customer-result-item');
-        const isVisible = !customerSearchResults.classList.contains('d-none') && items.length > 0;
-
-        if (e.key === 'Enter' || e.keyCode === 13) {
-            e.preventDefault(); // Evitar incondicionalmente el submit accidental del formulario
-            if (isVisible) {
-                const targetBtn = (highlightedCustomerIndex >= 0 && items[highlightedCustomerIndex])
-                    ? items[highlightedCustomerIndex]
-                    : items[0];
-                if (targetBtn) {
-                    targetBtn.click();
-                }
-            } else {
-                const productSearch = document.getElementById('productSearch');
-                if (productSearch) {
-                    productSearch.focus();
+        },
+        onQuickCreate: function (queryText) {
+            const modalEl = document.getElementById('quickCustomerModal');
+            if (!modalEl || typeof bootstrap === 'undefined') {
+                return;
+            }
+            const docEl = document.getElementById('quick_customer_document');
+            const nameEl = document.getElementById('quick_customer_name');
+            if (queryText) {
+                if (/^[0-9-]+$/.test(queryText) && docEl && !docEl.value) {
+                    docEl.value = queryText;
+                } else if (nameEl && !nameEl.value) {
+                    nameEl.value = queryText;
                 }
             }
-        } else if (e.key === 'ArrowDown' || e.keyCode === 40) {
-            if (isVisible) {
-                e.preventDefault();
-                highlightedCustomerIndex = (highlightedCustomerIndex + 1) % items.length;
-                updateCustomerHighlight(items);
-            }
-        } else if (e.key === 'ArrowUp' || e.keyCode === 38) {
-            if (isVisible) {
-                e.preventDefault();
-                highlightedCustomerIndex = (highlightedCustomerIndex - 1 + items.length) % items.length;
-                updateCustomerHighlight(items);
-            }
-        } else if (e.key === 'Escape' || e.keyCode === 27) {
-            customerSearchResults.classList.add('d-none');
-            highlightedCustomerIndex = -1;
-        }
-    });
-
-    customerSearchInput.addEventListener('input', function() {
-        const query = this.value.trim();
-        clearTimeout(customerSearchTimeout);
-        highlightedCustomerIndex = -1;
-
-        if (query.length < 3) {
-            if (activeCustomerAbort) {
-                activeCustomerAbort.abort();
-                activeCustomerAbort = null;
-            }
-            customerSearchResults.classList.add('d-none');
-            customerSearchResults.innerHTML = '';
-            return;
-        }
-
-        const cacheKey = query.toLowerCase();
-        if (customerSearchCache.has(cacheKey)) {
-            renderCustomerSearchResults(customerSearchCache.get(cacheKey));
-            return;
-        }
-
-        customerSearchTimeout = setTimeout(() => {
-            if (activeCustomerAbort) {
-                activeCustomerAbort.abort();
-            }
-            activeCustomerAbort = new AbortController();
-
-            fetch(`{{ route('customers.search') }}?q=${encodeURIComponent(query)}`, {
-                signal: activeCustomerAbort.signal,
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            })
-            .then(res => res.json())
-            .then(data => {
-                activeCustomerAbort = null;
-                customerSearchCache.set(cacheKey, data);
-                renderCustomerSearchResults(data);
-            })
-            .catch(err => {
-                if (err.name !== 'AbortError') {
-                    activeCustomerAbort = null;
-                    customerSearchResults.classList.add('d-none');
-                }
-            });
-        }, 180);
-    });
-
-    function renderCustomerSearchResults(data) {
-        customerSearchResults.innerHTML = '';
-        highlightedCustomerIndex = -1;
-
-        if (!Array.isArray(data) || data.length === 0) {
-            const emptyItem = document.createElement('div');
-            emptyItem.className = 'list-group-item text-muted small py-2';
-            emptyItem.textContent = 'No se encontraron clientes con ese documento o nombre';
-            customerSearchResults.appendChild(emptyItem);
-        } else {
-            data.forEach((cust, idx) => {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 customer-result-item';
-                btn.dataset.index = idx;
-
-                const infoDiv = document.createElement('div');
-                infoDiv.className = 'text-truncate me-2 text-start';
-
-                const nameSpan = document.createElement('span');
-                nameSpan.className = 'fw-semibold d-block text-truncate text-dark';
-                nameSpan.textContent = cust.name;
-
-                const docSpan = document.createElement('small');
-                docSpan.className = 'text-muted font-monospace';
-                docSpan.textContent = cust.document ? `Doc: ${cust.document}` : '';
-
-                infoDiv.appendChild(nameSpan);
-                infoDiv.appendChild(docSpan);
-
-                btn.appendChild(infoDiv);
-
-                if (cust.phone) {
-                    const phoneSpan = document.createElement('small');
-                    phoneSpan.className = 'badge bg-light text-secondary border';
-                    phoneSpan.textContent = cust.phone;
-                    btn.appendChild(phoneSpan);
-                }
-
-                btn.addEventListener('mouseenter', function() {
-                    highlightedCustomerIndex = idx;
-                    const items = customerSearchResults.querySelectorAll('button.customer-result-item');
-                    updateCustomerHighlight(items);
-                });
-
-                btn.addEventListener('click', function(e) {
-                    e.preventDefault();
-                    selectCustomer(cust.id, cust.name, cust.document, cust.credit_limit, cust.active_debt);
-                });
-
-                customerSearchResults.appendChild(btn);
-            });
-        }
-        customerSearchResults.classList.remove('d-none');
-    }
-
-    // Cerrar resultados al hacer click afuera
-    document.addEventListener('click', function(e) {
-        if (!customerSearchInput.contains(e.target) && !customerSearchResults.contains(e.target)) {
-            customerSearchResults.classList.add('d-none');
-            highlightedCustomerIndex = -1;
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
         }
     });
 
@@ -2279,7 +2140,10 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
 
-            // Éxito: seleccionar el cliente creado
+            // Éxito: seleccionar el cliente creado e invalidar caché del buscador
+            if (customerSearchController) {
+                customerSearchController.invalidateCache();
+            }
             selectCustomer(data.id, data.name, data.document, data.credit_limit, data.active_debt || 0);
 
             // Limpiar inputs del modal

@@ -148,7 +148,7 @@ class BlockBSecurityTest extends TestCase
         $this->assertEquals('1144001888', $dataB[0]['document']);
     }
 
-    public function test_customer_search_requires_minimum_3_characters(): void
+    public function test_customer_search_returns_active_customers_when_empty_and_filters_from_1_char(): void
     {
         Customer::withoutGlobalScopes()->create([
             'business_id' => $this->businessA->id,
@@ -157,15 +157,40 @@ class BlockBSecurityTest extends TestCase
             'is_active' => true,
         ]);
 
-        // 2 caracteres devuelve arreglo vacío
-        $response = $this->actingAs($this->adminA)
+        Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Cliente Inactivo',
+            'document' => '94999999',
+            'is_active' => false,
+        ]);
+
+        Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->businessB->id,
+            'name' => 'Diana Tenant B',
+            'document' => '94000111',
+            'is_active' => true,
+        ]);
+
+        // Consulta vacía devuelve clientes activos del tenant actual (para desplegable instantáneo)
+        $emptyResponse = $this->actingAs($this->adminA)
+            ->withSession(['current_business_id' => $this->businessA->id])
+            ->getJson(route('customers.search', ['q' => '']));
+
+        $emptyResponse->assertStatus(200);
+        $emptyResponse->assertJsonFragment(['name' => 'Diana Marcela']);
+        $emptyResponse->assertJsonMissing(['name' => 'Cliente Inactivo']);
+        $emptyResponse->assertJsonMissing(['name' => 'Diana Tenant B']);
+
+        // 1 y 2 caracteres filtran en vivo respetando aislamiento multi-tenant
+        $response2 = $this->actingAs($this->adminA)
             ->withSession(['current_business_id' => $this->businessA->id])
             ->getJson(route('customers.search', ['q' => '94']));
 
-        $response->assertStatus(200);
-        $this->assertEmpty($response->json());
+        $response2->assertStatus(200);
+        $this->assertCount(1, $response2->json());
+        $this->assertEquals('Diana Marcela', $response2->json()[0]['name']);
 
-        // 3 caracteres devuelve el resultado
+        // 3 caracteres continúa devolviendo el resultado esperado
         $response3 = $this->actingAs($this->adminA)
             ->withSession(['current_business_id' => $this->businessA->id])
             ->getJson(route('customers.search', ['q' => '945']));
