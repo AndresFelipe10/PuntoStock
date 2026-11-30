@@ -38,8 +38,10 @@ class ProductImportService
             : 'Plantilla_Comercio_Retail_PuntoStock.xlsx';
 
         $fullPath = $templatesDir . DIRECTORY_SEPARATOR . $filename;
+        $serviceMtime = @filemtime(__FILE__) ?: 0;
+        $templateMtime = @filemtime($fullPath) ?: 0;
 
-        if (file_exists($fullPath) && filesize($fullPath) > 0) {
+        if (file_exists($fullPath) && filesize($fullPath) > 0 && $templateMtime >= $serviceMtime) {
             return $fullPath;
         }
 

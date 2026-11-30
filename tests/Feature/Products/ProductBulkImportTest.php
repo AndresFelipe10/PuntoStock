@@ -1288,6 +1288,16 @@ class ProductBulkImportTest extends TestCase
 
         $response->assertOk();
         $this->assertStringContainsString('Plantilla_Comercio_Retail_PuntoStock.xlsx', $response->headers->get('content-disposition') ?? '');
+        $cacheControl = strtolower($response->headers->get('cache-control') ?? '');
+        $this->assertStringContainsString('no-store', $cacheControl);
+        $this->assertStringContainsString('no-cache', $cacheControl);
+        $this->assertSame('no-cache', strtolower($response->headers->get('pragma') ?? ''));
+
+        $indexResp = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('products.index'));
+        $indexResp->assertOk()
+            ->assertSee('products/template/download?type=retail&amp;v=', false);
 
         $tempFile = tempnam(sys_get_temp_dir(), 'test_dl_retail_') . '.xlsx';
         file_put_contents($tempFile, $response->getFile()->getContent());

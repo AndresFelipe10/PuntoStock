@@ -247,22 +247,20 @@ class ProductController extends Controller
             $type = 'retail';
         }
 
-        if ($type === 'restaurant') {
-            $filePath = public_path('templates/Plantilla_Restaurante_PuntoStock.xlsx');
-            $fileName = 'Plantilla_Restaurante_PuntoStock.xlsx';
-        } else {
-            $filePath = public_path('templates/Plantilla_Comercio_Retail_PuntoStock.xlsx');
-            $fileName = 'Plantilla_Comercio_Retail_PuntoStock.xlsx';
-        }
+        $fileName = $type === 'restaurant'
+            ? 'Plantilla_Restaurante_PuntoStock.xlsx'
+            : 'Plantilla_Comercio_Retail_PuntoStock.xlsx';
 
-        if (!file_exists($filePath)) {
-            // Llamar al fallback de generación en tiempo de ejecución en caso de testing o CI sin plantillas físicas
-            $importService->ensureTemplateExists($type);
-        }
+        $filePath = $importService->ensureTemplateExists($type);
 
-        return response()->download($filePath, $fileName, [
+        $response = response()->download($filePath, $fileName, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
+        $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        $response->headers->set('Pragma', 'no-cache');
+        $response->headers->set('Expires', '0');
+
+        return $response;
     }
 
     /**

@@ -479,7 +479,15 @@
                                         Descarga la plantilla oficial para Comercio Retail con columnas ordenadas para costo, venta al detal, precio al por mayor, tarifa IVA, existencias y código SKU.
                                     @endif
                                 </p>
-                                <a href="{{ route('products.template.download', ['type' => $isRestaurant ? 'restaurant' : 'retail']) }}" 
+                                @php
+                                    $templateType = $isRestaurant ? 'restaurant' : 'retail';
+                                    $templateFilename = $isRestaurant ? 'Plantilla_Restaurante_PuntoStock.xlsx' : 'Plantilla_Comercio_Retail_PuntoStock.xlsx';
+                                    $templateVersion = max(
+                                        @filemtime(public_path('templates/' . $templateFilename)) ?: 0,
+                                        @filemtime(app_path('Services/ProductImportService.php')) ?: 0
+                                    ) ?: time();
+                                @endphp
+                                <a href="{{ route('products.template.download', ['type' => $templateType, 'v' => $templateVersion]) }}" 
                                    class="btn btn-outline-success btn-sm rounded-pill fw-semibold d-inline-flex align-items-center gap-2"
                                    data-no-disable="true">
                                     <i class="bi bi-download"></i>
