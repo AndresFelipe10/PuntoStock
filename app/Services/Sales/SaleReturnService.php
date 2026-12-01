@@ -6,6 +6,7 @@ use App\Exceptions\Sales\InvalidSaleItemException;
 use App\Exceptions\Sales\InvalidSalePaymentException;
 use App\Models\Business;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\Sale;
 use App\Models\SaleDetail;
 use App\Models\SaleReturn;
@@ -215,6 +216,13 @@ class SaleReturnService
                 $rawExchange = $data['exchange_items'] ?? [];
                 $isVatResponsible = $business->isVatResponsible();
                 $taxIncluded = $isVatResponsible ? (bool) ($business->tax_included ?? true) : true;
+                $allowVariants = $business->isRetail();
+
+                [$exProductsMap, $exVariantsMap] = ProductVariant::loadTransactionMaps(
+                    $rawExchange,
+                    $lockedSale->business_id,
+                    lockForUpdate: true
+                );
 
                 foreach ($rawExchange as $exInput) {
                     $prodId = (int) ($exInput['product_id'] ?? 0);
@@ -223,13 +231,22 @@ class SaleReturnService
                         continue;
                     }
 
-                    $newProd = Product::withoutGlobalScopes()
-                        ->where('business_id', $lockedSale->business_id)
-                        ->lockForUpdate()
-                        ->find($prodId);
+                    $newProd = $exProductsMap->get($prodId);
 
                     if (! $newProd || $newProd->isRawMaterial()) {
                         throw new InvalidSaleItemException('Uno de los productos seleccionados para el cambio no existe o no es vendible.');
+                    }
+
+                    try {
+                        $exVariant = ProductVariant::resolveActiveForLineItem(
+                            $newProd,
+                            $exInput['product_variant_id'] ?? null,
+                            $lockedSale->business_id,
+                            $allowVariants,
+                            $exVariantsMap
+                        );
+                    } catch (\InvalidArgumentException $e) {
+                        throw new InvalidSaleItemException($e->getMessage(), previous: $e);
                     }
 
                     $priceType = strtolower(trim((string) ($exInput['price_type'] ?? 'retail'))) ?: 'retail';
@@ -263,6 +280,7 @@ class SaleReturnService
 
                     $resolvedExchangeItems[] = [
                         'product' => $newProd,
+                        'variant' => $exVariant,
                         'quantity' => $qty,
                         'unit_price' => $unitPrice,
                         'price_type' => $priceType,
@@ -491,6 +509,8 @@ class SaleReturnService
                     'sale_return_id' => $saleReturn->id,
                     'sale_detail_id' => $rItem['detail']->id,
                     'product_id' => $rItem['product']->id,
+                    'product_variant_id' => $rItem['detail']->product_variant_id,
+                    'variant_label' => $rItem['detail']->display_variant_label,
                     'quantity' => $rItem['quantity'],
                     'unit_price' => $rItem['unit_price'],
                     'price_type' => $rItem['price_type'],
@@ -507,7 +527,8 @@ class SaleReturnService
                         quantityToRestore: $rItem['quantity'],
                         reason: "Devolución {$returnNumber} (Factura {$lockedSale->invoice_number})",
                         userId: $userId,
-                        saleId: $lockedSale->id
+                        saleId: $lockedSale->id,
+                        variantId: $rItem['detail']->product_variant_id
                     );
                 }
             }
@@ -516,6 +537,8 @@ class SaleReturnService
                 SaleReturnExchangeItem::create([
                     'sale_return_id' => $saleReturn->id,
                     'product_id' => $exItem['product']->id,
+                    'product_variant_id' => $exItem['variant']?->id,
+                    'variant_label' => $exItem['variant']?->size_label,
                     'quantity' => $exItem['quantity'],
                     'unit_price' => $exItem['unit_price'],
                     'price_type' => $exItem['price_type'],
@@ -531,11 +554,12 @@ class SaleReturnService
                     quantitySold: $exItem['quantity'],
                     reason: "Cambio {$returnNumber} (Factura {$lockedSale->invoice_number})",
                     userId: $userId,
-                    saleId: $lockedSale->id
+                    saleId: $lockedSale->id,
+                    variantId: $exItem['variant']?->id
                 );
             }
 
-            return $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product', 'payments']);
+            return $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'items.variant', 'exchangeItems.product', 'exchangeItems.variant', 'payments']);
         });
     }
 

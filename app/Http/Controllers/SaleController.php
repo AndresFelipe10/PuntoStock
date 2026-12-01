@@ -95,7 +95,7 @@ class SaleController extends Controller
                 $q->whereNull('product_type')
                   ->orWhere('product_type', '!=', 'raw_material');
             })
-            ->with(['recipeItems.ingredient'])
+            ->with(['recipeItems.ingredient', 'activeVariants'])
             ->orderBy('name')
             ->get();
 
@@ -104,6 +104,17 @@ class SaleController extends Controller
         $isRetail = $business ? $business->isRetail() : true;
         $catalogProducts = $products->map(function ($p) use ($business, $isRetail) {
             $insufficient = $p->getInsufficientRecipeIngredients(1);
+            $hasVariants = $isRetail && $p->isStandard() && (bool) $p->has_variants;
+            $variants = $hasVariants
+                ? $p->activeVariants->map(fn ($v) => [
+                    'id' => $v->id,
+                    'size_label' => $v->size_label,
+                    'sku' => $v->sku,
+                    'stock' => (float) $v->stock,
+                    'min_stock' => (float) $v->min_stock,
+                    'is_active' => (bool) $v->is_active,
+                ])->values()->all()
+                : [];
             return [
                 'id' => $p->id,
                 'name' => $p->name,
@@ -118,6 +129,8 @@ class SaleController extends Controller
                 'available_stock' => (float) ($p->available_stock ?? $p->stock),
                 'product_type' => $p->product_type,
                 'is_standard' => $p->isStandard(),
+                'has_variants' => $hasVariants,
+                'variants' => $variants,
                 'recipe_warning' => !empty($insufficient),
                 'insufficient_ingredients' => $insufficient,
             ];
@@ -188,13 +201,16 @@ class SaleController extends Controller
 
         $sale->load([
             'details.product',
+            'details.variant',
             'customer',
             'user',
             'payments',
             'creditPayments.user',
             'creditPayments.lines',
             'returns.items.product',
+            'returns.items.variant',
             'returns.exchangeItems.product',
+            'returns.exchangeItems.variant',
             'returns.payments',
             'returns.user',
             'restaurantOrder',
@@ -219,7 +235,7 @@ class SaleController extends Controller
         Gate::authorize('view', $sale);
         abort_if($sale->business_id !== (int) session('current_business_id'), 403);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'creditPayments.lines', 'restaurantOrder', 'business']);
+        $sale->load(['details.product', 'details.variant', 'customer', 'user', 'payments', 'creditPayments.user', 'creditPayments.lines', 'restaurantOrder', 'business']);
         $business = Business::findOrFail(session('current_business_id'));
 
         return view('sales.print-invoice', [
@@ -236,7 +252,7 @@ class SaleController extends Controller
         Gate::authorize('view', $sale);
         abort_if($sale->business_id !== (int) session('current_business_id'), 403);
 
-        $sale->load(['details.product', 'customer', 'user', 'payments', 'creditPayments.user', 'creditPayments.lines', 'restaurantOrder', 'business']);
+        $sale->load(['details.product', 'details.variant', 'customer', 'user', 'payments', 'creditPayments.user', 'creditPayments.lines', 'restaurantOrder', 'business']);
         $business = Business::findOrFail(session('current_business_id'));
 
         return view('sales.print-receipt', [

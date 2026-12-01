@@ -96,24 +96,39 @@ class QuotationController extends Controller
                 $q->whereNull('product_type')
                     ->orWhere('product_type', '!=', 'raw_material');
             })
+            ->with(['activeVariants'])
             ->orderBy('name')
             ->get();
 
         $isRetail = $business ? $business->isRetail() : true;
-        $catalogProducts = $products->map(fn ($p) => [
-            'id' => $p->id,
-            'name' => $p->name,
-            'sku' => $p->sku,
-            'sale_price' => (float) $p->sale_price,
-            'price' => (float) $p->sale_price,
-            'wholesale_price' => ($isRetail && $p->isStandard() && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null,
-            'wholesale_min_qty' => ($isRetail && $p->isStandard() && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
-            'tax_rate' => $p->tax_rate !== null ? (float) $p->tax_rate : null,
-            'effective_tax_rate' => $p->effectiveTaxRate($business),
-            'stock' => (float) $p->stock,
-            'product_type' => $p->product_type ?? 'standard',
-            'is_standard' => $p->isStandard(),
-        ])->values();
+        $catalogProducts = $products->map(function ($p) use ($business, $isRetail) {
+            $hasVariants = $isRetail && $p->isStandard() && (bool) $p->has_variants;
+
+            return [
+                'id' => $p->id,
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'sale_price' => (float) $p->sale_price,
+                'price' => (float) $p->sale_price,
+                'wholesale_price' => ($isRetail && $p->isStandard() && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null,
+                'wholesale_min_qty' => ($isRetail && $p->isStandard() && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
+                'tax_rate' => $p->tax_rate !== null ? (float) $p->tax_rate : null,
+                'effective_tax_rate' => $p->effectiveTaxRate($business),
+                'stock' => (float) $p->stock,
+                'product_type' => $p->product_type ?? 'standard',
+                'is_standard' => $p->isStandard(),
+                'has_variants' => $hasVariants,
+                'variants' => $hasVariants
+                    ? $p->activeVariants->map(fn ($v) => [
+                        'id' => $v->id,
+                        'size_label' => $v->size_label,
+                        'sku' => $v->sku,
+                        'stock' => (float) $v->stock,
+                        'min_stock' => (float) $v->min_stock,
+                    ])->values()->all()
+                    : [],
+            ];
+        })->values();
 
         $selectedCustomer = old('customer_id') ? Customer::find(old('customer_id')) : null;
 
@@ -152,18 +167,29 @@ class QuotationController extends Controller
     {
         Gate::authorize('view', $quotation);
 
-        $quotation->load(['items.product', 'customer', 'user', 'convertedSale', 'business']);
+        $quotation->load(['items.product', 'items.variant', 'customer', 'user', 'convertedSale', 'business']);
         $business = $quotation->business ?? app(TenantManager::class)->get();
 
         $waMessage = $this->quotationService->buildWhatsAppMessage($quotation, $business);
         $waUrl = $quotation->whatsappShareUrl($waMessage);
 
-        // Verificación informativa de stock actual para alertar antes de convertir
+        // Verificación informativa de stock actual para alertar antes de convertir (talla específica o producto)
         $stockAlerts = [];
         foreach ($quotation->items as $item) {
             $prod = $item->product;
             if (! $prod || ! $prod->is_active) {
                 $stockAlerts[] = "{$item->product_name}: producto inactivo o no disponible.";
+            } elseif ($item->product_variant_id !== null) {
+                $variant = $item->variant;
+                $sizeLabel = $item->display_variant_label ?: $variant?->size_label ?: '';
+                $labelPrefix = $sizeLabel !== '' ? "{$item->product_name} (Talla {$sizeLabel})" : $item->product_name;
+                if (! $variant || ! $variant->is_active) {
+                    $stockAlerts[] = "{$labelPrefix}: talla inactiva o no disponible.";
+                } elseif ((float) $variant->stock < (float) $item->quantity) {
+                    $availFmt = Product::formatQuantityValue($variant->stock);
+                    $qtyFmt = Product::formatQuantityValue($item->quantity);
+                    $stockAlerts[] = "{$labelPrefix}: stock actual ({$availFmt}) menor al cotizado ({$qtyFmt}).";
+                }
             } elseif ($prod->isStandard() && (float) $prod->stock < (float) $item->quantity) {
                 $stockAlerts[] = "{$item->product_name}: stock actual ({$prod->stock}) menor al cotizado ({$item->quantity}).";
             }
@@ -187,7 +213,7 @@ class QuotationController extends Controller
     {
         Gate::authorize('view', $quotation);
 
-        $quotation->load(['items.product', 'customer', 'user', 'business']);
+        $quotation->load(['items.product', 'items.variant', 'customer', 'user', 'business']);
         $business = $quotation->business ?? Business::findOrFail(session('current_business_id'));
 
         return view('quotations.print', [

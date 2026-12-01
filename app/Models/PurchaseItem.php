@@ -2,19 +2,22 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasProductVariant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PurchaseItem extends Model
 {
-    use HasFactory;
+    use HasFactory, HasProductVariant;
 
     protected $table = 'purchase_items';
 
     protected $fillable = [
         'purchase_id',
         'product_id',
+        'product_variant_id',
+        'variant_label',
         'product_name',
         'product_sku',
         'base_unit',

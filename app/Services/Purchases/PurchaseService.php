@@ -6,6 +6,7 @@ use App\Exceptions\Purchases\InvalidPurchaseException;
 use App\Models\Business;
 use App\Models\InventoryMovement;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
 use App\Models\PurchasePayment;
@@ -135,12 +136,15 @@ class PurchaseService
             $taxIva = 0.0;
             $total = 0.0;
 
+            [$lockedProducts, $lockedVariants] = ProductVariant::loadTransactionMaps(
+                $rawItems,
+                $tenantId,
+                lockForUpdate: true
+            );
+
             foreach ($rawItems as $rawItem) {
                 $productId = (int) ($rawItem['product_id'] ?? 0);
-                $lockedProduct = Product::withoutGlobalScopes()
-                    ->where('business_id', $tenantId)
-                    ->lockForUpdate()
-                    ->find($productId);
+                $lockedProduct = $lockedProducts->get($productId);
 
                 if (! $lockedProduct) {
                     throw new InvalidPurchaseException('Uno de los productos seleccionados no existe en este negocio.');
@@ -150,6 +154,18 @@ class PurchaseService
                     throw new InvalidPurchaseException(
                         "El producto '{$lockedProduct->name}' es un plato preparado; debes comprar sus insumos o mercancía directa."
                     );
+                }
+
+                try {
+                    $variant = ProductVariant::resolveActiveForLineItem(
+                        $lockedProduct,
+                        $rawItem['product_variant_id'] ?? null,
+                        $tenantId,
+                        ! $isRestaurant,
+                        $lockedVariants
+                    );
+                } catch (\InvalidArgumentException $e) {
+                    throw new InvalidPurchaseException($e->getMessage(), previous: $e);
                 }
 
                 $quantity = round((float) ($rawItem['quantity'] ?? 0), 3);
@@ -198,6 +214,7 @@ class PurchaseService
 
                 $preparedItems[] = [
                     'product' => $lockedProduct,
+                    'variant' => $variant,
                     'quantity' => $quantity,
                     'unit_cost' => $unitCost,
                     'tax_rate' => round($taxRate, 2),
@@ -276,10 +293,13 @@ class PurchaseService
                 'notes' => $notes,
             ]);
 
-            // Aplicar costos + Kardex por producto
+            // Aplicar costos + Kardex por producto/variante
             foreach ($preparedItems as $itemData) {
                 /** @var Product $product */
                 $product = $itemData['product'];
+                /** @var ?ProductVariant $variant */
+                $variant = $itemData['variant'] ?? null;
+                $product->refresh();
                 $oldStock = max(0.0, (float) ($product->stock ?? 0));
                 $oldUnitCost = max(0.0, $product->getBaseUnitCost());
                 $previousCostPrice = $product->cost_price !== null
@@ -307,7 +327,8 @@ class PurchaseService
                     reason: "Compra a proveedor {$purchaseNumber}",
                     userId: $user->id,
                     saleId: null,
-                    purchaseId: $purchase->id
+                    purchaseId: $purchase->id,
+                    variantId: $variant?->id
                 );
 
                 // 2. Actualizar costos y precio de venta opcional tras mover stock
@@ -352,8 +373,10 @@ class PurchaseService
                 PurchaseItem::create([
                     'purchase_id' => $purchase->id,
                     'product_id' => $product->id,
+                    'product_variant_id' => $variant?->id,
+                    'variant_label' => $variant?->size_label,
                     'product_name' => $product->name,
-                    'product_sku' => $product->sku,
+                    'product_sku' => $variant?->sku ?? $product->sku,
                     'base_unit' => $product->base_unit ?? 'unit',
                     'quantity' => $quantity,
                     'unit_cost' => $unitCost,
@@ -542,30 +565,62 @@ class PurchaseService
 
             $lockedPurchase->load('items');
 
-            // Validar primero que todos los productos tengan stock disponible suficiente para reversar la entrada
-            $lockedProducts = [];
+            // Validar primero que todos los productos/variantes tengan stock disponible suficiente para reversar la entrada
+            $purchaseItemRefs = $lockedPurchase->items->map(fn (PurchaseItem $it) => [
+                'product_id' => $it->product_id,
+                'product_variant_id' => $it->product_variant_id,
+            ])->all();
+
+            [$lockedProducts, $lockedVariants] = ProductVariant::loadTransactionMaps(
+                $purchaseItemRefs,
+                $lockedPurchase->business_id,
+                lockForUpdate: true
+            );
+
+            $remainingVariantStock = [];
+            $remainingProductStock = [];
+            $stockBeforeByProduct = [];
+
             foreach ($lockedPurchase->items as $item) {
-                $lockedProduct = Product::withoutGlobalScopes()
-                    ->where('business_id', $lockedPurchase->business_id)
-                    ->lockForUpdate()
-                    ->findOrFail($item->product_id);
-
-                $currentStock = (float) ($lockedProduct->stock ?? 0);
-                $needed = (float) $item->quantity;
-
-                if ($currentStock < $needed) {
-                    $unit = $lockedProduct->unitAbbreviation();
-                    throw new InvalidPurchaseException(
-                        "No se puede anular la compra {$lockedPurchase->purchase_number}: el producto '{$lockedProduct->name}' solo tiene {$currentStock} {$unit} en stock actual y se requieren {$needed} {$unit} para reversar el ingreso."
-                    );
+                $lockedProduct = $lockedProducts->get($item->product_id);
+                if (! $lockedProduct) {
+                    throw new InvalidPurchaseException("No se encontró el producto '{$item->product_name}' asociado a esta compra.");
                 }
 
-                $lockedProducts[$item->id] = $lockedProduct;
+                $stockBeforeByProduct[$lockedProduct->id] ??= (float) ($lockedProduct->stock ?? 0);
+                $needed = (float) $item->quantity;
+                $unit = $lockedProduct->unitAbbreviation();
+
+                if ($item->product_variant_id !== null) {
+                    $lockedVariant = $lockedVariants->get($item->product_variant_id);
+                    if (! $lockedVariant) {
+                        throw new InvalidPurchaseException(
+                            "No se puede anular la compra {$lockedPurchase->purchase_number}: la talla asociada a '{$lockedProduct->name}' ya no existe."
+                        );
+                    }
+
+                    $currentVariantStock = $remainingVariantStock[$lockedVariant->id] ?? (float) $lockedVariant->stock;
+                    if ($currentVariantStock < $needed) {
+                        throw new InvalidPurchaseException(
+                            "No se puede anular la compra {$lockedPurchase->purchase_number}: la talla {$lockedVariant->size_label} de '{$lockedProduct->name}' solo tiene {$currentVariantStock} {$unit} en stock actual y se requieren {$needed} {$unit} para reversar el ingreso."
+                        );
+                    }
+
+                    $remainingVariantStock[$lockedVariant->id] = round($currentVariantStock - $needed, 3);
+                } else {
+                    $currentStock = $remainingProductStock[$lockedProduct->id] ?? (float) ($lockedProduct->stock ?? 0);
+                    if ($currentStock < $needed) {
+                        throw new InvalidPurchaseException(
+                            "No se puede anular la compra {$lockedPurchase->purchase_number}: el producto '{$lockedProduct->name}' solo tiene {$currentStock} {$unit} en stock actual y se requieren {$needed} {$unit} para reversar el ingreso."
+                        );
+                    }
+
+                    $remainingProductStock[$lockedProduct->id] = round($currentStock - $needed, 3);
+                }
             }
 
             foreach ($lockedPurchase->items as $item) {
-                $lockedProduct = $lockedProducts[$item->id];
-                $stockBeforeReversal = (float) ($lockedProduct->stock ?? 0);
+                $lockedProduct = $lockedProducts->get($item->product_id);
 
                 $this->inventoryService->registerMovement(
                     product: $lockedProduct,
@@ -574,13 +629,25 @@ class PurchaseService
                     reason: "Anulación de compra {$lockedPurchase->purchase_number}",
                     userId: $user->id,
                     saleId: null,
-                    purchaseId: $lockedPurchase->id
+                    purchaseId: $lockedPurchase->id,
+                    variantId: $item->product_variant_id
                 );
+            }
 
-                $lockedProduct->refresh();
-                $stockAfterReversal = max(0.0, round($stockBeforeReversal - (float) $item->quantity, 3));
+            if ($lockedPurchase->cost_update_mode !== 'keep_current') {
+                foreach ($lockedPurchase->items->groupBy('product_id') as $productId => $groupItems) {
+                    $lockedProduct = $lockedProducts->get((int) $productId);
+                    if (! $lockedProduct) {
+                        continue;
+                    }
 
-                if ($lockedPurchase->cost_update_mode !== 'keep_current') {
+                    $lockedProduct->refresh();
+                    $stockBeforeReversal = $stockBeforeByProduct[$lockedProduct->id] ?? 0.0;
+                    $totalReversedQty = (float) $groupItems->sum(fn ($it) => (float) $it->quantity);
+                    $totalReversedValue = (float) $groupItems->sum(fn ($it) => (float) $it->quantity * (float) $it->unit_cost);
+                    $stockAfterReversal = max(0.0, round($stockBeforeReversal - $totalReversedQty, 3));
+                    $firstItem = $groupItems->sortBy('id')->first();
+
                     $hasNewerCostPurchase = Purchase::withoutGlobalScopes()
                         ->where('business_id', $lockedPurchase->business_id)
                         ->where('status', 'completed')
@@ -599,26 +666,15 @@ class PurchaseService
                         ->exists();
 
                     if (! $hasNewerCostPurchase) {
-                        if ($item->previous_cost_price !== null) {
-                            $restoredCostPrice = round((float) $item->previous_cost_price, 2);
-                            if ($lockedProduct->isRawMaterial()) {
-                                $refQty = max(1.0, (float) ($lockedProduct->cost_reference_qty ?? 1));
-                                $lockedProduct->cost_price = $restoredCostPrice;
-                                $lockedProduct->cost_per_unit = round($restoredCostPrice / $refQty, 6);
-                            } else {
-                                $lockedProduct->cost_price = $restoredCostPrice;
-                                if ($lockedProduct->cost_per_unit !== null) {
-                                    $lockedProduct->cost_per_unit = $restoredCostPrice;
-                                }
-                            }
-                            $lockedProduct->save();
+                        if ($firstItem && $firstItem->previous_cost_price !== null) {
+                            $this->restoreProductCostPrice($lockedProduct, round((float) $firstItem->previous_cost_price, 2));
                         }
                     } elseif ($lockedPurchase->cost_update_mode === 'weighted_average') {
                         if ($stockAfterReversal > 0) {
                             if ($lockedProduct->isRawMaterial()) {
                                 $currentCpu = (float) $lockedProduct->getBaseUnitCost();
                                 $reversedCpu = max(0.0, round(
-                                    (($stockBeforeReversal * $currentCpu) - ((float) $item->quantity * (float) $item->unit_cost)) / $stockAfterReversal,
+                                    (($stockBeforeReversal * $currentCpu) - $totalReversedValue) / $stockAfterReversal,
                                     6
                                 ));
                                 $refQty = max(1.0, (float) ($lockedProduct->cost_reference_qty ?? 1));
@@ -627,7 +683,7 @@ class PurchaseService
                             } else {
                                 $currentCost = (float) ($lockedProduct->cost_price ?? 0);
                                 $reversedCost = max(0.0, round(
-                                    (($stockBeforeReversal * $currentCost) - ((float) $item->quantity * (float) $item->unit_cost)) / $stockAfterReversal,
+                                    (($stockBeforeReversal * $currentCost) - $totalReversedValue) / $stockAfterReversal,
                                     2
                                 ));
                                 $lockedProduct->cost_price = $reversedCost;
@@ -636,19 +692,8 @@ class PurchaseService
                                 }
                             }
                             $lockedProduct->save();
-                        } elseif ($item->previous_cost_price !== null) {
-                            $restoredCostPrice = round((float) $item->previous_cost_price, 2);
-                            if ($lockedProduct->isRawMaterial()) {
-                                $refQty = max(1.0, (float) ($lockedProduct->cost_reference_qty ?? 1));
-                                $lockedProduct->cost_price = $restoredCostPrice;
-                                $lockedProduct->cost_per_unit = round($restoredCostPrice / $refQty, 6);
-                            } else {
-                                $lockedProduct->cost_price = $restoredCostPrice;
-                                if ($lockedProduct->cost_per_unit !== null) {
-                                    $lockedProduct->cost_per_unit = $restoredCostPrice;
-                                }
-                            }
-                            $lockedProduct->save();
+                        } elseif ($firstItem && $firstItem->previous_cost_price !== null) {
+                            $this->restoreProductCostPrice($lockedProduct, round((float) $firstItem->previous_cost_price, 2));
                         }
                     }
                 }
@@ -661,8 +706,26 @@ class PurchaseService
                 'payment_status' => 'pending',
             ]);
 
-            return $lockedPurchase->load(['supplier', 'user', 'items.product', 'payments.lines']);
+            return $lockedPurchase->load(['supplier', 'user', 'items.product', 'items.variant', 'payments.lines']);
         });
+    }
+
+    /**
+     * Restaura el costo anterior sobre el producto (retail o materia prima).
+     */
+    protected function restoreProductCostPrice(Product $product, float $restoredCostPrice): void
+    {
+        if ($product->isRawMaterial()) {
+            $refQty = max(1.0, (float) ($product->cost_reference_qty ?? 1));
+            $product->cost_price = $restoredCostPrice;
+            $product->cost_per_unit = round($restoredCostPrice / $refQty, 6);
+        } else {
+            $product->cost_price = $restoredCostPrice;
+            if ($product->cost_per_unit !== null) {
+                $product->cost_per_unit = $restoredCostPrice;
+            }
+        }
+        $product->save();
     }
 
     /**

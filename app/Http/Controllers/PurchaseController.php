@@ -143,10 +143,23 @@ class PurchaseController extends Controller
                     $q->orWhere('product_type', 'raw_material');
                 }
             })
+            ->with(['activeVariants'])
             ->orderBy('name')
             ->limit(25)
             ->get()
             ->map(function (Product $p) use ($business, $isRetail) {
+                $hasVariants = $isRetail && $p->isStandard() && (bool) $p->has_variants;
+                $variants = $hasVariants
+                    ? $p->activeVariants->map(fn ($v) => [
+                        'id' => $v->id,
+                        'size_label' => $v->size_label,
+                        'sku' => $v->sku,
+                        'stock' => (float) $v->stock,
+                        'min_stock' => (float) $v->min_stock,
+                        'is_active' => (bool) $v->is_active,
+                    ])->values()->all()
+                    : [];
+
                 return [
                     'id' => $p->id,
                     'name' => $p->name,
@@ -165,6 +178,8 @@ class PurchaseController extends Controller
                     'wholesale_min_qty' => ($isRetail && ! $p->isRawMaterial() && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
                     'tax_rate' => $p->tax_rate !== null ? (float) $p->tax_rate : $p->effectiveTaxRate($business),
                     'effective_tax_rate' => $p->effectiveTaxRate($business),
+                    'has_variants' => $hasVariants,
+                    'variants' => $variants,
                 ];
             })
             ->values();
@@ -231,11 +246,13 @@ class PurchaseController extends Controller
             'supplier',
             'user',
             'items.product',
+            'items.variant',
             'payments' => fn ($q) => $q->latest('payment_date')->latest('id'),
             'payments.lines',
             'payments.user',
             'inventoryMovements' => fn ($q) => $q->latest('id'),
             'inventoryMovements.product',
+            'inventoryMovements.variant',
         ]);
 
         return view('purchases.show', [
@@ -273,6 +290,7 @@ class PurchaseController extends Controller
             'supplier',
             'user',
             'items.product',
+            'items.variant',
             'payments' => fn ($q) => $q->where('status', 'completed')->with('lines')->orderBy('payment_date'),
         ]);
 

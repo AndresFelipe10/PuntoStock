@@ -176,11 +176,15 @@
                             <tr>
                                 <td class="ps-4">
                                     <span class="fw-semibold">{{ $detail->product->name }}</span>
+                                    @if ($detail->display_variant_label)
+                                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.7rem;">Talla: {{ $detail->display_variant_label }}</span>
+                                    @endif
                                     @if ($detail->isWholesale())
                                         <span class="badge bg-light text-dark border ms-1" style="font-size: 0.7rem;">Por Mayor</span>
                                     @endif
-                                    @if ($detail->product->sku)
-                                        <small class="text-muted font-monospace ms-2">{{ $detail->product->sku }}</small>
+                                    @php $displaySku = $detail->product_sku ?: ($detail->variant?->sku ?: $detail->product->sku); @endphp
+                                    @if ($displaySku)
+                                        <small class="text-muted font-monospace ms-2">{{ $displaySku }}</small>
                                     @endif
                                 </td>
                                 <td class="text-center">{{ $detail->quantity }}</td>

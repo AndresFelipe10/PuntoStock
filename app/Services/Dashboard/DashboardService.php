@@ -94,21 +94,57 @@ class DashboardService
             $outOfStockCount = 0;
             $lowStockProducts = collect();
         } else {
-            $lowStockQuery = Product::where('business_id', $businessId)
+            $simpleLowQuery = Product::where('business_id', $businessId)
                 ->where('is_active', true)
+                ->where('has_variants', false)
                 ->whereColumn('stock', '<=', 'min_stock');
 
-            $lowStockCount = (int) (clone $lowStockQuery)->count();
+            $variantLowQuery = \App\Models\ProductVariant::where('business_id', $businessId)
+                ->where('is_active', true)
+                ->whereHas('product', fn ($q) => $q->where('is_active', true)->where('has_variants', true))
+                ->whereColumn('stock', '<=', 'min_stock');
+
+            $lowStockCount = (int) (clone $simpleLowQuery)->count() + (int) (clone $variantLowQuery)->count();
+
             $outOfStockCount = (int) Product::where('business_id', $businessId)
                 ->where('is_active', true)
+                ->where('has_variants', false)
                 ->where('stock', '<=', 0)
-                ->count();
+                ->count()
+                + (int) \App\Models\ProductVariant::where('business_id', $businessId)
+                    ->where('is_active', true)
+                    ->whereHas('product', fn ($q) => $q->where('is_active', true)->where('has_variants', true))
+                    ->where('stock', '<=', 0)
+                    ->count();
 
-            $lowStockProducts = (clone $lowStockQuery)
+            $simpleAlerts = (clone $simpleLowQuery)
                 ->with('category')
                 ->orderBy('stock', 'asc')
                 ->limit(5)
                 ->get();
+
+            $variantAlerts = (clone $variantLowQuery)
+                ->with('product.category')
+                ->orderBy('stock', 'asc')
+                ->limit(5)
+                ->get()
+                ->map(function ($variant) {
+                    $prod = $variant->product;
+                    return (object) [
+                        'id' => $prod?->id,
+                        'variant_id' => $variant->id,
+                        'name' => ($prod?->name ?? 'Producto') . ' — Talla: ' . $variant->size_label,
+                        'sku' => $variant->sku,
+                        'stock' => $variant->stock,
+                        'min_stock' => $variant->min_stock,
+                        'category' => $prod?->category,
+                    ];
+                });
+
+            $lowStockProducts = $simpleAlerts->concat($variantAlerts)
+                ->sortBy(fn ($item) => (float) ($item->stock ?? 0))
+                ->take(5)
+                ->values();
         }
 
         // 6. Ventas Recientes

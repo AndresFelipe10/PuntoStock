@@ -91,13 +91,18 @@ class InventoryIntelligenceService
                 $q->whereIn('product_type', ['standard', 'raw_material'])
                   ->orWhereNull('product_type');
             })
-            ->with('category');
+            ->with(['category', 'activeVariants']);
 
-        if (!empty($filters['search'])) {
-            $escaped = addcslashes(trim((string) $filters['search']), '%_\\');
+        $rawSearch = !empty($filters['search']) ? trim((string) $filters['search']) : '';
+        if ($rawSearch !== '') {
+            $escaped = addcslashes($rawSearch, '%_\\');
             $query->where(function ($q) use ($escaped) {
                 $q->where('name', 'like', "%{$escaped}%")
-                  ->orWhere('sku', 'like', "%{$escaped}%");
+                  ->orWhere('sku', 'like', "%{$escaped}%")
+                  ->orWhereHas('activeVariants', function ($vq) use ($escaped) {
+                      $vq->where('sku', 'like', "%{$escaped}%")
+                         ->orWhere('size_label', 'like', "%{$escaped}%");
+                  });
             });
         }
 
@@ -111,15 +116,55 @@ class InventoryIntelligenceService
         $lowStockCount = 0;
         $normalCount = 0;
         $totalReplenishmentCost = 0.0;
+        $searchLower = mb_strtolower($rawSearch);
 
-        $enrichedProducts = $allProducts->map(function (Product $product) use (
-            &$outOfStockCount,
-            &$lowStockCount,
-            &$normalCount,
-            &$totalReplenishmentCost
-        ) {
+        $rows = collect();
+
+        foreach ($allProducts as $product) {
+            if ($product->isStandard() && $product->has_variants && $product->activeVariants->isNotEmpty()) {
+                $parentMatchesSearch = $searchLower === ''
+                    || str_contains(mb_strtolower((string) $product->name), $searchLower)
+                    || str_contains(mb_strtolower((string) $product->sku), $searchLower);
+
+                foreach ($product->activeVariants as $variant) {
+                    if (
+                        ! $parentMatchesSearch
+                        && ! str_contains(mb_strtolower((string) $variant->sku), $searchLower)
+                        && ! str_contains(mb_strtolower((string) $variant->size_label), $searchLower)
+                    ) {
+                        continue;
+                    }
+
+                    $rowProd = clone $product;
+                    $rowProd->variant_id = $variant->id;
+                    $rowProd->variant_label = $variant->size_label;
+                    $rowProd->sku = $variant->sku;
+                    $rowProd->stock = $variant->stock;
+                    $rowProd->min_stock = $variant->min_stock;
+
+                    $replenishment = $this->calculateReplenishment($rowProd);
+                    if ($replenishment['status'] === self::STATUS_OUT_OF_STOCK) {
+                        $outOfStockCount++;
+                        $totalReplenishmentCost += $replenishment['estimated_cost'];
+                    } elseif ($replenishment['status'] === self::STATUS_LOW_STOCK) {
+                        $lowStockCount++;
+                        $totalReplenishmentCost += $replenishment['estimated_cost'];
+                    } else {
+                        $normalCount++;
+                    }
+
+                    $rowProd->inventory_status = $replenishment['status'];
+                    $rowProd->deficit = $replenishment['deficit'];
+                    $rowProd->suggested_qty = $replenishment['suggested_qty'];
+                    $rowProd->estimated_replenishment_cost = $replenishment['estimated_cost'];
+
+                    $rows->push($rowProd);
+                }
+
+                continue;
+            }
+
             $replenishment = $this->calculateReplenishment($product);
-
             if ($replenishment['status'] === self::STATUS_OUT_OF_STOCK) {
                 $outOfStockCount++;
                 $totalReplenishmentCost += $replenishment['estimated_cost'];
@@ -130,13 +175,17 @@ class InventoryIntelligenceService
                 $normalCount++;
             }
 
+            $product->variant_id = null;
+            $product->variant_label = null;
             $product->inventory_status = $replenishment['status'];
             $product->deficit = $replenishment['deficit'];
             $product->suggested_qty = $replenishment['suggested_qty'];
             $product->estimated_replenishment_cost = $replenishment['estimated_cost'];
 
-            return $product;
-        });
+            $rows->push($product);
+        }
+
+        $enrichedProducts = $rows;
 
         // Filtrar por status si fue solicitado
         $statusFilter = $filters['status'] ?? 'all';
@@ -174,7 +223,7 @@ class InventoryIntelligenceService
         return [
             'products' => $sortedProducts,
             'categories' => $categories,
-            'total_count' => $allProducts->count(),
+            'total_count' => $rows->count(),
             'out_of_stock_count' => $outOfStockCount,
             'low_stock_count' => $lowStockCount,
             'normal_count' => $normalCount,

@@ -6,6 +6,7 @@ use App\Http\Requests\Product\StoreProductRequest;
 use App\Http\Requests\Product\UpdateProductRequest;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Services\Barcode\Code128SvgGenerator;
 use App\Services\ProductImportService;
 use Illuminate\Http\RedirectResponse;
@@ -24,14 +25,18 @@ class ProductController extends Controller
     {
         Gate::authorize('viewAny', Product::class);
 
-        $query = Product::with('category');
+        $query = Product::with(['category', 'variants']);
 
         if ($search = $request->input('search')) {
             $escaped = addcslashes(trim((string) $search), '%_\\');
             $query->where(function ($q) use ($escaped) {
                 $q->where('name', 'like', "%{$escaped}%")
                   ->orWhere('sku', 'like', "%{$escaped}%")
-                  ->orWhere('description', 'like', "%{$escaped}%");
+                  ->orWhere('description', 'like', "%{$escaped}%")
+                  ->orWhereHas('variants', function ($vq) use ($escaped) {
+                      $vq->where('sku', 'like', "%{$escaped}%")
+                         ->orWhere('size_label', 'like', "%{$escaped}%");
+                  });
             });
         }
 
@@ -44,7 +49,15 @@ class ProductController extends Controller
         }
 
         if ($request->boolean('low_stock')) {
-            $query->whereColumn('stock', '<=', 'min_stock');
+            $query->where(function ($q) {
+                $q->where(function ($simpleQ) {
+                    $simpleQ->where('has_variants', false)
+                        ->whereColumn('stock', '<=', 'min_stock');
+                })->orWhere(function ($varQ) {
+                    $varQ->where('has_variants', true)
+                        ->whereHas('activeVariants', fn ($av) => $av->whereColumn('stock', '<=', 'min_stock'));
+                });
+            });
         }
 
         $tenant = app(\App\Services\Tenant\TenantManager::class)->get();
@@ -106,15 +119,53 @@ class ProductController extends Controller
     public function store(StoreProductRequest $request): RedirectResponse
     {
         $data = $request->validated();
+        $variantsPayload = $data['variants'] ?? [];
+        unset($data['variants']);
         $recipeItems = $request->input('recipe_items', []);
 
-        $product = DB::transaction(function () use ($data, $recipeItems) {
+        $product = DB::transaction(function () use ($data, $variantsPayload, $recipeItems) {
+            $tenantId = app(\App\Services\Tenant\TenantManager::class)->id();
             if (empty($data['sku'])) {
-                $tenantId = app(\App\Services\Tenant\TenantManager::class)->id();
                 $data['sku'] = Product::generateUniqueSku($tenantId, $data['product_type'] ?? 'standard');
             }
 
+            if (! empty($data['has_variants'])) {
+                $data['stock'] = 0;
+                $data['initial_stock'] = 0;
+                $data['min_stock'] = 0;
+            }
+
             $created = Product::create($data);
+
+            if ($created->has_variants && ! empty($variantsPayload)) {
+                $reservedSkus = array_values(array_filter(array_merge(
+                    [$created->sku],
+                    array_map(fn ($v) => $v['sku'] ?? null, $variantsPayload)
+                )));
+
+                foreach ($variantsPayload as $index => $variantData) {
+                    $sizeLabel = trim((string) ($variantData['size_label'] ?? ''));
+                    $variantSku = ! empty($variantData['sku'])
+                        ? trim((string) $variantData['sku'])
+                        : ProductVariant::generateUniqueSku($created->business_id, $created->sku, $sizeLabel, $reservedSkus);
+
+                    $reservedSkus[] = $variantSku;
+
+                    ProductVariant::create([
+                        'business_id' => $created->business_id,
+                        'product_id' => $created->id,
+                        'size_label' => $sizeLabel,
+                        'sku' => $variantSku,
+                        'stock' => round((float) ($variantData['stock'] ?? 0), 3),
+                        'min_stock' => round((float) ($variantData['min_stock'] ?? 0), 3),
+                        'sort_order' => $index,
+                        'is_active' => (bool) ($variantData['is_active'] ?? true),
+                    ]);
+                }
+
+                $syncedStock = $created->syncStockFromVariants();
+                $created->update(['initial_stock' => $syncedStock]);
+            }
 
             if (!empty($recipeItems) && ($created->product_type === 'dish' || empty($created->product_type))) {
                 $created->syncRecipeItems($recipeItems);
@@ -134,8 +185,8 @@ class ProductController extends Controller
     {
         Gate::authorize('view', $product);
 
-        $product->load(['category', 'recipeItems.ingredient', 'inventoryMovements' => function ($q) {
-            $q->latest()->take(10);
+        $product->load(['category', 'variants', 'recipeItems.ingredient', 'inventoryMovements' => function ($q) {
+            $q->with('variant')->latest()->take(10);
         }]);
 
         $tenant = app(\App\Services\Tenant\TenantManager::class)->get();
@@ -156,7 +207,7 @@ class ProductController extends Controller
     {
         Gate::authorize('update', $product);
 
-        $product->load(['recipeItems.ingredient']);
+        $product->load(['variants', 'recipeItems.ingredient']);
         $categories = Category::where('is_active', true)->orderBy('name')->get();
         $tenant = app(\App\Services\Tenant\TenantManager::class)->get();
         $isRestaurant = $tenant?->isRestaurant() ?? false;
@@ -183,13 +234,95 @@ class ProductController extends Controller
     public function update(UpdateProductRequest $request, Product $product): RedirectResponse
     {
         $data = $request->validated();
+        $variantsPayload = $data['variants'] ?? [];
+        unset($data['variants']);
         $recipeItems = $request->input('recipe_items', []);
 
-        DB::transaction(function () use ($product, $data, $recipeItems, $request) {
-            $product->update($data);
+        DB::transaction(function () use ($product, $data, $variantsPayload, $recipeItems, $request) {
+            $lockedProduct = Product::withoutGlobalScopes()
+                ->where('business_id', $product->business_id)
+                ->lockForUpdate()
+                ->findOrFail($product->id);
+
+            $hasVariants = ! empty($data['has_variants']);
+
+            if ($hasVariants) {
+                unset($data['stock'], $data['min_stock'], $data['initial_stock']);
+                $lockedProduct->update($data);
+
+                $existingVariants = ProductVariant::withoutGlobalScopes()
+                    ->where('business_id', $lockedProduct->business_id)
+                    ->where('product_id', $lockedProduct->id)
+                    ->lockForUpdate()
+                    ->get();
+
+                $byId = $existingVariants->keyBy('id');
+                $bySize = $existingVariants->keyBy(fn ($v) => mb_strtolower(trim($v->size_label)));
+
+                $reservedSkus = array_values(array_filter(array_merge(
+                    [$lockedProduct->sku],
+                    array_map(fn ($v) => $v['sku'] ?? null, $variantsPayload)
+                )));
+
+                $keptIds = [];
+                foreach ($variantsPayload as $index => $variantData) {
+                    $sizeLabel = trim((string) ($variantData['size_label'] ?? ''));
+                    $variantId = ! empty($variantData['id']) ? (int) $variantData['id'] : null;
+
+                    $existing = $variantId && $byId->has($variantId)
+                        ? $byId->get($variantId)
+                        : $bySize->get(mb_strtolower($sizeLabel));
+
+                    $requestedSku = ! empty($variantData['sku']) ? trim((string) $variantData['sku']) : null;
+                    if ($requestedSku === null) {
+                        $requestedSku = $existing?->sku
+                            ?: ProductVariant::generateUniqueSku($lockedProduct->business_id, $lockedProduct->sku, $sizeLabel, $reservedSkus);
+                    }
+                    $reservedSkus[] = $requestedSku;
+
+                    $attrs = [
+                        'size_label' => $sizeLabel,
+                        'sku' => $requestedSku,
+                        'stock' => round((float) ($variantData['stock'] ?? 0), 3),
+                        'min_stock' => round((float) ($variantData['min_stock'] ?? 0), 3),
+                        'sort_order' => $index,
+                        'is_active' => (bool) ($variantData['is_active'] ?? true),
+                    ];
+
+                    if ($existing) {
+                        $existing->update($attrs);
+                        $keptIds[] = $existing->id;
+                    } else {
+                        $createdVariant = ProductVariant::create(array_merge($attrs, [
+                            'business_id' => $lockedProduct->business_id,
+                            'product_id' => $lockedProduct->id,
+                        ]));
+                        $keptIds[] = $createdVariant->id;
+                    }
+                }
+
+                foreach ($existingVariants as $existingVariant) {
+                    if (in_array($existingVariant->id, $keptIds, true)) {
+                        continue;
+                    }
+
+                    if ($existingVariant->hasTransactionalHistory()) {
+                        $existingVariant->update(['is_active' => false]);
+                    } else {
+                        $existingVariant->delete();
+                    }
+                }
+
+                $lockedProduct->syncStockFromVariants();
+            } else {
+                if ($lockedProduct->has_variants) {
+                    $lockedProduct->variants()->delete();
+                }
+                $lockedProduct->update($data);
+            }
 
             if ($request->has('recipe_items')) {
-                $product->syncRecipeItems($recipeItems);
+                $lockedProduct->syncRecipeItems($recipeItems);
             }
         });
 
@@ -206,13 +339,23 @@ class ProductController extends Controller
 
         $hasHistory = $product->saleDetails()->exists()
             || $product->inventoryMovements()->exists()
-            || \App\Models\RestaurantOrderItem::withoutGlobalScopes()->where('product_id', $product->id)->exists();
+            || $product->quotationItems()->exists()
+            || $product->saleReturnItems()->exists()
+            || $product->saleReturnExchangeItems()->exists()
+            || $product->purchaseItems()->exists()
+            || \App\Models\RestaurantOrderItem::withoutGlobalScopes()->where('product_id', $product->id)->exists()
+            || $product->hasVariantHistory();
 
         if ($hasHistory) {
-            $product->update(['is_active' => false]);
+            DB::transaction(function () use ($product) {
+                $product->update(['is_active' => false]);
+                if ($product->has_variants) {
+                    $product->variants()->update(['is_active' => false]);
+                }
+            });
 
             return redirect()->route('products.index')
-                ->with('info', "El producto '{$product->name}' no se puede eliminar porque tiene historial de ventas, comandas o movimientos de inventario registrados. Ha sido desactivado para conservar la trazabilidad.");
+                ->with('info', "El producto '{$product->name}' no se puede eliminar porque tiene historial de ventas, cotizaciones, compras, comandas o movimientos de inventario registrados. Ha sido desactivado para conservar la trazabilidad.");
         }
 
         $name = $product->name;

@@ -90,6 +90,9 @@
                                 <tr>
                                     <td>
                                         <span class="fw-semibold">{{ $rItem['name'] }}</span>
+                                        @if (!empty($rItem['variant_label']))
+                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.68rem;">Talla: {{ $rItem['variant_label'] }}</span>
+                                        @endif
                                         @if (($rItem['price_type'] ?? 'retail') === 'wholesale')
                                             <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1" style="font-size: 0.68rem;">Por Mayor</span>
                                         @endif
@@ -709,12 +712,21 @@ document.addEventListener('DOMContentLoaded', function () {
                    </div>`
                 : '';
 
+            const variantBadge = row.variant_label
+                ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.68rem;">Talla: ${esc(row.variant_label)}</span>`
+                : '';
+            const variantHidden = row.product_variant_id
+                ? `<input type="hidden" name="exchange_items[${idx}][product_variant_id]" value="${row.product_variant_id}">`
+                : '';
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>
                     <span class="fw-semibold">${esc(row.name)}</span>
+                    ${variantBadge}
                     <small class="text-muted d-block font-monospace">${esc(row.sku)}</small>
                     <input type="hidden" name="exchange_items[${idx}][product_id]" value="${row.id}">
+                    ${variantHidden}
                     <input type="hidden" name="exchange_items[${idx}][price_type]" value="${activeType}">
                 </td>
                 <td class="text-center font-monospace">${row.stock}</td>
@@ -769,16 +781,53 @@ document.addEventListener('DOMContentLoaded', function () {
         recalc();
     });
 
+    function addExchangeProduct(prod, chosenVariant = null) {
+        if (!prod) return;
+
+        if (prod.has_variants && Array.isArray(prod.variants) && prod.variants.length > 0 && !chosenVariant) {
+            window.openVariantPickerModal(prod, {
+                allowZeroStock: false,
+                subtitle: 'Selecciona la talla de reemplazo a entregar al cliente:',
+                onSelect: function (variantObj) {
+                    addExchangeProduct(prod, variantObj);
+                }
+            });
+            return;
+        }
+
+        const variantId = chosenVariant ? parseInt(chosenVariant.id, 10) : null;
+        const variantLabel = chosenVariant ? (chosenVariant.size_label || '') : null;
+        const effectiveSku = chosenVariant ? (chosenVariant.sku || prod.sku || '') : (prod.sku || '');
+        const effectiveStock = chosenVariant ? parseFloat(chosenVariant.stock || 0) : parseFloat(prod.stock || 0);
+
+        if (effectiveStock <= 0) {
+            return;
+        }
+
+        const existing = exchangeRows.find(r => parseInt(r.id, 10) === parseInt(prod.id, 10) && (r.product_variant_id || null) === (variantId || null));
+        if (existing) {
+            existing.quantity = Math.min(effectiveStock, existing.quantity + 1);
+        } else {
+            exchangeRows.push({
+                ...prod,
+                product_variant_id: variantId,
+                variant_label: variantLabel,
+                sku: effectiveSku,
+                stock: effectiveStock,
+                price_type: 'retail',
+                quantity: 1
+            });
+        }
+        renderExchange();
+    }
+
     if (exSelect) {
         exSelect.addEventListener('change', function () {
             const id = parseInt(this.value, 10);
             if (!id) return;
             const prod = catalog.find(p => p.id === id);
             if (prod) {
-                const ex = exchangeRows.find(r => r.id === id);
-                if (ex) { ex.quantity = Math.min(prod.stock, ex.quantity + 1); }
-                else { exchangeRows.push({ ...prod, price_type: 'retail', quantity: 1 }); }
-                renderExchange();
+                addExchangeProduct(prod, null);
             }
             this.selectedIndex = 0;
         });
@@ -789,4 +838,5 @@ document.addEventListener('DOMContentLoaded', function () {
     recalc();
 });
 </script>
+@include('products.partials.variant-picker-modal')
 @endsection

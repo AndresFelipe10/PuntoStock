@@ -537,12 +537,33 @@ document.addEventListener('DOMContentLoaded', function () {
     function searchLocalProducts(query) {
         const q = query.trim().toLowerCase();
         if (!q) return [];
-        return localCatalog.filter(p => {
-            if (!p || p.product_type === 'raw_material') return false;
+        const matched = [];
+        for (const p of localCatalog) {
+            if (!p || p.product_type === 'raw_material') continue;
             const name = (p.name || '').toLowerCase();
             const sku = (p.sku || '').toLowerCase();
-            return name.includes(q) || sku.includes(q);
-        }).slice(0, 15);
+            if (p.has_variants && Array.isArray(p.variants)) {
+                const exactVar = p.variants.find(v => (v.sku || '').toLowerCase() === q);
+                const partialVar = exactVar || p.variants.find(v =>
+                    (v.sku || '').toLowerCase().includes(q)
+                    || (v.size_label || '').toLowerCase() === q
+                );
+                if (partialVar && !name.includes(q) && !sku.includes(q)) {
+                    matched.push({
+                        ...p,
+                        matched_variant_id: partialVar.id,
+                        matched_variant_label: partialVar.size_label,
+                        matched_variant_sku: partialVar.sku,
+                        matched_variant_stock: partialVar.stock,
+                    });
+                    continue;
+                }
+            }
+            if (name.includes(q) || sku.includes(q)) {
+                matched.push(p);
+            }
+        }
+        return matched.slice(0, 15);
     }
 
     function setProductLoading(isLoading) {
@@ -571,11 +592,17 @@ document.addEventListener('DOMContentLoaded', function () {
         }
 
         sellableProducts.forEach((p, idx) => {
-            const inCart = cart.find(c => c.product_id === p.id);
+            const matchedVarId = p.matched_variant_id ? parseInt(p.matched_variant_id, 10) : null;
+            const hasMultiVariants = Boolean(p.has_variants && Array.isArray(p.variants) && p.variants.length > 0);
+            const inCart = hasMultiVariants && !matchedVarId
+                ? false
+                : cart.some(c => c.product_id === p.id && (c.product_variant_id || null) === (matchedVarId || null));
             const prodType = p.product_type || (p.is_standard === false ? 'dish' : 'standard');
             const isStandard = p.is_standard !== undefined ? Boolean(p.is_standard) : (prodType === 'standard');
             const isDish = prodType === 'dish' || prodType === 'menu';
-            const stockVal = parseFloat(p.available_stock !== undefined ? p.available_stock : (p.stock || 0));
+            const stockVal = matchedVarId && p.matched_variant_stock !== undefined
+                ? parseFloat(p.matched_variant_stock || 0)
+                : parseFloat(p.available_stock !== undefined ? p.available_stock : (p.stock || 0));
             const isOutOfStock = isStandard && stockVal <= 0;
             const disabled = inCart || isOutOfStock ? 'opacity-50 disabled' : '';
 
@@ -600,6 +627,12 @@ document.addEventListener('DOMContentLoaded', function () {
                     ? '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1" style="font-size:0.66rem;">Mayor</span>'
                     : '<span class="badge bg-light text-muted border ms-1" style="font-size:0.66rem;">Solo detal</span>')
                 : '';
+            const variantBadgeHtml = matchedVarId
+                ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size:0.68rem;">Talla: ${escapeHtml(p.matched_variant_label || '')}</span>`
+                : (hasMultiVariants
+                    ? `<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1" style="font-size:0.68rem;">${p.variants.length} tallas</span>`
+                    : '');
+            const displaySku = matchedVarId ? (p.matched_variant_sku || p.sku || '') : (p.sku || '');
 
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -611,7 +644,8 @@ document.addEventListener('DOMContentLoaded', function () {
             btn.innerHTML = `
                 <div class="text-truncate me-2">
                     <span class="fw-semibold text-dark">${escapeHtml(p.name)}</span>
-                    <small class="text-muted ms-2 font-monospace">${escapeHtml(p.sku || '')}</small>
+                    ${variantBadgeHtml}
+                    <small class="text-muted ms-2 font-monospace">${escapeHtml(displaySku)}</small>
                     ${tierHintHtml}
                     ${inCart ? '<span class="badge bg-secondary-subtle text-secondary border font-monospace ms-1" style="font-size:0.7rem;">En carrito</span>' : ''}
                 </div>
@@ -630,8 +664,8 @@ document.addEventListener('DOMContentLoaded', function () {
                         wholesale_price: wholesalePrice > 0 ? wholesalePrice : null,
                         wholesale_min_qty: getProductWholesaleMinQty(p) || null,
                         is_standard: isStandard,
-                        stock: stockVal,
-                        available_stock: stockVal
+                        stock: parseFloat(p.available_stock !== undefined ? p.available_stock : (p.stock || 0)),
+                        available_stock: parseFloat(p.available_stock !== undefined ? p.available_stock : (p.stock || 0))
                     });
                 });
             }
@@ -658,6 +692,8 @@ document.addEventListener('DOMContentLoaded', function () {
         const cacheKey = trimmed.toLowerCase();
         const resolveBarcodeTarget = (list) => {
             if (!Array.isArray(list) || list.length === 0) return null;
+            const exactVarSku = list.find(p => p.matched_variant_id && (p.matched_variant_sku || '').toLowerCase() === cacheKey);
+            if (exactVarSku) return exactVarSku;
             const exactSku = list.find(p => (p.sku || '').toLowerCase() === cacheKey);
             return exactSku || (list.length === 1 ? list[0] : null);
         };
@@ -758,9 +794,29 @@ document.addEventListener('DOMContentLoaded', function () {
 
             const rawVal = this.value.trim();
             const lowerVal = rawVal.toLowerCase();
-            const localExact = rawVal !== ''
-                ? localCatalog.find(p => p && p.product_type !== 'raw_material' && (p.sku || '').toLowerCase() === lowerVal)
-                : null;
+            let localExact = null;
+            if (rawVal !== '') {
+                for (const p of localCatalog) {
+                    if (!p || p.product_type === 'raw_material') continue;
+                    if (p.has_variants && Array.isArray(p.variants)) {
+                        const vMatch = p.variants.find(v => (v.sku || '').toLowerCase() === lowerVal);
+                        if (vMatch) {
+                            localExact = {
+                                ...p,
+                                matched_variant_id: vMatch.id,
+                                matched_variant_label: vMatch.size_label,
+                                matched_variant_sku: vMatch.sku,
+                                matched_variant_stock: vMatch.stock,
+                            };
+                            break;
+                        }
+                    }
+                    if ((p.sku || '').toLowerCase() === lowerVal) {
+                        localExact = p;
+                        break;
+                    }
+                }
+            }
 
             if (localExact) {
                 addToCart(localExact);
@@ -843,7 +899,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     // ── Cart management ──
-    function addToCart(product) {
+    function addToCart(product, chosenVariant = null) {
         // Guarda defensiva estricta: nunca permitir insumos / materias primas en Ventas de Mostrador
         if (!product || product.product_type === 'raw_material') {
             return;
@@ -869,31 +925,57 @@ document.addEventListener('DOMContentLoaded', function () {
         if (product.recipe_warning && Array.isArray(product.insufficient_ingredients) && product.insufficient_ingredients.length > 0 && !product._recipeConfirmed) {
             showRecipeStockWarningModal(prodName, product.insufficient_ingredients, () => {
                 product._recipeConfirmed = true;
-                addToCart(product);
+                addToCart(product, chosenVariant);
             }, () => {
                 // Cancelado
             });
             return;
         }
 
-        const existing = cart.find(c => c.product_id === prodId);
+        // Resolución obligatoria de talla/variante cuando el producto maneja tallas
+        let resolvedVariant = chosenVariant;
+        if (product.has_variants && Array.isArray(product.variants) && product.variants.length > 0) {
+            if (!resolvedVariant && product.matched_variant_id) {
+                resolvedVariant = product.variants.find(v => parseInt(v.id, 10) === parseInt(product.matched_variant_id, 10)) || null;
+            }
+            if (!resolvedVariant) {
+                searchResults.style.display = 'none';
+                window.openVariantPickerModal(product, {
+                    allowZeroStock: false,
+                    subtitle: 'Elige la talla disponible para agregar al carrito:',
+                    onSelect: function (variantObj) {
+                        addToCart(product, variantObj);
+                    }
+                });
+                return;
+            }
+        }
+
+        const variantId = resolvedVariant ? parseInt(resolvedVariant.id, 10) : null;
+        const variantLabel = resolvedVariant ? (resolvedVariant.size_label || '') : null;
+        const effectiveSku = resolvedVariant ? (resolvedVariant.sku || product.sku || '') : (product.sku || '');
+        const effectiveStock = resolvedVariant ? parseFloat(resolvedVariant.stock || 0) : prodStock;
+
+        const existing = cart.find(c => c.product_id === prodId && (c.product_variant_id || null) === (variantId || null));
         if (existing) {
             if (existing.is_standard && (existing.quantity + 1 > existing.stock)) {
-                showStockErrorBanner(existing.name, existing.stock, existing.quantity + 1);
+                showStockErrorBanner(existing.name + (existing.variant_label ? ` (Talla ${existing.variant_label})` : ''), existing.stock, existing.quantity + 1);
                 return;
             }
             existing.quantity += 1;
             applyAutoWholesaleRule(existing);
         } else {
-            if (isStandard && prodStock <= 0) {
-                showStockErrorBanner(prodName, prodStock, 1);
+            if (isStandard && effectiveStock <= 0) {
+                showStockErrorBanner(prodName + (variantLabel ? ` (Talla ${variantLabel})` : ''), effectiveStock, 1);
                 return;
             }
             const newItem = {
                 product_id: prodId,
+                product_variant_id: variantId,
+                variant_label: variantLabel,
                 name: prodName,
-                sku: product.sku || '',
-                stock: prodStock,
+                sku: effectiveSku,
+                stock: effectiveStock,
                 product_type: prodType,
                 is_standard: isStandard,
                 tax_rate: effectiveTaxRate,
@@ -924,7 +1006,9 @@ document.addEventListener('DOMContentLoaded', function () {
             const selectedOpt = this.options[this.selectedIndex];
             if (!selectedOpt || !selectedOpt.value) return;
 
+            const localMatch = localCatalog.find(p => parseInt(p.id, 10) === parseInt(selectedOpt.value, 10));
             const productData = {
+                ...(localMatch || {}),
                 id: parseInt(selectedOpt.value),
                 name: selectedOpt.dataset.name,
                 sku: selectedOpt.dataset.sku,
@@ -993,13 +1077,22 @@ document.addEventListener('DOMContentLoaded', function () {
                     ? `<div><span class="badge bg-light text-muted border mt-1" style="font-size:0.66rem;">Solo detal</span></div>`
                     : '');
 
+            const variantBadge = item.variant_label
+                ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.68rem;">Talla: ${escapeHtml(item.variant_label)}</span>`
+                : '';
+            const variantHidden = item.product_variant_id
+                ? `<input type="hidden" name="items[${index}][product_variant_id]" value="${item.product_variant_id}">`
+                : '';
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>
                     <span class="fw-semibold">${escapeHtml(item.name)}</span>
+                    ${variantBadge}
                     ${taxPill}
                     <small class="text-muted d-block font-monospace">${escapeHtml(item.sku || '')}</small>
                     <input type="hidden" name="items[${index}][product_id]" value="${item.product_id}">
+                    ${variantHidden}
                     <input type="hidden" name="items[${index}][price_type]" value="${activeTier}">
                 </td>
                 <td class="text-center">
@@ -2060,4 +2153,5 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 @include('restaurant.partials.modal-recipe-stock-warning')
+@include('products.partials.variant-picker-modal')
 @endsection

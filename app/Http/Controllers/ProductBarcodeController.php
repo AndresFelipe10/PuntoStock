@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Services\Barcode\Code128SvgGenerator;
 use App\Services\Tenant\TenantManager;
 use Illuminate\Http\Request;
@@ -28,6 +29,7 @@ class ProductBarcodeController extends Controller
                 $q->whereNull('product_type')
                     ->orWhere('product_type', 'standard');
             })
+            ->with(['activeVariants'])
             ->orderBy('name')
             ->get();
 
@@ -60,6 +62,7 @@ class ProductBarcodeController extends Controller
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['required', 'integer'],
+            'items.*.variant_id' => ['nullable', 'integer'],
             'items.*.copies' => ['required', 'integer', 'min:1', 'max:100'],
             'layout' => ['nullable', 'in:thermal_50x25,thermal_80mm,letter_3col'],
             'show_business_name' => ['nullable', 'boolean'],
@@ -79,17 +82,38 @@ class ProductBarcodeController extends Controller
             ->get()
             ->keyBy('id');
 
+        $requestedVariantIds = collect($validated['items'])->pluck('variant_id')->filter()->unique()->all();
+        $variantsById = ! empty($requestedVariantIds)
+            ? ProductVariant::where('business_id', $businessId)
+                ->whereIn('id', $requestedVariantIds)
+                ->get()
+                ->keyBy('id')
+            : collect();
+
         $labels = [];
         foreach ($validated['items'] as $entry) {
             $product = $productsById->get((int) $entry['product_id']);
             if (! $product) {
                 continue;
             }
+
+            $variant = null;
+            if (! empty($entry['variant_id'])) {
+                $candidateVariant = $variantsById->get((int) $entry['variant_id']);
+                if (! $candidateVariant || (int) $candidateVariant->product_id !== (int) $product->id) {
+                    continue;
+                }
+                $variant = $candidateVariant;
+            }
+
+            $skuToEncode = (string) ($variant?->sku ?: $product->sku);
             $copies = min(100, max(1, (int) $entry['copies']));
-            $svg = $this->barcodeGenerator->generateSvg((string) $product->sku);
+            $svg = $this->barcodeGenerator->generateSvg($skuToEncode);
             for ($i = 0; $i < $copies; $i++) {
                 $labels[] = [
                     'product' => $product,
+                    'variant' => $variant,
+                    'sku' => $skuToEncode,
                     'svg' => $svg,
                 ];
             }
@@ -120,10 +144,20 @@ class ProductBarcodeController extends Controller
             : 'thermal_50x25';
 
         $business = app(TenantManager::class)->get();
-        $svg = $this->barcodeGenerator->generateSvg((string) $product->sku);
+        $variant = null;
+        if ($request->filled('variant_id')) {
+            $variant = ProductVariant::where('business_id', $product->business_id)
+                ->where('product_id', $product->id)
+                ->find((int) $request->input('variant_id'));
+        }
+
+        $skuToEncode = (string) ($variant?->sku ?: $product->sku);
+        $svg = $this->barcodeGenerator->generateSvg($skuToEncode);
 
         $labels = array_fill(0, $copies, [
             'product' => $product,
+            'variant' => $variant,
+            'sku' => $skuToEncode,
             'svg' => $svg,
         ]);
 

@@ -244,8 +244,33 @@
                             </span>
                         </td>
                         <td>
-                            <div class="fw-semibold text-dark">{{ $product->name }}</div>
-                            @if ($product->description)
+                            <div class="fw-semibold text-dark">
+                                {{ $product->name }}
+                                @if (!$isRestaurant && $product->has_variants)
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.7rem;">
+                                        <i class="bi bi-rulers me-1"></i>Tallas ({{ $product->variants->where('is_active', true)->count() }})
+                                    </span>
+                                @endif
+                            </div>
+                            @if (!$isRestaurant && $product->has_variants && $product->variants->isNotEmpty())
+                                <div class="d-flex flex-wrap gap-1 mt-1">
+                                    @foreach ($product->variants->where('is_active', true)->take(6) as $vChip)
+                                        @php
+                                            $vLow = $vChip->stock <= $vChip->min_stock;
+                                            $vOut = $vChip->stock <= 0;
+                                            $vCls = $vOut
+                                                ? 'bg-danger-subtle text-danger border-danger-subtle'
+                                                : ($vLow ? 'bg-warning-subtle text-warning-emphasis border-warning-subtle' : 'bg-light text-dark');
+                                        @endphp
+                                        <span class="badge {{ $vCls }} border font-monospace" style="font-size: 0.68rem;" title="SKU: {{ $vChip->sku }}">
+                                            {{ $vChip->size_label }}: {{ \App\Models\Product::formatQuantityValue($vChip->stock) }}
+                                        </span>
+                                    @endforeach
+                                    @if ($product->variants->where('is_active', true)->count() > 6)
+                                        <span class="badge bg-light text-muted border" style="font-size: 0.68rem;">+{{ $product->variants->where('is_active', true)->count() - 6 }}</span>
+                                    @endif
+                                </div>
+                            @elseif ($product->description)
                                 <div class="text-muted small text-truncate" style="max-width: 280px;">{{ $product->description }}</div>
                             @endif
                         </td>
@@ -358,9 +383,15 @@
                                 </a>
 
                                 @if (! $isRestaurant)
-                                    <a href="{{ route('products.labels.single', $product) }}" target="_blank" class="btn btn-outline-dark btn-sm rounded-pill px-2.5" title="Imprimir etiqueta SKU">
-                                        <i class="bi bi-upc-scan"></i>
-                                    </a>
+                                    @if ($product->has_variants && $product->variants->where('is_active', true)->isNotEmpty())
+                                        <a href="{{ route('products.labels.index', ['product_ids' => [$product->id]]) }}" class="btn btn-outline-dark btn-sm rounded-pill px-2.5" title="Imprimir etiquetas por talla">
+                                            <i class="bi bi-upc-scan"></i>
+                                        </a>
+                                    @else
+                                        <a href="{{ route('products.labels.single', $product) }}" target="_blank" class="btn btn-outline-dark btn-sm rounded-pill px-2.5" title="Imprimir etiqueta SKU">
+                                            <i class="bi bi-upc-scan"></i>
+                                        </a>
+                                    @endif
                                 @endif
 
                                 @can('update', $product)
@@ -476,7 +507,7 @@
                                     @if($isRestaurant)
                                         Descarga la plantilla oficial para Restaurantes. Incluye la columna <strong>Modalidad</strong> para diferenciar platos de <strong>Carta / Cocina</strong> y artículos de <strong>Mercancía</strong>.
                                     @else
-                                        Descarga la plantilla oficial para Comercio Retail con columnas ordenadas para costo, venta al detal, precio al por mayor, tarifa IVA, existencias y código SKU.
+                                        Descarga la plantilla oficial para Comercio Retail con columnas ordenadas para tallas/variantes, costo, venta al detal, precio al por mayor, tarifa IVA, existencias y código SKU.
                                     @endif
                                 </p>
                                 @php

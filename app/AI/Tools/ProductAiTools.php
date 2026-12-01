@@ -16,13 +16,17 @@ class ProductAiTools
     {
         $query = Product::where('business_id', $businessId)
             ->where('is_active', true)
-            ->with('category');
+            ->with(['category', 'activeVariants']);
 
         if (!empty($filters['search']) && is_string($filters['search'])) {
             $escaped = addcslashes(trim($filters['search']), '%_\\');
             $query->where(function ($q) use ($escaped) {
                 $q->where('name', 'like', "%{$escaped}%")
-                  ->orWhere('sku', 'like', "%{$escaped}%");
+                  ->orWhere('sku', 'like', "%{$escaped}%")
+                  ->orWhereHas('activeVariants', function ($vq) use ($escaped) {
+                      $vq->where('sku', 'like', "%{$escaped}%")
+                         ->orWhere('size_label', 'like', "%{$escaped}%");
+                  });
             });
         }
 
@@ -55,6 +59,12 @@ class ProductAiTools
                 if ($p->wholesale_min_qty !== null) {
                     $row['wholesale_min_qty'] = Product::formatQuantityValue($p->wholesale_min_qty);
                 }
+            }
+
+            if ($isRetail && $p->isStandard() && $p->has_variants && $p->activeVariants->isNotEmpty()) {
+                $row['sizes'] = $p->activeVariants
+                    ->map(fn ($v) => "{$v->size_label} ({$v->sku}): " . Product::formatQuantityValue($v->stock))
+                    ->implode(', ');
             }
 
             return $row;

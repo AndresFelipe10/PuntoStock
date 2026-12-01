@@ -4,6 +4,7 @@ namespace App\Http\Requests\Sale;
 
 use App\Enums\PaymentMethod;
 use App\Http\Requests\Concerns\NormalizesCopMonetaryFields;
+use App\Http\Requests\Concerns\ValidatesProductVariants;
 use App\Models\Product;
 use App\Models\SaleReturn;
 use Illuminate\Foundation\Http\FormRequest;
@@ -13,6 +14,7 @@ use Illuminate\Validation\Rule;
 class StoreSaleReturnRequest extends FormRequest
 {
     use NormalizesCopMonetaryFields;
+    use ValidatesProductVariants;
 
     public function authorize(): bool
     {
@@ -37,6 +39,7 @@ class StoreSaleReturnRequest extends FormRequest
                 'required_with:exchange_items.*',
                 Rule::exists('products', 'id')->where('business_id', $businessId),
             ],
+            'exchange_items.*.product_variant_id' => ['nullable', 'integer'],
             'exchange_items.*.quantity' => ['required_with:exchange_items.*', 'numeric', 'min:0.001', 'max:99999'],
             'exchange_items.*.price_type' => ['nullable', Rule::in(['retail', 'wholesale'])],
             'refund_method' => ['nullable', Rule::in(['cash', 'transfer', 'card', 'other'])],
@@ -86,6 +89,7 @@ class StoreSaleReturnRequest extends FormRequest
                         ? strtolower(trim((string) $ex['price_type']))
                         : 'retail';
                     $ex['price_type'] = $pt;
+                    $ex['product_variant_id'] = $this->normalizeLineItemVariantId($ex['product_variant_id'] ?? null);
                     $filteredEx[] = $ex;
                 }
             }
@@ -187,8 +191,10 @@ class StoreSaleReturnRequest extends FormRequest
                         ?? \App\Models\Business::find(session('current_business_id'));
                     $isRestaurant = $business?->isRestaurant() ?? false;
 
+                    $resolvedBusinessId = (int) ($business?->id ?? session('current_business_id'));
                     $prodIds = collect($exItems)->pluck('product_id')->unique();
                     $productsMap = Product::whereIn('id', $prodIds)->get()->keyBy('id');
+                    $variantsMap = $this->loadLineItemVariantsMap($exItems, $resolvedBusinessId);
                     foreach ($exItems as $i => $ex) {
                         $pid = $ex['product_id'] ?? null;
                         $prod = $pid ? $productsMap->get($pid) : null;
@@ -196,6 +202,15 @@ class StoreSaleReturnRequest extends FormRequest
                             $validator->errors()->add("exchange_items.{$i}.product_id", 'Un insumo no puede entregarse como cambio comercial.');
                             continue;
                         }
+                        $this->validateLineItemVariant(
+                            $validator,
+                            "exchange_items.{$i}.product_variant_id",
+                            $prod,
+                            $ex['product_variant_id'] ?? null,
+                            $variantsMap,
+                            $resolvedBusinessId,
+                            $isRestaurant
+                        );
                         if (($ex['price_type'] ?? 'retail') === 'wholesale') {
                             if ($isRestaurant) {
                                 $validator->errors()->add("exchange_items.{$i}.price_type", 'La tarifa al por mayor aplica únicamente para comercios Retail.');

@@ -150,7 +150,12 @@
                         @endphp
                         <tr>
                             <td class="ps-4">
-                                <div class="fw-bold">{{ $item->product_name }}</div>
+                                <div class="fw-bold">
+                                    {{ $item->product_name }}
+                                    @if ($item->display_variant_label)
+                                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.7rem;">Talla: {{ $item->display_variant_label }}</span>
+                                    @endif
+                                </div>
                                 @if($item->product_sku)
                                     <span class="font-monospace text-muted" style="font-size: 0.78rem;">SKU: {{ $item->product_sku }}</span>
                                 @endif
@@ -278,7 +283,12 @@
                     @forelse($purchase->inventoryMovements as $mov)
                         <tr>
                             <td class="ps-4">{{ $mov->created_at?->format('d/m/Y H:i') }}</td>
-                            <td class="fw-semibold">{{ $mov->product?->name ?? 'Producto' }}</td>
+                            <td class="fw-semibold">
+                                {{ $mov->product?->name ?? 'Producto' }}
+                                @if ($mov->display_variant_label)
+                                    <span class="badge bg-light text-dark border ms-1" style="font-size: 0.7rem;">Talla: {{ $mov->display_variant_label }}</span>
+                                @endif
+                            </td>
                             <td>
                                 @if($mov->type === \App\Models\InventoryMovement::TYPE_ENTRY)
                                     <span class="badge bg-success-subtle text-success">Entrada</span>

@@ -91,9 +91,14 @@
                             {{ $movement->movement_date ? $movement->movement_date->format('d/m/Y H:i') : $movement->created_at->format('d/m/Y H:i') }}
                         </td>
                         <td>
-                            <div class="fw-semibold text-dark">{{ $movement->product->name }}</div>
+                            <div class="fw-semibold text-dark">
+                                {{ $movement->product->name }}
+                                @if ($movement->display_variant_label)
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Talla: {{ $movement->display_variant_label }}</span>
+                                @endif
+                            </div>
                             <span class="badge bg-light text-dark font-monospace border small">
-                                SKU: {{ $movement->product->sku }}
+                                SKU: {{ $movement->variant?->sku ?: $movement->product->sku }}
                             </span>
                         </td>
                         <td>

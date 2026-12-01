@@ -4,6 +4,8 @@ namespace App\Http\Requests\Purchase;
 
 use App\Enums\PaymentMethod;
 use App\Http\Requests\Concerns\NormalizesCopMonetaryFields;
+use App\Http\Requests\Concerns\ValidatesProductVariants;
+use App\Models\Product;
 use App\Models\Purchase;
 use App\Services\Tenant\TenantManager;
 use Illuminate\Foundation\Http\FormRequest;
@@ -12,6 +14,7 @@ use Illuminate\Validation\Rule;
 class StorePurchaseRequest extends FormRequest
 {
     use NormalizesCopMonetaryFields;
+    use ValidatesProductVariants;
 
     protected bool $usesPaymentsArray = false;
 
@@ -88,6 +91,7 @@ class StorePurchaseRequest extends FormRequest
 
                 $normalizedItems[] = [
                     'product_id' => $item['product_id'] ?? null,
+                    'product_variant_id' => $this->normalizeLineItemVariantId($item['product_variant_id'] ?? null),
                     'quantity' => is_numeric($qty) ? (float) $qty : $rawQty,
                     'unit_cost' => $unitCost,
                     'tax_rate' => $normTaxRate,
@@ -246,6 +250,7 @@ class StorePurchaseRequest extends FormRequest
                         });
                 }),
             ],
+            'items.*.product_variant_id' => ['nullable', 'integer'],
             'items.*.quantity' => ['required', 'numeric', 'gt:0'],
             'items.*.unit_cost' => ['required', 'numeric', 'min:0'],
             'items.*.tax_rate' => ['required', 'integer', Rule::in([0, 5, 19])],
@@ -290,8 +295,12 @@ class StorePurchaseRequest extends FormRequest
             $business = app(TenantManager::class)->get();
             $isRestaurant = $business?->isRestaurant() ?? false;
             $prodIds = is_array($items) ? collect($items)->pluck('product_id')->filter()->unique() : collect();
+            $resolvedBusinessId = (int) ($businessId ?? $business?->id ?? session('current_business_id'));
             $productsMap = $prodIds->isNotEmpty()
-                ? \App\Models\Product::withoutGlobalScopes()->where('business_id', $businessId)->whereIn('id', $prodIds)->get()->keyBy('id')
+                ? Product::withoutGlobalScopes()->where('business_id', $resolvedBusinessId)->whereIn('id', $prodIds)->get()->keyBy('id')
+                : collect();
+            $variantsMap = is_array($items)
+                ? $this->loadLineItemVariantsMap($items, $resolvedBusinessId)
                 : collect();
 
             $expectedTotal = 0.0;
@@ -304,8 +313,18 @@ class StorePurchaseRequest extends FormRequest
                     $tax = round($base * ($rate / 100), 2);
                     $expectedTotal += round($base + $tax, 2);
 
+                    $prod = $productsMap->get($item['product_id'] ?? 0);
+                    $this->validateLineItemVariant(
+                        $validator,
+                        "items.{$idx}.product_variant_id",
+                        $prod,
+                        $item['product_variant_id'] ?? null,
+                        $variantsMap,
+                        $resolvedBusinessId,
+                        $isRestaurant
+                    );
+
                     if (isset($item['new_wholesale_price']) && is_numeric($item['new_wholesale_price']) && (float) $item['new_wholesale_price'] > 0) {
-                        $prod = $productsMap->get($item['product_id'] ?? 0);
                         if (! $isRestaurant && $prod && $prod->isStandard()) {
                             $effectiveSale = (isset($item['new_sale_price']) && is_numeric($item['new_sale_price']) && (float) $item['new_sale_price'] > 0)
                                 ? (float) $item['new_sale_price']

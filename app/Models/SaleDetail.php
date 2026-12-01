@@ -3,19 +3,23 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasPriceType;
+use App\Models\Concerns\HasProductVariant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SaleDetail extends Model
 {
-    use HasFactory, HasPriceType;
+    use HasFactory, HasPriceType, HasProductVariant;
 
     protected $table = 'sale_details';
 
     protected $fillable = [
         'sale_id',
         'product_id',
+        'product_variant_id',
+        'variant_label',
+        'product_sku',
         'quantity',
         'unit_price',
         'price_type',

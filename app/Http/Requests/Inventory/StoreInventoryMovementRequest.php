@@ -3,6 +3,8 @@
 namespace App\Http\Requests\Inventory;
 
 use App\Models\InventoryMovement;
+use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Services\Tenant\TenantManager;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -15,6 +17,13 @@ class StoreInventoryMovementRequest extends FormRequest
     public function authorize(): bool
     {
         return $this->user()->can('create', InventoryMovement::class);
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('product_variant_id') && ($this->input('product_variant_id') === '' || $this->input('product_variant_id') === 'null')) {
+            $this->merge(['product_variant_id' => null]);
+        }
     }
 
     /**
@@ -34,6 +43,7 @@ class StoreInventoryMovementRequest extends FormRequest
                     ->where('business_id', $tenantId)
                     ->where(fn ($query) => $query->whereIn('product_type', ['standard', 'raw_material'])->orWhereNull('product_type')),
             ],
+            'product_variant_id' => ['nullable', 'integer'],
             'type' => [
                 'required',
                 Rule::in([
@@ -59,6 +69,46 @@ class StoreInventoryMovementRequest extends FormRequest
                 'max:50',
             ],
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $tenantId = app(TenantManager::class)->id();
+            $productId = (int) $this->input('product_id', 0);
+            if ($productId <= 0) {
+                return;
+            }
+
+            $product = Product::withoutGlobalScopes()
+                ->where('business_id', $tenantId)
+                ->find($productId);
+
+            if (! $product) {
+                return;
+            }
+
+            $variantId = $this->input('product_variant_id');
+
+            if ($product->has_variants) {
+                if (empty($variantId)) {
+                    $validator->errors()->add('product_variant_id', "El producto '{$product->name}' maneja tallas; debes seleccionar una talla/variante.");
+                    return;
+                }
+
+                $variant = ProductVariant::withoutGlobalScopes()
+                    ->where('business_id', $tenantId)
+                    ->where('product_id', $product->id)
+                    ->where('is_active', true)
+                    ->find((int) $variantId);
+
+                if (! $variant) {
+                    $validator->errors()->add('product_variant_id', 'La talla/variante seleccionada no existe, está inactiva o no pertenece a este producto.');
+                }
+            } elseif (! empty($variantId)) {
+                $validator->errors()->add('product_variant_id', "El producto '{$product->name}' no maneja tallas/variantes.");
+            }
+        });
     }
 
     /**

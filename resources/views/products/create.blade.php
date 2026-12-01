@@ -360,7 +360,7 @@
                         </div>
                     @endif
 
-                    <div class="row g-3 mb-3">
+                    <div class="row g-3 mb-3" id="simpleStockRow">
                         <div class="col-md-6">
                             <label for="stock" class="form-label small fw-semibold text-secondary">Stock Inicial <span class="text-danger">*</span></label>
                             <input type="number" 
@@ -385,6 +385,8 @@
                                    required>
                         </div>
                     </div>
+
+                    @include('products.partials.variant-builder', ['product' => null])
 
                     <div class="mb-3">
                         <label for="description" class="form-label small fw-semibold text-secondary">Descripción del Producto (Opcional)</label>

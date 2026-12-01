@@ -108,6 +108,9 @@
                     <tr>
                         <td>
                             {{ $item->product?->name ?? 'Producto' }}
+                            @if ($item->display_variant_label)
+                                <span style="display:inline-block; border:1px solid #000; padding:0 4px; font-size:9px; font-weight:700; border-radius:2px; margin-left:4px; color:#000;">Talla: {{ $item->display_variant_label }}</span>
+                            @endif
                             @if ($item->isWholesale())
                                 <span class="wholesale-print-tag">Por Mayor</span>
                             @endif
@@ -138,6 +141,9 @@
                         <tr>
                             <td>
                                 {{ $ex->product?->name ?? 'Producto' }}
+                                @if ($ex->display_variant_label)
+                                    <span style="display:inline-block; border:1px solid #000; padding:0 4px; font-size:9px; font-weight:700; border-radius:2px; margin-left:4px; color:#000;">Talla: {{ $ex->display_variant_label }}</span>
+                                @endif
                                 @if ($ex->isWholesale())
                                     <span class="wholesale-print-tag">Por Mayor</span>
                                 @endif

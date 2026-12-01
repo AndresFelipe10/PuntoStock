@@ -8,6 +8,7 @@ use App\Exceptions\Sales\InvalidSalePaymentException;
 use App\Models\Business;
 use App\Models\InventoryMovement;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantTable;
 use App\Models\Sale;
@@ -60,20 +61,36 @@ class SaleService
                 || !empty($data['restaurant_order_id'])
                 || (isset($data['order_type']) && $data['order_type'] !== 'direct');
 
+            $allowVariants = ! $isRestaurantSale && ($business?->isRetail() ?? true);
             $subtotal = 0;
             $resolvedItems = [];
 
-            // Lock products and resolve authoritative pricing from the database
+            // Deterministic locking order: always products sorted by id, then variants sorted by id
+            [$lockedProducts, $lockedVariants] = ProductVariant::loadTransactionMaps(
+                $data['items'],
+                $businessId,
+                lockForUpdate: true
+            );
+
             foreach ($data['items'] as $item) {
-                $product = Product::withoutGlobalScopes()
-                    ->where('business_id', $businessId)
-                    ->lockForUpdate()
-                    ->find($item['product_id']);
+                $product = $lockedProducts->get((int) ($item['product_id'] ?? 0));
 
                 if ($product === null) {
                     throw new InvalidSaleItemException(
                         'El producto seleccionado no está disponible en este negocio o ya no existe.'
                     );
+                }
+
+                try {
+                    $variant = ProductVariant::resolveActiveForLineItem(
+                        $product,
+                        $item['product_variant_id'] ?? null,
+                        $businessId,
+                        $allowVariants,
+                        $lockedVariants
+                    );
+                } catch (\InvalidArgumentException $e) {
+                    throw new InvalidSaleItemException($e->getMessage(), previous: $e);
                 }
 
                 $priceType = strtolower(trim((string) ($item['price_type'] ?? 'retail'))) ?: 'retail';
@@ -97,6 +114,7 @@ class SaleService
 
                 $resolvedItems[] = [
                     'product' => $product,
+                    'variant' => $variant,
                     'quantity' => $quantity,
                     'unit_price' => $unitPrice,
                     'price_type' => $priceType,
@@ -508,6 +526,9 @@ class SaleService
                 SaleDetail::create([
                     'sale_id' => $sale->id,
                     'product_id' => $resolved['product']->id,
+                    'product_variant_id' => $resolved['variant']?->id,
+                    'variant_label' => $resolved['variant']?->size_label,
+                    'product_sku' => $resolved['variant']?->sku ?? $resolved['product']->sku,
                     'quantity' => $resolved['quantity'],
                     'unit_price' => $resolved['unit_price'],
                     'price_type' => $resolved['price_type'],
@@ -517,7 +538,7 @@ class SaleService
                     'tax_amount' => $resolved['tax_amount'],
                 ]);
 
-                // En comercios Retail se descuenta producto estándar.
+                // En comercios Retail se descuenta producto estándar o su variante por talla.
                 // En restaurantes se descuenta el producto si es mercancía o sus insumos si tiene receta (escandallo).
                 $this->inventoryService->deductProductOrRecipeStock(
                     product: $resolved['product'],
@@ -525,6 +546,7 @@ class SaleService
                     reason: "Venta #{$invoiceNumber}",
                     userId: $userId,
                     saleId: $sale->id,
+                    variantId: $resolved['variant']?->id,
                 );
             }
 
@@ -557,7 +579,7 @@ class SaleService
                 }
             }
 
-            return $sale->load('details.product', 'customer', 'user', 'payments', 'restaurantOrder');
+            return $sale->load('details.product', 'details.variant', 'customer', 'user', 'payments', 'restaurantOrder');
         });
     }
 
@@ -588,7 +610,7 @@ class SaleService
                 throw new InvalidSalePaymentException('No es posible anular esta factura porque tiene devoluciones o notas crédito registradas.');
             }
 
-            $lockedSale->load('details.product');
+            $lockedSale->load('details.product', 'details.variant');
 
             $business = Business::withoutGlobalScopes()->find($lockedSale->business_id);
             $isRestaurantSale = ($business && $business->isRestaurant())
@@ -605,6 +627,7 @@ class SaleService
                         reason: "Anulación venta #{$lockedSale->invoice_number}",
                         userId: $userId,
                         saleId: $lockedSale->id,
+                        variantId: $detail->product_variant_id,
                     );
                 }
             }
@@ -615,7 +638,7 @@ class SaleService
                 'paid_amount' => 0.00,
             ]);
 
-            return $lockedSale->fresh(['details.product', 'customer', 'user']);
+            return $lockedSale->fresh(['details.product', 'details.variant', 'customer', 'user']);
         });
     }
 

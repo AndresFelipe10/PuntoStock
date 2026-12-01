@@ -166,8 +166,13 @@
                 @forelse ($products as $prod)
                     <tr>
                         <td class="ps-4">
-                            <div class="fw-bold text-dark">{{ $prod->name }}</div>
-                            <small class="text-muted">SKU: {{ $prod->sku }}</small>
+                            <div class="fw-bold text-dark">
+                                {{ $prod->name }}
+                                @if (!empty($prod->variant_label))
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Talla: {{ $prod->variant_label }}</span>
+                                @endif
+                            </div>
+                            <small class="text-muted font-monospace">SKU: {{ $prod->sku }}</small>
                         </td>
                         <td>
                             @if ($prod->category)
@@ -228,7 +233,7 @@
                         <td class="text-end pe-4">
                             @if ($prod->inventory_status !== 'normal')
                                 @can('create', App\Models\InventoryMovement::class)
-                                    <a href="{{ route('inventory.create', ['product_id' => $prod->id]) }}"
+                                    <a href="{{ route('inventory.create', array_filter(['product_id' => $prod->id, 'variant_id' => $prod->variant_id ?? null])) }}"
                                        class="btn btn-sm btn-outline-primary rounded-pill px-3"
                                        title="Registrar entrada de inventario">
                                         <i class="bi bi-plus-lg me-1"></i> Reponer

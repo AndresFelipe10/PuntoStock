@@ -7,6 +7,7 @@ use App\Exceptions\Sales\InvalidSalePaymentException;
 use App\Models\Business;
 use App\Models\Customer;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\Quotation;
 use App\Models\QuotationItem;
 use App\Models\Sale;
@@ -52,17 +53,33 @@ class QuotationService
     {
         return DB::transaction(function () use ($data, $businessId, $userId) {
             $business = Business::withoutGlobalScopes()->findOrFail($businessId);
+            $allowVariants = $business->isRetail();
             $subtotal = 0.00;
             $resolvedItems = [];
 
-            foreach ($data['items'] as $item) {
-                $product = Product::withoutGlobalScopes()
-                    ->where('business_id', $businessId)
-                    ->where('is_active', true)
-                    ->find($item['product_id']);
+            [$productsMap, $variantsMap] = ProductVariant::loadTransactionMaps(
+                $data['items'],
+                $businessId,
+                lockForUpdate: false
+            );
 
-                if (! $product || $product->isRawMaterial()) {
+            foreach ($data['items'] as $item) {
+                $product = $productsMap->get((int) ($item['product_id'] ?? 0));
+
+                if (! $product || ! $product->is_active || $product->isRawMaterial()) {
                     throw new InvalidSaleItemException('Uno de los productos seleccionados no está disponible para cotización.');
+                }
+
+                try {
+                    $variant = ProductVariant::resolveActiveForLineItem(
+                        $product,
+                        $item['product_variant_id'] ?? null,
+                        $businessId,
+                        $allowVariants,
+                        $variantsMap
+                    );
+                } catch (\InvalidArgumentException $e) {
+                    throw new InvalidSaleItemException($e->getMessage(), previous: $e);
                 }
 
                 $priceType = strtolower(trim((string) ($item['price_type'] ?? 'retail'))) ?: 'retail';
@@ -86,6 +103,7 @@ class QuotationService
 
                 $resolvedItems[] = [
                     'product' => $product,
+                    'variant' => $variant,
                     'quantity' => $quantity,
                     'unit_price' => $unitPrice,
                     'price_type' => $priceType,
@@ -221,8 +239,10 @@ class QuotationService
                 QuotationItem::create([
                     'quotation_id' => $quotation->id,
                     'product_id' => $resolved['product']->id,
+                    'product_variant_id' => $resolved['variant']?->id,
+                    'variant_label' => $resolved['variant']?->size_label,
                     'product_name' => $resolved['product']->name,
-                    'product_sku' => $resolved['product']->sku,
+                    'product_sku' => $resolved['variant']?->sku ?? $resolved['product']->sku,
                     'quantity' => $resolved['quantity'],
                     'unit_price' => $resolved['unit_price'],
                     'price_type' => $resolved['price_type'],
@@ -233,7 +253,7 @@ class QuotationService
                 ]);
             }
 
-            return $quotation->load(['items.product', 'customer', 'user']);
+            return $quotation->load(['items.product', 'items.variant', 'customer', 'user']);
         });
     }
 
@@ -317,6 +337,7 @@ class QuotationService
                     : "Convertida desde cotización {$locked->quotation_number}" . ($locked->notes ? " — {$locked->notes}" : ''),
                 'items' => $locked->items->map(fn (QuotationItem $it) => [
                     'product_id' => $it->product_id,
+                    'product_variant_id' => $it->product_variant_id,
                     'quantity' => $it->quantity,
                     'price_type' => $it->price_type ?? 'retail',
                 ])->all(),

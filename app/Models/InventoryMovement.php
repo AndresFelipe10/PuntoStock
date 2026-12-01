@@ -3,13 +3,14 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
+use App\Models\Concerns\HasProductVariant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class InventoryMovement extends Model
 {
-    use HasFactory, BelongsToTenant;
+    use HasFactory, BelongsToTenant, HasProductVariant;
 
     public const TYPE_ENTRY = 'entry';
     public const TYPE_EXIT = 'exit';
@@ -19,6 +20,7 @@ class InventoryMovement extends Model
 
     protected $fillable = [
         'product_id',
+        'product_variant_id',
         'user_id',
         'sale_id',
         'purchase_id',

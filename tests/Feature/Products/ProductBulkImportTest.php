@@ -1202,8 +1202,8 @@ class ProductBulkImportTest extends TestCase
         $readerSpreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($templatePath);
         $catalogSheet = $readerSpreadsheet->getSheetByName('Inventario_Retail');
         $this->assertNotNull($catalogSheet);
-        $this->assertSame('Tarifa IVA (%)', trim((string) $catalogSheet->getCell('G4')->getValue()));
-        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST, $catalogSheet->getDataValidation('G5')->getType());
+        $this->assertSame('Tarifa IVA (%)', trim((string) $catalogSheet->getCell('H4')->getValue()));
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST, $catalogSheet->getDataValidation('H5')->getType());
 
         // 2. Importar archivo Retail nuevo de 9 columnas (con Tarifa IVA %)
         $sheetsDataVat = [
@@ -1309,34 +1309,42 @@ class ProductBulkImportTest extends TestCase
         $expectedHeaders = [
             'A4' => 'Nombre del Producto *',
             'B4' => 'Categoría *',
-            'C4' => 'Precio de Compra / Costo',
-            'D4' => 'Precio de Venta (Al Detal) *',
-            'E4' => 'Precio al por Mayor',
-            'F4' => 'Cant. Mínima Mayorista',
-            'G4' => 'Tarifa IVA (%)',
-            'H4' => 'Stock Inicial *',
-            'I4' => 'Stock Mínimo',
-            'J4' => 'Código / SKU',
-            'K4' => 'Descripción / Notas',
+            'C4' => 'Talla / Variante',
+            'D4' => 'Precio de Compra / Costo',
+            'E4' => 'Precio de Venta (Al Detal) *',
+            'F4' => 'Precio al por Mayor',
+            'G4' => 'Cant. Mínima Mayorista',
+            'H4' => 'Tarifa IVA (%)',
+            'I4' => 'Stock Inicial *',
+            'J4' => 'Stock Mínimo',
+            'K4' => 'Código / SKU',
+            'L4' => 'Descripción / Notas',
         ];
         foreach ($expectedHeaders as $cell => $label) {
             $this->assertSame($label, $sheet1->getCell($cell)->getValue());
         }
 
-        // Validación IVA en G5 (no en I5) y formato texto '@' para SKU en J5
-        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST, $sheet1->getDataValidation('G5')->getType());
+        // Validación IVA en H5 (no en I5) y formato texto '@' para SKU en K5
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST, $sheet1->getDataValidation('H5')->getType());
         $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_NONE, $sheet1->getDataValidation('I5')->getType());
-        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('J5')->getNumberFormat()->getFormatCode());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('K5')->getNumberFormat()->getFormatCode());
 
-        // Fila ejemplo coherente
-        $this->assertSame(85000, $sheet1->getCell('C5')->getValue());
-        $this->assertSame(130000, $sheet1->getCell('D5')->getValue());
-        $this->assertSame(115000, $sheet1->getCell('E5')->getValue());
-        $this->assertSame(6, $sheet1->getCell('F5')->getValue());
-        $this->assertSame('19% (General)', $sheet1->getCell('G5')->getValue());
-        $this->assertSame(15, $sheet1->getCell('H5')->getValue());
-        $this->assertSame(3, $sheet1->getCell('I5')->getValue());
-        $this->assertSame('SUP-001', $sheet1->getCell('J5')->getValue());
+        // Filas ejemplo coherentes: fila 5 simple + filas 6-7 con variantes M/L
+        $this->assertNull($sheet1->getCell('C5')->getValue());
+        $this->assertSame(85000, $sheet1->getCell('D5')->getValue());
+        $this->assertSame(130000, $sheet1->getCell('E5')->getValue());
+        $this->assertSame(115000, $sheet1->getCell('F5')->getValue());
+        $this->assertSame(6, $sheet1->getCell('G5')->getValue());
+        $this->assertSame('19% (General)', $sheet1->getCell('H5')->getValue());
+        $this->assertSame(15, $sheet1->getCell('I5')->getValue());
+        $this->assertSame(3, $sheet1->getCell('J5')->getValue());
+        $this->assertSame('SUP-001', $sheet1->getCell('K5')->getValue());
+
+        $this->assertSame('Camisa Oxford Manga Larga', $sheet1->getCell('A6')->getValue());
+        $this->assertSame('M', $sheet1->getCell('C6')->getValue());
+        $this->assertSame('CAM-OXF-M', $sheet1->getCell('K6')->getValue());
+        $this->assertSame('L', $sheet1->getCell('C7')->getValue());
+        $this->assertSame('CAM-OXF-L', $sheet1->getCell('K7')->getValue());
     }
 
     public function test_retail_import_summary_banner_never_shows_recipe_badge_even_with_row_warnings(): void
@@ -1393,6 +1401,108 @@ class ProductBulkImportTest extends TestCase
             ->assertDontSee('receta(s) vinculada(s)')
             ->assertDontSee('plato(s)')
             ->assertDontSee('insumo(s)');
+    }
+
+    public function test_retail_bulk_import_groups_multi_row_variants_and_preserves_11_column_compatibility(): void
+    {
+        // 1. Archivo A..L con producto simple + producto multi-talla (S, M, L)
+        $sheetsData = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — RETAIL VARIANTES'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Gorra Clásica', 'Accesorios', '', 15000, 35000, 28000, 4, '19%', 20, 3, 'GOR-CLS', 'Talla única'],
+                ['Tenis Urbano Pro', 'Calzado', '38', 90000, 180000, 155000, 3, '19%', 5, 1, 'TEN-38', 'Suela blanca'],
+                ['Tenis Urbano Pro', 'Calzado', '39', 90000, 180000, 155000, 3, '19%', 8, 2, 'TEN-39', 'Suela blanca'],
+                ['Tenis Urbano Pro', 'Calzado', '40', 90000, 180000, 155000, 3, '19%', 4, 2, '', 'Suela blanca'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('retail_variantes_12col.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertEmpty($result['errors']);
+        $this->assertSame(4, $result['created_count']); // 1 simple + 3 tallas
+        $this->assertSame(2, Product::where('business_id', $this->retailBusiness->id)->count());
+
+        $gorra = Product::where('business_id', $this->retailBusiness->id)->where('name', 'Gorra Clásica')->firstOrFail();
+        $this->assertFalse((bool) $gorra->has_variants);
+        $this->assertEquals(20.0, (float) $gorra->stock);
+
+        $tenis = Product::where('business_id', $this->retailBusiness->id)->where('name', 'Tenis Urbano Pro')->firstOrFail();
+        $this->assertTrue((bool) $tenis->has_variants);
+        $this->assertEquals(17.0, (float) $tenis->stock); // 5 + 8 + 4
+        $this->assertEquals(155000.0, (float) $tenis->wholesale_price);
+
+        $variants = $tenis->variants()->orderBy('sort_order')->get();
+        $this->assertCount(3, $variants);
+        $this->assertSame('TEN-38', $variants[0]->sku);
+        $this->assertSame('TEN-39', $variants[1]->sku);
+        $this->assertNotEmpty($variants[2]->sku);
+        $this->assertStringEndsWith('-40', $variants[2]->sku);
+
+        // 2. Retrocompatibilidad 11 columnas (sin columna Talla / Variante)
+        $legacy11Sheets = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — RETAIL LEGADO 11 COL'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Morral Impermeable', 'Morrales', 45000, 95000, 80000, 3, '19%', 12, 2, 'MOR-11C', 'Legado 11 cols'],
+            ],
+        ];
+
+        $file11 = $this->createMultiSheetExcelFile('retail_legado_11col.xlsx', $legacy11Sheets);
+        $resp11 = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file11,
+                'update_existing' => '1',
+            ]);
+
+        $resp11->assertRedirect(route('products.index'));
+        $res11 = session('import_result');
+        $this->assertEmpty($res11['errors']);
+        $this->assertSame(1, $res11['created_count']);
+
+        $morral = Product::where('business_id', $this->retailBusiness->id)->where('sku', 'MOR-11C')->firstOrFail();
+        $this->assertFalse((bool) $morral->has_variants);
+        $this->assertEquals(80000.0, (float) $morral->wholesale_price);
+        $this->assertEquals(12.0, (float) $morral->stock);
     }
 }
 

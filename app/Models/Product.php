@@ -38,6 +38,7 @@ class Product extends Model
         'initial_stock',
         'min_stock',
         'is_active',
+        'has_variants',
     ];
 
     protected function casts(): array
@@ -54,6 +55,7 @@ class Product extends Model
             'initial_stock' => 'float',
             'min_stock' => 'float',
             'is_active' => 'boolean',
+            'has_variants' => 'boolean',
         ];
     }
 
@@ -406,6 +408,65 @@ class Product extends Model
         return $this->hasMany(InventoryMovement::class);
     }
 
+    public function variants(): HasMany
+    {
+        return $this->hasMany(ProductVariant::class, 'product_id')
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
+    public function activeVariants(): HasMany
+    {
+        return $this->hasMany(ProductVariant::class, 'product_id')
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
+    public function quotationItems(): HasMany
+    {
+        return $this->hasMany(QuotationItem::class, 'product_id');
+    }
+
+    public function saleReturnItems(): HasMany
+    {
+        return $this->hasMany(SaleReturnItem::class, 'product_id');
+    }
+
+    public function saleReturnExchangeItems(): HasMany
+    {
+        return $this->hasMany(SaleReturnExchangeItem::class, 'product_id');
+    }
+
+    public function purchaseItems(): HasMany
+    {
+        return $this->hasMany(PurchaseItem::class, 'product_id');
+    }
+
+    public function syncStockFromVariants(): float
+    {
+        $total = round((float) $this->variants()->sum('stock'), 3);
+        $this->update(['stock' => $total]);
+        $this->stock = $total;
+
+        return $total;
+    }
+
+    public function hasVariantHistory(): bool
+    {
+        $variantIds = $this->variants()->pluck('id');
+        if ($variantIds->isEmpty()) {
+            return false;
+        }
+
+        return InventoryMovement::withoutGlobalScopes()->whereIn('product_variant_id', $variantIds)->exists()
+            || SaleDetail::whereIn('product_variant_id', $variantIds)->exists()
+            || QuotationItem::whereIn('product_variant_id', $variantIds)->exists()
+            || SaleReturnItem::whereIn('product_variant_id', $variantIds)->exists()
+            || SaleReturnExchangeItem::whereIn('product_variant_id', $variantIds)->exists()
+            || PurchaseItem::whereIn('product_variant_id', $variantIds)->exists();
+    }
+
     public function recipeItems(): HasMany
     {
         return $this->hasMany(ProductRecipe::class, 'product_id');
@@ -543,10 +604,15 @@ class Product extends Model
 
         do {
             $candidateSku = sprintf('%s%03d', $prefix, $candidateNumber);
-            $exists = static::withoutGlobalScopes()
+            $existsInProducts = static::withoutGlobalScopes()
                 ->where('business_id', $businessId)
                 ->where('sku', $candidateSku)
                 ->exists();
+            $existsInVariants = ProductVariant::withoutGlobalScopes()
+                ->where('business_id', $businessId)
+                ->where('sku', $candidateSku)
+                ->exists();
+            $exists = $existsInProducts || $existsInVariants;
             $candidateNumber++;
         } while ($exists);
 

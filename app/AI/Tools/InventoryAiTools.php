@@ -4,6 +4,7 @@ namespace App\AI\Tools;
 
 use App\AI\DTOs\AiQueryResult;
 use App\Models\Product;
+use App\Models\ProductVariant;
 
 class InventoryAiTools
 {
@@ -12,12 +13,19 @@ class InventoryAiTools
      */
     public function lowStock(int $businessId): AiQueryResult
     {
-        $baseQuery = Product::where('business_id', $businessId)
+        $simpleQuery = Product::where('business_id', $businessId)
             ->where('is_active', true)
+            ->where('has_variants', false)
             ->whereColumn('stock', '<=', 'min_stock')
             ->where('stock', '>', 0);
 
-        $totalCount = $baseQuery->count();
+        $variantQuery = ProductVariant::where('business_id', $businessId)
+            ->where('is_active', true)
+            ->whereHas('product', fn ($q) => $q->where('is_active', true)->where('has_variants', true))
+            ->whereColumn('stock', '<=', 'min_stock')
+            ->where('stock', '>', 0);
+
+        $totalCount = $simpleQuery->count() + $variantQuery->count();
 
         if ($totalCount === 0) {
             return new AiQueryResult(
@@ -27,37 +35,61 @@ class InventoryAiTools
             );
         }
 
-        $products = (clone $baseQuery)
+        $simpleItems = (clone $simpleQuery)
             ->orderBy('stock', 'asc')
             ->limit(10)
-            ->get();
+            ->get()
+            ->map(function ($p) {
+                $deficit = round(max(0, (float) $p->min_stock - (float) $p->stock), 3);
+                if (fmod($deficit, 1.0) === 0.0) {
+                    $deficit = (int) $deficit;
+                }
 
-        $data = $products->map(function ($p) {
-            $deficit = round(max(0, (float) $p->min_stock - (float) $p->stock), 3);
-            if (fmod($deficit, 1.0) === 0.0) {
-                $deficit = (int) $deficit;
-            }
+                $unit = $p->unitAbbreviation();
+                return [
+                    '_sort' => (float) $p->stock,
+                    'name' => $p->name,
+                    'sku' => $p->sku,
+                    'stock' => $p->isRawMaterial() ? Product::formatQuantityValue($p->stock) . ' ' . $unit : $p->stock,
+                    'min_stock' => $p->isRawMaterial() ? Product::formatQuantityValue($p->min_stock) . ' ' . $unit : $p->min_stock,
+                    'deficit' => $p->isRawMaterial() ? Product::formatQuantityValue($deficit) . ' ' . $unit : $deficit,
+                    'unit' => $unit,
+                ];
+            });
 
-            $unit = $p->unitAbbreviation();
-            $stockVal = $p->isRawMaterial()
-                ? Product::formatQuantityValue($p->stock) . ' ' . $unit
-                : $p->stock;
-            $minStockVal = $p->isRawMaterial()
-                ? Product::formatQuantityValue($p->min_stock) . ' ' . $unit
-                : $p->min_stock;
-            $deficitVal = $p->isRawMaterial()
-                ? Product::formatQuantityValue($deficit) . ' ' . $unit
-                : $deficit;
+        $variantItems = (clone $variantQuery)
+            ->with('product')
+            ->orderBy('stock', 'asc')
+            ->limit(10)
+            ->get()
+            ->map(function ($v) {
+                $prod = $v->product;
+                $deficit = round(max(0, (float) $v->min_stock - (float) $v->stock), 3);
+                if (fmod($deficit, 1.0) === 0.0) {
+                    $deficit = (int) $deficit;
+                }
+                $unit = $prod ? $prod->unitAbbreviation() : 'und.';
+                return [
+                    '_sort' => (float) $v->stock,
+                    'name' => ($prod?->name ?? 'Producto') . " (Talla: {$v->size_label})",
+                    'size' => $v->size_label,
+                    'sku' => $v->sku,
+                    'stock' => $v->stock,
+                    'min_stock' => $v->min_stock,
+                    'deficit' => $deficit,
+                    'unit' => $unit,
+                ];
+            });
 
-            return [
-                'name' => $p->name,
-                'sku' => $p->sku,
-                'stock' => $stockVal,
-                'min_stock' => $minStockVal,
-                'deficit' => $deficitVal,
-                'unit' => $unit,
-            ];
-        })->toArray();
+        $data = $simpleItems->concat($variantItems)
+            ->sortBy('_sort')
+            ->take(10)
+            ->map(function ($row) {
+                unset($row['_sort']);
+                return $row;
+            })
+            ->values()
+            ->toArray();
 
         return new AiQueryResult(
             intent: 'low_stock_products',
@@ -72,11 +104,17 @@ class InventoryAiTools
      */
     public function outOfStock(int $businessId): AiQueryResult
     {
-        $baseQuery = Product::where('business_id', $businessId)
+        $simpleQuery = Product::where('business_id', $businessId)
             ->where('is_active', true)
+            ->where('has_variants', false)
             ->where('stock', '<=', 0);
 
-        $totalCount = $baseQuery->count();
+        $variantQuery = ProductVariant::where('business_id', $businessId)
+            ->where('is_active', true)
+            ->whereHas('product', fn ($q) => $q->where('is_active', true)->where('has_variants', true))
+            ->where('stock', '<=', 0);
+
+        $totalCount = $simpleQuery->count() + $variantQuery->count();
 
         if ($totalCount === 0) {
             return new AiQueryResult(
@@ -87,28 +125,43 @@ class InventoryAiTools
             );
         }
 
-        $products = (clone $baseQuery)
+        $simpleItems = (clone $simpleQuery)
             ->orderBy('name', 'asc')
             ->limit(10)
-            ->get();
+            ->get()
+            ->map(function ($p) {
+                $unit = $p->unitAbbreviation();
+                return [
+                    'name' => $p->name,
+                    'sku' => $p->sku,
+                    'stock' => $p->isRawMaterial() ? '0 ' . $unit : $p->stock,
+                    'min_stock' => $p->isRawMaterial() ? Product::formatQuantityValue($p->min_stock) . ' ' . $unit : $p->min_stock,
+                    'unit' => $unit,
+                ];
+            });
 
-        $data = $products->map(function ($p) {
-            $unit = $p->unitAbbreviation();
-            $stockVal = $p->isRawMaterial()
-                ? '0 ' . $unit
-                : $p->stock;
-            $minStockVal = $p->isRawMaterial()
-                ? Product::formatQuantityValue($p->min_stock) . ' ' . $unit
-                : $p->min_stock;
+        $variantItems = (clone $variantQuery)
+            ->with('product')
+            ->limit(10)
+            ->get()
+            ->map(function ($v) {
+                $prod = $v->product;
+                $unit = $prod ? $prod->unitAbbreviation() : 'und.';
+                return [
+                    'name' => ($prod?->name ?? 'Producto') . " (Talla: {$v->size_label})",
+                    'size' => $v->size_label,
+                    'sku' => $v->sku,
+                    'stock' => $v->stock,
+                    'min_stock' => $v->min_stock,
+                    'unit' => $unit,
+                ];
+            });
 
-            return [
-                'name' => $p->name,
-                'sku' => $p->sku,
-                'stock' => $stockVal,
-                'min_stock' => $minStockVal,
-                'unit' => $unit,
-            ];
-        })->toArray();
+        $data = $simpleItems->concat($variantItems)
+            ->sortBy('name')
+            ->take(10)
+            ->values()
+            ->toArray();
 
         return new AiQueryResult(
             intent: 'out_of_stock_products',

@@ -313,9 +313,33 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     function round2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
 
-    function addToQuotation(p) {
+    function addToQuotation(p, chosenVariant = null) {
         const prodId = parseInt(p.id, 10);
-        const existing = cart.find(c => c.product_id === prodId);
+
+        let resolvedVariant = chosenVariant;
+        if (p.has_variants && Array.isArray(p.variants) && p.variants.length > 0) {
+            if (!resolvedVariant && p.matched_variant_id) {
+                resolvedVariant = p.variants.find(v => parseInt(v.id, 10) === parseInt(p.matched_variant_id, 10)) || null;
+            }
+            if (!resolvedVariant) {
+                searchResults.style.display = 'none';
+                window.openVariantPickerModal(p, {
+                    allowZeroStock: true,
+                    subtitle: 'Elige la talla o variante para incluir en la cotización:',
+                    onSelect: function (variantObj) {
+                        addToQuotation(p, variantObj);
+                    }
+                });
+                return;
+            }
+        }
+
+        const variantId = resolvedVariant ? parseInt(resolvedVariant.id, 10) : null;
+        const variantLabel = resolvedVariant ? (resolvedVariant.size_label || '') : null;
+        const effectiveSku = resolvedVariant ? (resolvedVariant.sku || p.sku || '') : (p.sku || '');
+        const effectiveStock = resolvedVariant ? parseFloat(resolvedVariant.stock || 0) : parseFloat(p.stock || 0);
+
+        const existing = cart.find(c => c.product_id === prodId && (c.product_variant_id || null) === (variantId || null));
         if (existing) {
             existing.quantity += 1;
             applyAutoWholesaleRule(existing);
@@ -325,9 +349,11 @@ document.addEventListener('DOMContentLoaded', function () {
             const wholesaleMinQty = getWholesaleMinQty(p);
             const newItem = {
                 product_id: prodId,
+                product_variant_id: variantId,
+                variant_label: variantLabel,
                 name: p.name,
-                sku: p.sku || '',
-                stock: parseFloat(p.stock || 0),
+                sku: effectiveSku,
+                stock: effectiveStock,
                 sale_price: retailPrice,
                 wholesale_price: wholesalePrice,
                 wholesale_min_qty: wholesaleMinQty,
@@ -421,12 +447,21 @@ document.addEventListener('DOMContentLoaded', function () {
                     ? `<div><span class="badge bg-light text-muted border mt-1" style="font-size:0.66rem;">Solo detal</span></div>`
                     : '');
 
+            const variantBadge = item.variant_label
+                ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size:0.68rem;">Talla: ${esc(item.variant_label)}</span>`
+                : '';
+            const variantHidden = item.product_variant_id
+                ? `<input type="hidden" name="items[${idx}][product_variant_id]" value="${item.product_variant_id}">`
+                : '';
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>
                     <span class="fw-semibold">${esc(item.name)}</span>
+                    ${variantBadge}
                     <small class="text-muted d-block font-monospace">${esc(item.sku)}</small>
                     <input type="hidden" name="items[${idx}][product_id]" value="${item.product_id}">
+                    ${variantHidden}
                     <input type="hidden" name="items[${idx}][price_type]" value="${activeTier}">
                 </td>
                 <td class="text-center">
@@ -494,11 +529,35 @@ document.addEventListener('DOMContentLoaded', function () {
         const q = this.value.trim().toLowerCase();
         searchResults.innerHTML = '';
         if (!q) { searchResults.style.display = 'none'; return; }
-        const matches = catalog.filter(p => (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q)).slice(0, 12);
-        if (matches.length === 0) {
+        const matches = [];
+        for (const p of catalog) {
+            const nameMatch = (p.name || '').toLowerCase().includes(q);
+            const skuMatch = (p.sku || '').toLowerCase().includes(q);
+            if (p.has_variants && Array.isArray(p.variants)) {
+                const exactVar = p.variants.find(v => (v.sku || '').toLowerCase() === q);
+                const partialVar = exactVar || p.variants.find(v =>
+                    (v.sku || '').toLowerCase().includes(q)
+                    || (v.size_label || '').toLowerCase() === q
+                );
+                if (partialVar && !nameMatch && !skuMatch) {
+                    matches.push({
+                        ...p,
+                        matched_variant_id: partialVar.id,
+                        matched_variant_label: partialVar.size_label,
+                        matched_variant_sku: partialVar.sku,
+                    });
+                    continue;
+                }
+            }
+            if (nameMatch || skuMatch) {
+                matches.push(p);
+            }
+        }
+        const topMatches = matches.slice(0, 12);
+        if (topMatches.length === 0) {
             searchResults.innerHTML = '<div class="list-group-item text-muted small">Sin coincidencias</div>';
         } else {
-            matches.forEach(p => {
+            topMatches.forEach(p => {
                 const wp = getWholesalePrice(p);
                 const dispPrice = (activeGlobalTier === 'wholesale' && wp > 0) ? wp : p.sale_price;
                 const badgeHtml = activeGlobalTier === 'wholesale'
@@ -506,10 +565,16 @@ document.addEventListener('DOMContentLoaded', function () {
                         ? '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1" style="font-size:0.66rem;">Mayor</span>'
                         : '<span class="badge bg-light text-muted border ms-1" style="font-size:0.66rem;">Solo detal</span>')
                     : '';
+                const varBadgeHtml = p.matched_variant_id
+                    ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size:0.66rem;">Talla: ${esc(p.matched_variant_label)}</span>`
+                    : (p.has_variants && Array.isArray(p.variants) && p.variants.length > 0
+                        ? `<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1" style="font-size:0.66rem;">${p.variants.length} tallas</span>`
+                        : '');
+                const dispSku = p.matched_variant_sku || p.sku || '';
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2';
-                btn.innerHTML = `<span><strong>${esc(p.name)}</strong> <small class="text-muted font-monospace ms-1">${esc(p.sku)}</small>${badgeHtml}</span><span class="fw-bold font-monospace text-primary">$${fmtCop(dispPrice)}</span>`;
+                btn.innerHTML = `<span><strong>${esc(p.name)}</strong>${varBadgeHtml} <small class="text-muted font-monospace ms-1">${esc(dispSku)}</small>${badgeHtml}</span><span class="fw-bold font-monospace text-primary">$${fmtCop(dispPrice)}</span>`;
                 btn.addEventListener('click', () => addToQuotation(p));
                 searchResults.appendChild(btn);
             });
@@ -522,7 +587,25 @@ document.addEventListener('DOMContentLoaded', function () {
             e.preventDefault();
             const q = this.value.trim().toLowerCase();
             if (!q) return;
-            const exact = catalog.find(p => (p.sku || '').toLowerCase() === q);
+            let exact = null;
+            for (const p of catalog) {
+                if (p.has_variants && Array.isArray(p.variants)) {
+                    const vMatch = p.variants.find(v => (v.sku || '').toLowerCase() === q);
+                    if (vMatch) {
+                        exact = {
+                            ...p,
+                            matched_variant_id: vMatch.id,
+                            matched_variant_label: vMatch.size_label,
+                            matched_variant_sku: vMatch.sku,
+                        };
+                        break;
+                    }
+                }
+                if ((p.sku || '').toLowerCase() === q) {
+                    exact = p;
+                    break;
+                }
+            }
             if (exact) {
                 addToQuotation(exact);
             } else {
@@ -618,4 +701,5 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 </script>
+@include('products.partials.variant-picker-modal')
 @endsection

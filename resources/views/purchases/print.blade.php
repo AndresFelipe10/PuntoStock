@@ -110,6 +110,9 @@
                     <tr>
                         <td>
                             <strong>{{ $item->product_name }}</strong>
+                            @if ($item->display_variant_label)
+                                <span style="display:inline-block; border:1px solid #000; padding:0 4px; font-size:9px; font-weight:700; border-radius:2px; margin-left:4px; color:#000;">Talla: {{ $item->display_variant_label }}</span>
+                            @endif
                             @if ($item->product_sku)<div style="font-size: 11px; color: #666;">SKU: {{ $item->product_sku }}</div>@endif
                         </td>
                         <td class="text-end">{{ \App\Models\Product::formatQuantityValue($item->quantity) }} {{ $unitAbbr }}</td>

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Product;
 
 use App\Http\Requests\Concerns\NormalizesCopMonetaryFields;
+use App\Http\Requests\Concerns\ValidatesProductVariants;
 use App\Models\Product;
 use App\Services\Tenant\TenantManager;
 use Illuminate\Foundation\Http\FormRequest;
@@ -10,7 +11,7 @@ use Illuminate\Validation\Rule;
 
 class StoreProductRequest extends FormRequest
 {
-    use NormalizesCopMonetaryFields;
+    use NormalizesCopMonetaryFields, ValidatesProductVariants;
 
     /**
      * Determine if the user is authorized to make this request.
@@ -53,14 +54,21 @@ class StoreProductRequest extends FormRequest
             'wholesale_price' => ['nullable', 'numeric', 'gt:0', 'lte:sale_price', 'max:999999999.99'],
             'wholesale_min_qty' => ['nullable', 'numeric', 'min:2', 'max:999999'],
             'tax_rate' => ['nullable', 'numeric', Rule::in([0, 5, 19])],
-            'stock' => [($isRestaurant && $this->input('product_type', 'dish') === 'dish') ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
+            'stock' => [($this->boolean('has_variants') || ($isRestaurant && $this->input('product_type', 'dish') === 'dish')) ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
             'initial_stock' => ['nullable', 'numeric', 'min:0'],
             'cost_per_unit' => ['nullable', 'numeric', 'min:0'],
             'cost_reference_qty' => ['nullable', 'numeric', 'min:0.001'],
             'cost_reference_label' => ['nullable', 'string', 'max:50'],
             'cost_reference_preset' => ['nullable', 'string', 'max:50'],
-            'min_stock' => [($isRestaurant && $this->input('product_type', 'dish') === 'dish') ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
+            'min_stock' => [($this->boolean('has_variants') || ($isRestaurant && $this->input('product_type', 'dish') === 'dish')) ? 'nullable' : 'required', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,3})?$/'],
             'is_active' => ['nullable', 'boolean'],
+            'has_variants' => ['nullable', 'boolean'],
+            'variants' => [$this->boolean('has_variants') ? 'required' : 'nullable', 'array', $this->boolean('has_variants') ? 'min:1' : 'min:0', 'max:60'],
+            'variants.*.size_label' => ['required_with:variants.*', 'string', 'max:30'],
+            'variants.*.sku' => ['nullable', 'string', 'max:60'],
+            'variants.*.stock' => ['required_with:variants.*', 'numeric', 'min:0', 'max:999999', 'regex:/^\d+(\.\d{1,3})?$/'],
+            'variants.*.min_stock' => ['nullable', 'numeric', 'min:0', 'max:999999', 'regex:/^\d+(\.\d{1,3})?$/'],
+            'variants.*.is_active' => ['nullable', 'boolean'],
             'recipe_items' => ['nullable', 'array'],
             'recipe_items.*.ingredient_id' => ['required_with:recipe_items', 'integer'],
             'recipe_items.*.quantity' => ['required_with:recipe_items', 'numeric', 'min:0.001'],
@@ -74,13 +82,19 @@ class StoreProductRequest extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
+            $tenant = app(TenantManager::class)->get();
+            $tenantId = $tenant?->id ?? app(TenantManager::class)->id();
+
+            $this->validateProductVariantsAndCrossSkus(
+                $validator,
+                (int) $tenantId,
+                $this->boolean('has_variants')
+            );
+
             $recipeItems = $this->input('recipe_items');
             if (!is_array($recipeItems)) {
                 return;
             }
-
-            $tenant = app(TenantManager::class)->get();
-            $tenantId = $tenant?->id ?? app(TenantManager::class)->id();
 
             foreach ($recipeItems as $index => $item) {
                 if (empty($item['ingredient_id'])) {
@@ -211,6 +225,16 @@ class StoreProductRequest extends FormRequest
         $taxRate = ($rawTaxRate === '' || $rawTaxRate === null) ? null : $rawTaxRate;
 
         $isRetailStandard = ! $isRestaurant && $productType === 'standard';
+        $hasVariants = $isRetailStandard && filter_var($this->input('has_variants', false), FILTER_VALIDATE_BOOLEAN);
+        $normalizedVariants = $hasVariants && is_array($this->input('variants'))
+            ? $this->normalizeVariantsInput($this->input('variants'))
+            : [];
+
+        if ($hasVariants) {
+            $stock = '0';
+            $initialStock = 0.0;
+        }
+
         $wholesalePrice = null;
         $wholesaleMinQty = null;
 
@@ -243,9 +267,11 @@ class StoreProductRequest extends FormRequest
             'cost_per_unit' => $costPerUnit,
             'cost_reference_qty' => $costRefQty,
             'cost_reference_label' => $costRefLabel,
-            'min_stock' => ($isRestaurant && $productType === 'dish' && ($this->input('min_stock') === null || $this->input('min_stock') === '')) ? '0' : ($this->input('min_stock') ?? '0'),
+            'min_stock' => $hasVariants ? '0' : (($isRestaurant && $productType === 'dish' && ($this->input('min_stock') === null || $this->input('min_stock') === '')) ? '0' : ($this->input('min_stock') ?? '0')),
             'product_type' => $productType,
             'base_unit' => $baseUnit,
+            'has_variants' => $hasVariants,
+            'variants' => $normalizedVariants,
         ]);
     }
 

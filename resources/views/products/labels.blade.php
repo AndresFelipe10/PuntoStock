@@ -33,14 +33,22 @@
                     <div class="input-group input-group-sm" style="max-width: 320px;">
                         <span class="input-group-text bg-light"><i class="bi bi-plus-circle text-primary"></i></span>
                         <select id="addProductLabelSelect" class="form-select">
-                            <option value="">+ Agregar otro producto al lote...</option>
+                            <option value="">+ Agregar producto o talla al lote...</option>
                             @foreach ($products as $prod)
-                                <option value="{{ $prod->id }}"
-                                        data-name="{{ $prod->name }}"
-                                        data-sku="{{ $prod->sku }}"
-                                        data-price="{{ number_format($prod->sale_price, 0, ',', '.') }}">
-                                    {{ $prod->sku }} — {{ $prod->name }}
-                                </option>
+                                @if ($prod->has_variants && $prod->activeVariants->isNotEmpty())
+                                    <option value="all:{{ $prod->id }}">
+                                        [Todas las tallas] {{ $prod->name }} ({{ $prod->activeVariants->count() }} tallas)
+                                    </option>
+                                    @foreach ($prod->activeVariants as $variant)
+                                        <option value="var:{{ $prod->id }}:{{ $variant->id }}">
+                                            {{ $variant->sku }} — {{ $prod->name }} (Talla: {{ $variant->size_label }})
+                                        </option>
+                                    @endforeach
+                                @else
+                                    <option value="prod:{{ $prod->id }}">
+                                        {{ $prod->sku }} — {{ $prod->name }}
+                                    </option>
+                                @endif
                             @endforeach
                         </select>
                     </div>
@@ -103,12 +111,33 @@
 </form>
 
 @php
-    $catalogJson = $products->map(fn ($p) => [
-        'id' => $p->id,
-        'name' => $p->name,
-        'sku' => $p->sku,
-        'price_fmt' => number_format($p->sale_price, 0, ',', '.'),
-    ])->values();
+    $catalogJson = collect();
+    foreach ($products as $p) {
+        if ($p->has_variants && $p->activeVariants->isNotEmpty()) {
+            foreach ($p->activeVariants as $v) {
+                $catalogJson->push([
+                    'key' => "var:{$p->id}:{$v->id}",
+                    'id' => $p->id,
+                    'variant_id' => $v->id,
+                    'variant_label' => $v->size_label,
+                    'name' => $p->name,
+                    'sku' => $v->sku,
+                    'price_fmt' => number_format($p->sale_price, 0, ',', '.'),
+                ]);
+            }
+        } else {
+            $catalogJson->push([
+                'key' => "prod:{$p->id}",
+                'id' => $p->id,
+                'variant_id' => null,
+                'variant_label' => null,
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'price_fmt' => number_format($p->sale_price, 0, ',', '.'),
+            ]);
+        }
+    }
+    $catalogJson = $catalogJson->values();
 @endphp
 
 <script>
@@ -122,10 +151,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
     let rows = [];
     preselectedIds.forEach(id => {
-        const prod = catalog.find(p => p.id === id);
-        if (prod) {
-            rows.push({ ...prod, copies: 1 });
-        }
+        const matches = catalog.filter(p => p.id === id);
+        matches.forEach(item => {
+            rows.push({ ...item, copies: 1 });
+        });
     });
 
     function escapeHtml(str) {
@@ -138,6 +167,15 @@ document.addEventListener('DOMContentLoaded', function () {
         btnGen.disabled = rows.length === 0;
     }
 
+    function addCatalogItemToRows(item) {
+        const existing = rows.find(r => r.key === item.key);
+        if (existing) {
+            existing.copies = Math.min(100, existing.copies + 1);
+        } else {
+            rows.push({ ...item, copies: 1 });
+        }
+    }
+
     function render() {
         tbody.innerHTML = '';
         if (rows.length === 0) {
@@ -148,10 +186,17 @@ document.addEventListener('DOMContentLoaded', function () {
 
         rows.forEach((row, idx) => {
             const tr = document.createElement('tr');
+            const variantInput = row.variant_id
+                ? `<input type="hidden" name="items[${idx}][variant_id]" value="${row.variant_id}">`
+                : '';
+            const sizeBadge = row.variant_label
+                ? ` <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Talla: ${escapeHtml(row.variant_label)}</span>`
+                : '';
             tr.innerHTML = `
                 <td class="fw-semibold">
-                    ${escapeHtml(row.name)}
+                    ${escapeHtml(row.name)}${sizeBadge}
                     <input type="hidden" name="items[${idx}][product_id]" value="${row.id}">
+                    ${variantInput}
                 </td>
                 <td><span class="badge bg-light text-dark border font-monospace">${escapeHtml(row.sku)}</span></td>
                 <td class="text-end font-monospace">$${escapeHtml(row.price_fmt)}</td>
@@ -192,14 +237,14 @@ document.addEventListener('DOMContentLoaded', function () {
 
     if (addSelect) {
         addSelect.addEventListener('change', function () {
-            const id = parseInt(this.value, 10);
-            if (!id) return;
-            const existing = rows.find(r => r.id === id);
-            if (existing) {
-                existing.copies = Math.min(100, existing.copies + 1);
+            const val = String(this.value || '');
+            if (!val) return;
+            if (val.startsWith('all:')) {
+                const pid = parseInt(val.split(':')[1], 10);
+                catalog.filter(p => p.id === pid).forEach(addCatalogItemToRows);
             } else {
-                const prod = catalog.find(p => p.id === id);
-                if (prod) rows.push({ ...prod, copies: 1 });
+                const match = catalog.find(p => p.key === val);
+                if (match) addCatalogItemToRows(match);
             }
             this.selectedIndex = 0;
             render();

@@ -130,6 +130,76 @@
             @endif
         </div>
 
+        @if (!($currentBusiness?->isRestaurant() ?? false) && $product->has_variants && $product->variants->isNotEmpty())
+            <div class="card card-custom p-4 bg-white mb-4">
+                <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2 flex-wrap gap-2">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-rulers text-primary me-2"></i>Tallas y Variantes</h5>
+                    <a href="{{ route('products.labels.index', ['product_ids' => [$product->id]]) }}" class="btn btn-outline-dark btn-sm rounded-pill px-3 fw-semibold">
+                        <i class="bi bi-upc-scan me-1"></i> Imprimir Lote por Tallas
+                    </a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle table-hover mb-0">
+                        <thead class="table-light small text-uppercase text-muted">
+                            <tr>
+                                <th>Talla</th>
+                                <th>SKU Escaneable</th>
+                                <th class="text-center">Stock / Mín.</th>
+                                <th class="text-center">Estado</th>
+                                <th class="text-end">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($product->variants as $variant)
+                                @php
+                                    $vOut = (float) $variant->stock <= 0;
+                                    $vLow = (float) $variant->stock <= (float) $variant->min_stock;
+                                @endphp
+                                <tr class="{{ $variant->is_active ? '' : 'opacity-50' }}">
+                                    <td class="fw-bold" style="color: #1B2A49;">{{ $variant->size_label }}</td>
+                                    <td><span class="badge bg-light text-dark border font-monospace">{{ $variant->sku }}</span></td>
+                                    <td class="text-center">
+                                        <span class="fw-bold {{ $vOut ? 'text-danger' : ($vLow ? 'text-warning-emphasis' : 'text-success') }}">
+                                            {{ \App\Models\Product::formatQuantityValue($variant->stock) }}
+                                        </span>
+                                        <span class="text-muted small">/ {{ \App\Models\Product::formatQuantityValue($variant->min_stock) }}</span>
+                                    </td>
+                                    <td class="text-center">
+                                        @if (! $variant->is_active)
+                                            <span class="badge bg-secondary-subtle text-secondary border rounded-pill">Inactiva</span>
+                                        @elseif ($vOut)
+                                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill">Agotada</span>
+                                        @elseif ($vLow)
+                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill">Stock Bajo</span>
+                                        @else
+                                            <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Disponible</span>
+                                        @endif
+                                    </td>
+                                    <td class="text-end">
+                                        <div class="d-inline-flex gap-1">
+                                            @can('create', App\Models\InventoryMovement::class)
+                                                <a href="{{ route('inventory.create', ['product_id' => $product->id, 'variant_id' => $variant->id]) }}"
+                                                   class="btn btn-sm btn-outline-primary rounded-pill px-2.5"
+                                                   title="Ajustar stock de talla {{ $variant->size_label }}">
+                                                    <i class="bi bi-arrow-left-right"></i>
+                                                </a>
+                                            @endcan
+                                            <a href="{{ route('products.labels.single', [$product, 'variant_id' => $variant->id]) }}"
+                                               target="_blank"
+                                               class="btn btn-sm btn-outline-dark rounded-pill px-2.5"
+                                               title="Imprimir etiqueta SKU {{ $variant->sku }}">
+                                                <i class="bi bi-upc-scan"></i>
+                                            </a>
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
+
         @if ($product->recipeItems->isNotEmpty())
             <div class="card card-custom p-4 bg-white mb-4">
                 <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
@@ -219,6 +289,16 @@
                     <div class="small font-monospace fw-bold mt-1">{{ $product->sku }} · ${{ number_format($product->sale_price, 0, ',', '.') }}</div>
                 </div>
                 <form method="GET" action="{{ route('products.labels.single', $product) }}" target="_blank" class="row g-2 align-items-end">
+                    @if (!($currentBusiness?->isRestaurant() ?? false) && $product->has_variants && $product->variants->where('is_active', true)->isNotEmpty())
+                        <div class="col-12">
+                            <label for="singleLabelVariant" class="form-label small text-muted mb-1">Talla / Variante</label>
+                            <select id="singleLabelVariant" name="variant_id" class="form-select form-select-sm font-monospace">
+                                @foreach ($product->variants->where('is_active', true) as $vOpt)
+                                    <option value="{{ $vOpt->id }}">Talla {{ $vOpt->size_label }} ({{ $vOpt->sku }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
                     <div class="col-4">
                         <label for="singleLabelCopies" class="form-label small text-muted mb-1">Copias</label>
                         <input type="number" id="singleLabelCopies" name="copies" class="form-control form-control-sm text-center font-monospace" value="1" min="1" max="100">

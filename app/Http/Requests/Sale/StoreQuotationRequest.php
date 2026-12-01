@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Sale;
 
 use App\Http\Requests\Concerns\NormalizesCopMonetaryFields;
+use App\Http\Requests\Concerns\ValidatesProductVariants;
 use App\Models\Product;
 use App\Models\Quotation;
 use Illuminate\Foundation\Http\FormRequest;
@@ -12,6 +13,7 @@ use Illuminate\Validation\Rule;
 class StoreQuotationRequest extends FormRequest
 {
     use NormalizesCopMonetaryFields;
+    use ValidatesProductVariants;
 
     public function authorize(): bool
     {
@@ -39,6 +41,7 @@ class StoreQuotationRequest extends FormRequest
                 'required',
                 Rule::exists('products', 'id')->where('business_id', $businessId),
             ],
+            'items.*.product_variant_id' => ['nullable', 'integer'],
             'items.*.quantity' => ['required', 'numeric', 'min:0.001', 'max:99999'],
             'items.*.price_type' => ['nullable', Rule::in(['retail', 'wholesale'])],
         ];
@@ -62,6 +65,7 @@ class StoreQuotationRequest extends FormRequest
                         ? strtolower(trim((string) $it['price_type']))
                         : 'retail';
                     $it['price_type'] = $pt;
+                    $it['product_variant_id'] = $this->normalizeLineItemVariantId($it['product_variant_id'] ?? null);
                 }
                 $normalizedItems[] = $it;
             }
@@ -80,7 +84,9 @@ class StoreQuotationRequest extends FormRequest
 
                 $productIds = collect($items)->pluck('product_id')->filter()->unique();
                 if ($productIds->isNotEmpty()) {
+                    $resolvedBusinessId = (int) ($business?->id ?? session('current_business_id'));
                     $productsMap = Product::whereIn('id', $productIds)->get()->keyBy('id');
+                    $variantsMap = $this->loadLineItemVariantsMap($items, $resolvedBusinessId);
 
                     foreach ($items as $index => $item) {
                         $pid = $item['product_id'] ?? null;
@@ -92,6 +98,15 @@ class StoreQuotationRequest extends FormRequest
                             );
                             continue;
                         }
+                        $this->validateLineItemVariant(
+                            $validator,
+                            "items.{$index}.product_variant_id",
+                            $prod,
+                            $item['product_variant_id'] ?? null,
+                            $variantsMap,
+                            $resolvedBusinessId,
+                            $isRestaurant
+                        );
                         if (($item['price_type'] ?? 'retail') === 'wholesale') {
                             if ($isRestaurant) {
                                 $validator->errors()->add("items.{$index}.price_type", 'La tarifa al por mayor aplica únicamente para comercios Retail.');

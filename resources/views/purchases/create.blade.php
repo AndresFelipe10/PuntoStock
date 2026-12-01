@@ -754,11 +754,18 @@ document.addEventListener('DOMContentLoaded', function () {
                           data-idx="${idx}" value="${safeWholesalePrice}" placeholder="Nuevo P. Mayor">
                    <div class="text-muted mt-1" style="font-size: 0.7rem;" data-wholesale-preview="${idx}"></div>`
                 : '';
+            const variantBadge = item.variant_label
+                ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.72rem;">Talla: ${escHtml(item.variant_label)}</span>`
+                : '';
+            const variantHidden = item.product_variant_id
+                ? `<input type="hidden" name="items[${idx}][product_variant_id]" value="${item.product_variant_id}">`
+                : '';
             return `
             <tr data-item-idx="${idx}">
                 <td class="col-item-product">
                     <input type="hidden" name="items[${idx}][product_id]" value="${item.id}">
-                    <div class="fw-bold text-dark">${escHtml(item.name)}</div>
+                    ${variantHidden}
+                    <div class="fw-bold text-dark">${escHtml(item.name)}${variantBadge}</div>
                     <div class="text-muted" style="font-size: 0.76rem;">
                         SKU: <span class="font-monospace">${escHtml(item.sku || '—')}</span> · Stock actual:
                         <strong>${item.stock} ${escHtml(item.unit_abbreviation)}</strong>
@@ -806,8 +813,30 @@ document.addEventListener('DOMContentLoaded', function () {
         calculateTotalsAndRefreshRows();
     }
 
-    function addProductToPurchase(prod) {
-        const existingIdx = items.findIndex(i => parseInt(i.id, 10) === parseInt(prod.id, 10));
+    function addProductToPurchase(prod, chosenVariant = null) {
+        let resolvedVariant = chosenVariant;
+        if (prod.has_variants && Array.isArray(prod.variants) && prod.variants.length > 0 && !resolvedVariant) {
+            if (prod.matched_variant_id) {
+                resolvedVariant = prod.variants.find(v => parseInt(v.id, 10) === parseInt(prod.matched_variant_id, 10)) || null;
+            }
+            if (!resolvedVariant) {
+                window.openVariantPickerModal(prod, {
+                    allowZeroStock: true,
+                    subtitle: 'Elige la talla que ingresa en esta factura de compra:',
+                    onSelect: function (variantObj) {
+                        addProductToPurchase(prod, variantObj);
+                    }
+                });
+                return;
+            }
+        }
+
+        const variantId = resolvedVariant ? parseInt(resolvedVariant.id, 10) : null;
+        const variantLabel = resolvedVariant ? (resolvedVariant.size_label || '') : null;
+        const effectiveSku = resolvedVariant ? (resolvedVariant.sku || prod.sku || '') : (prod.sku || '');
+        const effectiveStock = resolvedVariant ? parseFloat(resolvedVariant.stock || 0) : parseFloat(prod.stock || 0);
+
+        const existingIdx = items.findIndex(i => parseInt(i.id, 10) === parseInt(prod.id, 10) && (i.product_variant_id || null) === (variantId || null));
         if (existingIdx !== -1) {
             items[existingIdx].quantity = round2(parseFloat(items[existingIdx].quantity || 0) + 1);
             renderItems();
@@ -817,11 +846,13 @@ document.addEventListener('DOMContentLoaded', function () {
         const defaultUnitCost = parseFloat(prod.cost_per_unit || prod.cost_price || 0);
         items.push({
             id: prod.id,
+            product_variant_id: variantId,
+            variant_label: variantLabel,
             name: prod.name,
-            sku: prod.sku,
+            sku: effectiveSku,
             is_raw_material: !!prod.is_raw_material,
             unit_abbreviation: prod.unit_abbreviation || 'und.',
-            stock: parseFloat(prod.stock || 0),
+            stock: effectiveStock,
             cost_per_unit: defaultUnitCost,
             sale_price: parseFloat(prod.sale_price || 0),
             wholesale_price: parseFloat(prod.wholesale_price || 0) || null,
@@ -841,20 +872,32 @@ document.addEventListener('DOMContentLoaded', function () {
             return;
         }
 
-        resultsBox.innerHTML = list.map((p, i) => `
+        resultsBox.innerHTML = list.map((p, i) => {
+            const matchedVarBadge = p.matched_variant_id
+                ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Talla: ${escHtml(p.matched_variant_label || '')}</span>`
+                : (p.has_variants && Array.isArray(p.variants) && p.variants.length > 0
+                    ? `<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1">${p.variants.length} tallas</span>`
+                    : '');
+            const displaySku = p.matched_variant_id ? (p.matched_variant_sku || p.sku || 'S/N') : (p.sku || 'S/N');
+            const displayStock = p.matched_variant_id && p.matched_variant_stock !== undefined
+                ? p.matched_variant_stock
+                : p.stock;
+            return `
             <button type="button" class="list-group-item list-group-item-action py-2 pick-product-btn" data-result-idx="${i}">
                 <div class="d-flex justify-content-between align-items-center flex-wrap gap-1">
                     <div>
                         <strong class="small">${escHtml(p.name)}</strong>
-                        <span class="badge bg-light text-dark border font-monospace ms-1">${escHtml(p.sku || 'S/N')}</span>
+                        ${matchedVarBadge}
+                        <span class="badge bg-light text-dark border font-monospace ms-1">${escHtml(displaySku)}</span>
                         ${p.is_raw_material ? '<span class="badge bg-info-subtle text-info-emphasis ms-1">Insumo</span>' : ''}
                     </div>
                     <div class="text-end small">
-                        <span class="text-muted">Stock: <strong>${p.stock} ${escHtml(p.unit_abbreviation)}</strong></span>
+                        <span class="text-muted">Stock: <strong>${displayStock} ${escHtml(p.unit_abbreviation)}</strong></span>
                         <span class="ms-2 text-primary font-monospace">Costo: ${fmtCop(p.cost_per_unit || p.cost_price)}</span>
                     </div>
                 </div>
-            </button>`).join('');
+            </button>`;
+        }).join('');
         resultsBox._results = list;
         resultsBox.classList.remove('d-none');
     }
@@ -895,7 +938,10 @@ document.addEventListener('DOMContentLoaded', function () {
             const resp = await fetch(`${searchUrl}?q=${encodeURIComponent(q)}`, { headers: { 'Accept': 'application/json' } });
             if (!resp.ok) return;
             const data = await resp.json();
-            if (data.length === 1 || (data.length > 0 && String(data[0].sku || '').toLowerCase() === q.toLowerCase())) {
+            if (data.length === 1 || (data.length > 0 && (
+                String(data[0].matched_variant_sku || '').toLowerCase() === q.toLowerCase()
+                || String(data[0].sku || '').toLowerCase() === q.toLowerCase()
+            ))) {
                 addProductToPurchase(data[0]);
                 searchInput.value = '';
                 resultsBox.classList.add('d-none');
@@ -1261,4 +1307,5 @@ document.addEventListener('DOMContentLoaded', function () {
     renderPaymentLines();
 });
 </script>
+@include('products.partials.variant-picker-modal')
 @endsection

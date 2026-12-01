@@ -278,7 +278,7 @@
 
     @foreach($sale->details as $detail)
         <div class="item-line">
-            <span class="item-name">{{ $detail->product->name }}@if($detail->isWholesale()) <strong>(Mayor)</strong>@endif</span>
+            <span class="item-name">{{ $detail->product->name }}@if($detail->display_variant_label) <strong>(Talla: {{ $detail->display_variant_label }})</strong>@endif @if($detail->isWholesale())<strong>(Mayor)</strong>@endif</span>
             <div class="item-detail">
                 <span>
                     {{ $detail->quantity }} x ${{ number_format($detail->unit_price, 0, ',', '.') }}

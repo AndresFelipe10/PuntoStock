@@ -21,7 +21,7 @@ class InventoryController extends Controller
     {
         Gate::authorize('viewAny', InventoryMovement::class);
 
-        $query = InventoryMovement::with(['product', 'user']);
+        $query = InventoryMovement::with(['product', 'variant', 'user']);
 
         if ($productId = $request->input('product_id')) {
             $query->where('product_id', $productId);
@@ -67,13 +67,26 @@ class InventoryController extends Controller
                 $q->whereIn('product_type', ['standard', 'raw_material'])
                   ->orWhereNull('product_type');
             })
+            ->with(['activeVariants'])
             ->orderBy('name')
             ->get();
         $selectedProductId = $request->input('product_id');
 
+        $productVariantsMap = $products->filter(fn ($p) => (bool) $p->has_variants)
+            ->mapWithKeys(fn ($p) => [
+                $p->id => $p->activeVariants->map(fn ($v) => [
+                    'id' => $v->id,
+                    'size_label' => $v->size_label,
+                    'sku' => $v->sku,
+                    'stock' => (float) $v->stock,
+                ])->values(),
+            ]);
+
         return view('inventory.create', [
             'products' => $products,
             'selectedProductId' => $selectedProductId,
+            'selectedVariantId' => $request->input('variant_id'),
+            'productVariantsMap' => $productVariantsMap,
         ]);
     }
 
@@ -83,12 +96,17 @@ class InventoryController extends Controller
     public function store(StoreInventoryMovementRequest $request, InventoryService $inventoryService): RedirectResponse
     {
         try {
+            $variantId = $request->filled('product_variant_id') ? (int) $request->input('product_variant_id') : null;
+
             $movement = $inventoryService->registerMovement(
                 product: (int) $request->product_id,
                 type: $request->type,
                 quantity: (float) $request->quantity,
                 reason: $request->reason,
-                userId: $request->user()->id
+                userId: $request->user()->id,
+                saleId: null,
+                purchaseId: null,
+                variantId: $variantId
             );
 
             // Actualización opcional del costo de compra en entradas de inventario
@@ -106,9 +124,12 @@ class InventoryController extends Controller
                 }
             }
 
+            $movement->loadMissing('variant');
+            $targetLabel = $movement->product->name . ($movement->variant ? " (Talla {$movement->variant->size_label})" : '');
+
             return redirect()->route('inventory.index')
-                ->with('status', "Movimiento registrado exitosamente. Nuevo stock para '{$movement->product->name}': {$movement->new_stock} unidades.");
-        } catch (InsufficientStockException $e) {
+                ->with('status', "Movimiento registrado exitosamente. Nuevo stock para '{$targetLabel}': {$movement->new_stock} unidades.");
+        } catch (InsufficientStockException | \InvalidArgumentException $e) {
             return back()->withInput()->withErrors([
                 'quantity' => $e->getMessage(),
             ]);

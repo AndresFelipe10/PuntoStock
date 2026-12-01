@@ -168,17 +168,23 @@
 
     <div class="labels-sheet layout-{{ $layout }}">
         @foreach ($labels as $item)
-            @php $product = $item['product']; @endphp
+            @php
+                $product = $item['product'];
+                $variant = $item['variant'] ?? null;
+                $skuText = $item['sku'] ?? ($variant?->sku ?: $product->sku);
+            @endphp
             <div class="label-card">
                 @if ($showBusinessName)
                     <div class="label-business">{{ $business->name }}</div>
                 @endif
-                <div class="label-name">{{ $product->name }}</div>
+                <div class="label-name">
+                    {{ $product->name }}@if($variant) <span style="font-weight: 700;">— Talla: {{ $variant->size_label }}</span>@endif
+                </div>
                 <div class="label-barcode">{!! $item['svg'] !!}</div>
                 @if ($showSku || $showPrice)
                     <div class="label-meta {{ ($showSku && $showPrice) ? '' : 'centered' }}">
                         @if ($showSku)
-                            <span>{{ $product->sku }}</span>
+                            <span>{{ $skuText }}</span>
                         @endif
                         @if ($showPrice)
                             <span>${{ number_format($product->sale_price, 0, ',', '.') }}</span>

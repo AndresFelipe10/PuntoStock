@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Sale;
 
 use App\Http\Requests\Concerns\NormalizesCopMonetaryFields;
+use App\Http\Requests\Concerns\ValidatesProductVariants;
 use App\Models\Customer;
 use App\Models\Product;
 use App\Models\Sale;
@@ -13,6 +14,7 @@ use Illuminate\Validation\Rule;
 class StoreSaleRequest extends FormRequest
 {
     use NormalizesCopMonetaryFields;
+    use ValidatesProductVariants;
 
     /**
      * Determine if the user is authorized to make this request.
@@ -45,6 +47,7 @@ class StoreSaleRequest extends FormRequest
                 'required',
                 Rule::exists('products', 'id')->where('business_id', $businessId),
             ],
+            'items.*.product_variant_id' => ['nullable', 'integer'],
             'items.*.quantity' => ['required', 'numeric', 'min:0.001', 'max:99999'],
             'items.*.price_type' => ['nullable', Rule::in(['retail', 'wholesale'])],
             'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
@@ -133,6 +136,7 @@ class StoreSaleRequest extends FormRequest
                         ? strtolower(trim((string) $it['price_type']))
                         : 'retail';
                     $it['price_type'] = $pt;
+                    $it['product_variant_id'] = $this->normalizeLineItemVariantId($it['product_variant_id'] ?? null);
                 }
                 $normalizedItems[] = $it;
             }
@@ -193,7 +197,9 @@ class StoreSaleRequest extends FormRequest
 
                 $productIds = collect($items)->pluck('product_id')->filter()->unique();
                 if ($productIds->isNotEmpty()) {
+                    $resolvedBusinessId = (int) ($business?->id ?? session('current_business_id'));
                     $productsMap = Product::whereIn('id', $productIds)->get()->keyBy('id');
+                    $variantsMap = $this->loadLineItemVariantsMap($items, $resolvedBusinessId);
                     foreach ($items as $index => $item) {
                         $pid = $item['product_id'] ?? null;
                         $prod = $pid ? $productsMap->get($pid) : null;
@@ -201,6 +207,15 @@ class StoreSaleRequest extends FormRequest
                             $validator->errors()->add("items.{$index}.product_id", "El producto '{$prod->name}' es un insumo o materia prima y no puede venderse directamente.");
                             continue;
                         }
+                        $this->validateLineItemVariant(
+                            $validator,
+                            "items.{$index}.product_variant_id",
+                            $prod,
+                            $item['product_variant_id'] ?? null,
+                            $variantsMap,
+                            $resolvedBusinessId,
+                            $isRestaurant
+                        );
                         if (($item['price_type'] ?? 'retail') === 'wholesale') {
                             if ($isRestaurant) {
                                 $validator->errors()->add("items.{$index}.price_type", 'La tarifa al por mayor aplica únicamente para comercios Retail.');

@@ -77,6 +77,7 @@
                                                 data-unit="{{ $unitLabel }}"
                                                 data-type="Mercancía"
                                                 data-group="standard"
+                                                data-has-variants="{{ $product->has_variants ? '1' : '0' }}"
                                                 {{ old('product_id', $selectedProductId) == $product->id ? 'selected' : '' }}>
                                             {{ $product->name }} (SKU: {{ $product->sku }}) — Stock: {{ $formattedStock }} {{ $unitLabel }}
                                         </option>
@@ -109,6 +110,19 @@
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
                     </div>
+                </div>
+
+                {{-- Selector Dinámico de Talla / Variante (solo cuando el producto maneja tallas) --}}
+                <div class="mb-3 d-none" id="variantSelectorBlock">
+                    <label for="product_variant_id" class="form-label small fw-semibold text-secondary">
+                        Talla / Variante <span class="text-danger">*</span>
+                    </label>
+                    <select class="form-select @error('product_variant_id') is-invalid @enderror" id="product_variant_id" name="product_variant_id">
+                        <option value="">Selecciona una talla...</option>
+                    </select>
+                    @error('product_variant_id')
+                        <div class="text-danger small mt-1">{{ $message }}</div>
+                    @enderror
                 </div>
 
                 {{-- Bloque 2: 2 Columnas Simétricas (Tipo de Movimiento + Actualizar Costo Opcional) --}}
@@ -227,10 +241,16 @@ document.addEventListener('DOMContentLoaded', function () {
     const btnQtyMinus = document.getElementById('btnQtyMinus');
     const btnQtyPlus = document.getElementById('btnQtyPlus');
 
+    const productVariantsMap = @json($productVariantsMap ?? []);
+    let pendingVariantSelectionId = @json(old('product_variant_id', $selectedVariantId ?? null));
+    const variantSelectorBlock = document.getElementById('variantSelectorBlock');
+    const variantSelect = document.getElementById('product_variant_id');
+
     const productsData = [];
     if (productSelect) {
         Array.from(productSelect.options).forEach((opt) => {
             if (!opt.value) return;
+            const variants = productVariantsMap[opt.value] || [];
             productsData.push({
                 id: opt.value,
                 name: opt.dataset.name || opt.text.split(' (')[0].trim(),
@@ -238,6 +258,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 stock: opt.dataset.stock || '',
                 unit: opt.dataset.unit || 'und',
                 type: opt.dataset.type || '',
+                hasVariants: opt.dataset.hasVariants === '1',
+                variants: variants,
                 text: opt.text.trim()
             });
         });
@@ -290,9 +312,13 @@ document.addEventListener('DOMContentLoaded', function () {
         }
 
         const q = query.toLowerCase();
-        const matches = productsData.filter(p => 
-            p.name.toLowerCase().includes(q) || 
-            p.sku.toLowerCase().includes(q)
+        const matches = productsData.filter(p =>
+            p.name.toLowerCase().includes(q)
+            || p.sku.toLowerCase().includes(q)
+            || (p.variants || []).some(v =>
+                String(v.sku || '').toLowerCase().includes(q)
+                || String(v.size_label || '').toLowerCase().includes(q)
+            )
         );
 
         if (matches.length === 0) {
@@ -310,20 +336,30 @@ document.addEventListener('DOMContentLoaded', function () {
             itemBtn.className = 'list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 px-3 product-result-item';
             itemBtn.dataset.index = idx;
 
+            const matchedVariant = (p.variants || []).find(v =>
+                String(v.sku || '').toLowerCase() === q
+                || String(v.sku || '').toLowerCase().includes(q)
+                || String(v.size_label || '').toLowerCase() === q
+            );
+
             const leftDiv = document.createElement('div');
             leftDiv.className = 'text-start text-truncate me-2';
             const badgeType = p.type ? `<span class="badge bg-light text-secondary border me-1">${p.type}</span>` : '';
-            leftDiv.innerHTML = `<strong class="d-block text-dark text-truncate">${p.name}</strong>` +
-                `<small class="text-muted font-monospace">${badgeType}SKU: ${p.sku}</small>`;
+            const badgeVar = matchedVariant
+                ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Talla: ${matchedVariant.size_label}</span>`
+                : (p.hasVariants ? `<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1">${p.variants.length} tallas</span>` : '');
+            leftDiv.innerHTML = `<strong class="d-block text-dark text-truncate">${p.name}${badgeVar}</strong>` +
+                `<small class="text-muted font-monospace">${badgeType}SKU: ${matchedVariant ? matchedVariant.sku : p.sku}</small>`;
 
             const rightDiv = document.createElement('div');
             rightDiv.className = 'text-end flex-shrink-0';
-            rightDiv.innerHTML = `<span class="badge bg-light text-dark border font-monospace">Stock: ${p.stock} ${p.unit}</span>`;
+            rightDiv.innerHTML = `<span class="badge bg-light text-dark border font-monospace">Stock: ${matchedVariant ? matchedVariant.stock : p.stock} ${p.unit}</span>`;
 
             itemBtn.appendChild(leftDiv);
             itemBtn.appendChild(rightDiv);
 
             function chooseItem() {
+                pendingVariantSelectionId = matchedVariant ? matchedVariant.id : null;
                 productSelect.value = p.id;
                 productSelect.dispatchEvent(new Event('change'));
                 searchInput.value = p.name;
@@ -447,10 +483,49 @@ document.addEventListener('DOMContentLoaded', function () {
     const quickAddContainer = document.getElementById('quickAddContainer');
     const costUpdateContainer = document.getElementById('costUpdateContainer');
 
+    function syncVariantSelector(selectedOpt) {
+        if (!variantSelectorBlock || !variantSelect) return;
+        const pid = selectedOpt ? selectedOpt.value : '';
+        const hasVariants = selectedOpt && selectedOpt.dataset.hasVariants === '1';
+        const variants = pid && productVariantsMap[pid] ? productVariantsMap[pid] : [];
+
+        variantSelect.innerHTML = '';
+        if (hasVariants && variants.length > 0) {
+            const placeholderOpt = document.createElement('option');
+            placeholderOpt.value = '';
+            placeholderOpt.textContent = 'Selecciona la talla o variante...';
+            variantSelect.appendChild(placeholderOpt);
+
+            variants.forEach(v => {
+                const o = document.createElement('option');
+                o.value = v.id;
+                o.textContent = `Talla ${v.size_label} (SKU: ${v.sku}) — Stock: ${v.stock} und.`;
+                variantSelect.appendChild(o);
+            });
+
+            if (pendingVariantSelectionId) {
+                variantSelect.value = String(pendingVariantSelectionId);
+                pendingVariantSelectionId = null;
+            } else if (variants.length === 1) {
+                variantSelect.value = String(variants[0].id);
+            }
+
+            variantSelect.required = true;
+            variantSelectorBlock.classList.remove('d-none');
+        } else {
+            variantSelect.required = false;
+            variantSelect.value = '';
+            variantSelectorBlock.classList.add('d-none');
+            pendingVariantSelectionId = null;
+        }
+    }
+
     function updateInventoryFormDynamics() {
         const selectedOpt = productSelect && productSelect.selectedIndex >= 0 ? productSelect.options[productSelect.selectedIndex] : null;
         const unit = selectedOpt ? (selectedOpt.dataset.unit || 'und') : 'und';
         const isEntry = typeSelect && typeSelect.value === 'entry';
+
+        syncVariantSelector(selectedOpt);
 
         if (unitSuffix) {
             unitSuffix.textContent = unit;

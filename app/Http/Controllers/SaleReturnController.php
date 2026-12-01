@@ -33,7 +33,7 @@ class SaleReturnController extends Controller
                 ->with('error', 'No es posible registrar devoluciones sobre una factura anulada.');
         }
 
-        $sale->load(['details.product', 'customer', 'business']);
+        $sale->load(['details.product', 'details.variant', 'customer', 'business']);
         $returnableMap = $this->saleReturnService->getReturnableQuantities($sale);
         $hasRemaining = collect($returnableMap)->contains(fn ($r) => $r['remaining_qty'] > 0);
 
@@ -48,20 +48,36 @@ class SaleReturnController extends Controller
                 $q->whereNull('product_type')
                     ->orWhere('product_type', 'standard');
             })
+            ->with('activeVariants')
             ->orderBy('name')
             ->get();
 
         $isRetail = $business ? $business->isRetail() : true;
-        $catalogProducts = $products->map(fn ($p) => [
-            'id' => $p->id,
-            'name' => $p->name,
-            'sku' => $p->sku,
-            'sale_price' => (float) $p->sale_price,
-            'wholesale_price' => ($isRetail && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null,
-            'wholesale_min_qty' => ($isRetail && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
-            'stock' => (float) $p->stock,
-            'effective_tax_rate' => $p->effectiveTaxRate($business),
-        ])->values();
+        $catalogProducts = $products->map(function ($p) use ($business, $isRetail) {
+            $hasVariants = $isRetail && $p->isStandard() && (bool) $p->has_variants;
+            $variants = $hasVariants
+                ? $p->activeVariants->map(fn ($v) => [
+                    'id' => $v->id,
+                    'size_label' => $v->size_label,
+                    'sku' => $v->sku,
+                    'stock' => (float) $v->stock,
+                    'min_stock' => (float) $v->min_stock,
+                    'is_active' => (bool) $v->is_active,
+                ])->values()->all()
+                : [];
+            return [
+                'id' => $p->id,
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'sale_price' => (float) $p->sale_price,
+                'wholesale_price' => ($isRetail && $p->hasWholesalePrice()) ? (float) $p->wholesale_price : null,
+                'wholesale_min_qty' => ($isRetail && $p->hasWholesalePrice() && $p->wholesale_min_qty !== null) ? (float) $p->wholesale_min_qty : null,
+                'stock' => (float) $p->stock,
+                'effective_tax_rate' => $p->effectiveTaxRate($business),
+                'has_variants' => $hasVariants,
+                'variants' => $variants,
+            ];
+        })->values();
 
         $returnableJson = collect($returnableMap)->map(function ($entry) use ($sale) {
             $detail = $entry['detail'];
@@ -79,7 +95,8 @@ class SaleReturnController extends Controller
             return [
                 'sale_detail_id' => $detail->id,
                 'name' => $detail->product?->name ?? 'Producto',
-                'sku' => $detail->product?->sku ?? '',
+                'variant_label' => $detail->display_variant_label,
+                'sku' => $detail->product_sku ?: ($detail->variant?->sku ?: ($detail->product?->sku ?? '')),
                 'original_qty' => $entry['original_qty'],
                 'returned_qty' => $entry['returned_qty'],
                 'remaining_qty' => $entry['remaining_qty'],
@@ -141,7 +158,7 @@ class SaleReturnController extends Controller
         Gate::authorize('view', $saleReturn);
         abort_if((int) $saleReturn->business_id !== (int) session('current_business_id'), 403);
 
-        $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product', 'payments', 'business']);
+        $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'items.variant', 'exchangeItems.product', 'exchangeItems.variant', 'payments', 'business']);
         $business = $saleReturn->business ?? Business::findOrFail(session('current_business_id'));
 
         return view('sale-returns.print-receipt', [
@@ -155,7 +172,7 @@ class SaleReturnController extends Controller
         Gate::authorize('view', $saleReturn);
         abort_if((int) $saleReturn->business_id !== (int) session('current_business_id'), 403);
 
-        $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'exchangeItems.product', 'payments', 'business']);
+        $saleReturn->load(['sale', 'customer', 'user', 'items.product', 'items.variant', 'exchangeItems.product', 'exchangeItems.variant', 'payments', 'business']);
         $business = $saleReturn->business ?? Business::findOrFail(session('current_business_id'));
 
         return view('sale-returns.print-invoice', [
