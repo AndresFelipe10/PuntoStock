@@ -50,6 +50,124 @@
     }
 @endphp
 
+<style>
+    #retailVariantBuilderCard .variant-preset-pill {
+        --bs-btn-color: #334155;
+        --bs-btn-bg: #FFFFFF;
+        --bs-btn-border-color: #CBD5E1;
+        --bs-btn-hover-color: #0D6EFD;
+        --bs-btn-hover-bg: #EEF4FF;
+        --bs-btn-hover-border-color: #0D6EFD;
+        --bs-btn-active-color: #0D6EFD;
+        --bs-btn-active-bg: #EEF4FF;
+        --bs-btn-active-border-color: #0D6EFD;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.375rem;
+        min-height: 36px;
+        max-width: 100%;
+        background-color: #FFFFFF;
+        border: 1px solid #CBD5E1;
+        color: #334155;
+        font-weight: 500;
+        white-space: normal;
+        text-align: center;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    #retailVariantBuilderCard .variant-preset-pill i {
+        color: #64748B;
+        transition: color 0.15s ease;
+    }
+
+    #retailVariantBuilderCard .variant-preset-pill:hover,
+    #retailVariantBuilderCard .variant-preset-pill:focus-visible {
+        background-color: #EEF4FF;
+        border-color: #0D6EFD;
+        color: #0D6EFD;
+        outline: none;
+        box-shadow: 0 0 0 2px rgba(13, 110, 253, 0.14);
+    }
+
+    #retailVariantBuilderCard .variant-preset-pill:hover i,
+    #retailVariantBuilderCard .variant-preset-pill:focus-visible i {
+        color: #0D6EFD;
+    }
+
+    #retailVariantBuilderCard .variant-preset-pill:active,
+    #retailVariantBuilderCard .variant-preset-pill.is-active,
+    #retailVariantBuilderCard .variant-preset-pill.is-active:hover,
+    #retailVariantBuilderCard .variant-preset-pill.is-active:focus-visible {
+        background-color: #EEF4FF;
+        border: 1.5px solid #0D6EFD;
+        color: #0D6EFD;
+        font-weight: 600;
+    }
+
+    #retailVariantBuilderCard .variant-preset-pill:active i,
+    #retailVariantBuilderCard .variant-preset-pill.is-active i,
+    #retailVariantBuilderCard .variant-preset-pill.is-active:hover i,
+    #retailVariantBuilderCard .variant-preset-pill.is-active:focus-visible i {
+        color: #0D6EFD;
+    }
+
+    #retailVariantBuilderCard .variant-custom-btn {
+        --bs-btn-color: #0D6EFD;
+        --bs-btn-bg: #F8FAFF;
+        --bs-btn-border-color: #0D6EFD;
+        --bs-btn-hover-color: #FFFFFF;
+        --bs-btn-hover-bg: #0D6EFD;
+        --bs-btn-hover-border-color: #0D6EFD;
+        --bs-btn-active-color: #FFFFFF;
+        --bs-btn-active-bg: #0D6EFD;
+        --bs-btn-active-border-color: #0D6EFD;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.375rem;
+        min-height: 36px;
+        max-width: 100%;
+        background-color: #F8FAFF;
+        border: 1px dashed #0D6EFD;
+        color: #0D6EFD;
+        font-weight: 600;
+        white-space: normal;
+        text-align: center;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    #retailVariantBuilderCard .variant-custom-btn i {
+        color: #0D6EFD;
+        transition: color 0.15s ease;
+    }
+
+    #retailVariantBuilderCard .variant-custom-btn:hover,
+    #retailVariantBuilderCard .variant-custom-btn:focus-visible,
+    #retailVariantBuilderCard .variant-custom-btn:active {
+        background-color: #0D6EFD;
+        border: 1px solid #0D6EFD;
+        color: #FFFFFF;
+        outline: none;
+        box-shadow: 0 2px 6px rgba(13, 110, 253, 0.22);
+    }
+
+    #retailVariantBuilderCard .variant-custom-btn:hover i,
+    #retailVariantBuilderCard .variant-custom-btn:focus-visible i,
+    #retailVariantBuilderCard .variant-custom-btn:active i {
+        color: #FFFFFF;
+    }
+
+    @media (max-width: 575.98px) {
+        #retailVariantBuilderCard .variant-preset-pill,
+        #retailVariantBuilderCard .variant-custom-btn {
+            min-height: 40px;
+            padding-top: 0.45rem;
+            padding-bottom: 0.45rem;
+        }
+    }
+</style>
+
 <div class="card border rounded-3 p-3 mb-4" style="background-color: #F8FAFC; border-color: #DCE3EE !important;" id="retailVariantBuilderCard">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
         <div>
@@ -64,7 +182,7 @@
                        {{ $hasVariantsEnabled ? 'checked' : '' }}
                        {{ $hasVariantHistory ? 'data-locked-history=1' : '' }}>
                 <label class="form-check-label fw-bold" style="color: #1B2A49;" for="has_variants_toggle">
-                    <i class="bi bi-rulers me-1" style="color: #E8A317;"></i> Este producto maneja tallas o variantes
+                    <i class="bi bi-rulers text-primary me-1" aria-hidden="true"></i> Este producto maneja tallas o variantes
                 </label>
             </div>
             <p class="text-muted small mb-0">
@@ -97,38 +215,43 @@
     <div id="variantsPanelBody" class="mt-3 pt-3 border-top {{ $hasVariantsEnabled ? '' : 'd-none' }}">
         <div class="mb-3">
             <span class="d-block small fw-semibold text-secondary mb-2">Generador rápido de tallas:</span>
-            <div class="d-flex flex-wrap gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2" id="variantPresetsGroup">
                 <button type="button"
-                        class="btn btn-outline-secondary bg-white btn-sm rounded-pill px-3 variant-preset-btn"
+                        class="btn btn-sm rounded-pill px-3 variant-preset-btn variant-preset-pill"
                         data-preset="XS,S,M,L,XL,XXL"
-                        style="min-height: 44px;">
-                    <i class="bi bi-tag me-1"></i> Ropa (XS–XXL)
+                        aria-pressed="false">
+                    <i class="bi bi-tag" aria-hidden="true"></i>
+                    <span>Ropa (XS–XXL)</span>
                 </button>
                 <button type="button"
-                        class="btn btn-outline-secondary bg-white btn-sm rounded-pill px-3 variant-preset-btn"
+                        class="btn btn-sm rounded-pill px-3 variant-preset-btn variant-preset-pill"
                         data-preset="35,36,37,38,39,40"
-                        style="min-height: 44px;">
-                    <i class="bi bi-tag me-1"></i> Calzado Dama (35–40)
+                        aria-pressed="false">
+                    <i class="bi bi-tag" aria-hidden="true"></i>
+                    <span>Calzado Dama (35–40)</span>
                 </button>
                 <button type="button"
-                        class="btn btn-outline-secondary bg-white btn-sm rounded-pill px-3 variant-preset-btn"
+                        class="btn btn-sm rounded-pill px-3 variant-preset-btn variant-preset-pill"
                         data-preset="38,39,40,41,42,43"
-                        style="min-height: 44px;">
-                    <i class="bi bi-tag me-1"></i> Calzado Hombre (38–43)
+                        aria-pressed="false">
+                    <i class="bi bi-tag" aria-hidden="true"></i>
+                    <span>Calzado Hombre (38–43)</span>
                 </button>
                 <button type="button"
-                        class="btn btn-outline-secondary bg-white btn-sm rounded-pill px-3 variant-preset-btn"
+                        class="btn btn-sm rounded-pill px-3 variant-preset-btn variant-preset-pill"
                         data-preset="28,30,32,34,36,38"
-                        style="min-height: 44px;">
-                    <i class="bi bi-tag me-1"></i> Jeans (28–38)
+                        aria-pressed="false">
+                    <i class="bi bi-tag" aria-hidden="true"></i>
+                    <span>Jeans (28–38)</span>
                 </button>
                 <button type="button"
-                        class="btn btn-outline-primary bg-white btn-sm rounded-pill px-3 fw-semibold"
-                        id="btnAddCustomVariantRow"
-                        style="min-height: 44px;">
-                    <i class="bi bi-plus-circle me-1"></i> Agregar talla personalizada
+                        class="btn btn-sm rounded-pill px-3 variant-custom-btn"
+                        id="btnAddCustomVariantRow">
+                    <i class="bi bi-plus-circle" aria-hidden="true"></i>
+                    <span>Agregar talla personalizada</span>
                 </button>
             </div>
+            <div id="variantPresetNotice" class="small text-muted mt-2 d-none" role="status" aria-live="polite"></div>
         </div>
 
         <div class="table-responsive bg-white border rounded-3">
@@ -146,9 +269,9 @@
                 <tbody id="variantsTableBody"></tbody>
             </table>
         </div>
-        <small class="text-muted d-block mt-2">
-            <i class="bi bi-upc-scan me-1"></i> Si dejas el SKU de una talla vacío, PuntoStock generará automáticamente <code>{SKU_PADRE}-{TALLA}</code> al guardar.
-        </small>
+        <p class="text-muted small mb-0 mt-2">
+            <i class="bi bi-upc-scan me-1" aria-hidden="true"></i> Si dejas el SKU vacío, el sistema generará automáticamente un código único para cada talla al guardar.
+        </p>
     </div>
 </div>
 
@@ -160,6 +283,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const totalValueEl = document.getElementById('variantTotalStockValue');
     const tbody = document.getElementById('variantsTableBody');
     const btnAddRow = document.getElementById('btnAddCustomVariantRow');
+    const presetNoticeEl = document.getElementById('variantPresetNotice');
+    const presetButtons = Array.from(document.querySelectorAll('#retailVariantBuilderCard .variant-preset-btn'));
     const simpleStockRow = document.getElementById('simpleStockRow');
     const parentStockInput = document.getElementById('stock');
     const parentMinStockInput = document.getElementById('min_stock');
@@ -169,6 +294,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!toggle || !tbody) return;
 
     let variantRows = @json($initialVariants);
+    let activePresetValue = null;
 
     function escapeAttr(val) {
         return String(val ?? '')
@@ -176,6 +302,58 @@ document.addEventListener('DOMContentLoaded', function () {
             .replace(/"/g, '&quot;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;');
+    }
+
+    function normalizeLabelsList(list) {
+        return list.map(s => String(s || '').trim().toLowerCase()).filter(Boolean);
+    }
+
+    function buildDefaultVariantRow(sizeLabel) {
+        return {
+            id: null,
+            size_label: sizeLabel,
+            sku: '',
+            stock: '0',
+            min_stock: '2',
+            is_active: true,
+            has_history: false,
+        };
+    }
+
+    function setPresetNotice(message) {
+        if (!presetNoticeEl) return;
+        if (!message) {
+            presetNoticeEl.textContent = '';
+            presetNoticeEl.classList.add('d-none');
+            return;
+        }
+        presetNoticeEl.textContent = message;
+        presetNoticeEl.classList.remove('d-none');
+    }
+
+    function setActivePresetButton(activeBtn) {
+        activePresetValue = activeBtn ? (activeBtn.dataset.preset || '') : null;
+        presetButtons.forEach(btn => {
+            const isMatch = Boolean(activeBtn && btn === activeBtn);
+            btn.classList.toggle('is-active', isMatch);
+            btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+        });
+    }
+
+    function detectInitialPresetButton() {
+        const currentLabels = normalizeLabelsList(variantRows.map(r => r.size_label));
+        if (currentLabels.length === 0) {
+            setActivePresetButton(null);
+            return;
+        }
+
+        const matchBtn = presetButtons.find(btn => {
+            const presetLabels = normalizeLabelsList(String(btn.dataset.preset || '').split(','));
+            return presetLabels.length === currentLabels.length
+                && presetLabels.every((lbl, i) => lbl === currentLabels[i]);
+        }) || null;
+
+        setActivePresetButton(matchBtn);
     }
 
     function slugifySize(label) {
@@ -235,7 +413,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
             tr.innerHTML = `
                 <td>
-                    ${row.id ? `<input type="hidden" name="variants[${idx}][id]" value="${row.id}" ${disAttr}>` : ''}
+                    ${row.id ? `<input type="hidden" name="variants[${idx}][id]" value="${escapeAttr(row.id)}" ${disAttr}>` : ''}
                     <input type="text"
                            name="variants[${idx}][size_label]"
                            value="${escapeAttr(row.size_label)}"
@@ -339,6 +517,18 @@ document.addEventListener('DOMContentLoaded', function () {
             btn.addEventListener('click', function () {
                 const i = parseInt(this.dataset.index, 10);
                 variantRows.splice(i, 1);
+
+                if (variantRows.length === 0) {
+                    setActivePresetButton(null);
+                    setPresetNotice('');
+                } else if (activePresetValue) {
+                    const expectedLabels = normalizeLabelsList(activePresetValue.split(','));
+                    const remainingKeys = new Set(normalizeLabelsList(variantRows.map(r => r.size_label)));
+                    if (!expectedLabels.every(lbl => remainingKeys.has(lbl))) {
+                        setActivePresetButton(null);
+                    }
+                }
+
                 renderVariantsTable();
             });
         });
@@ -356,10 +546,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
         if (enabled && variantRows.length === 0) {
             variantRows = [
-                { id: null, size_label: 'S', sku: '', stock: '0', min_stock: '2', is_active: true, has_history: false },
-                { id: null, size_label: 'M', sku: '', stock: '0', min_stock: '2', is_active: true, has_history: false },
-                { id: null, size_label: 'L', sku: '', stock: '0', min_stock: '2', is_active: true, has_history: false },
+                buildDefaultVariantRow('S'),
+                buildDefaultVariantRow('M'),
+                buildDefaultVariantRow('L'),
             ];
+            setActivePresetButton(null);
+            setPresetNotice('');
         }
         renderVariantsTable();
     }
@@ -373,43 +565,62 @@ document.addEventListener('DOMContentLoaded', function () {
         applyToggleState();
     });
 
-    document.querySelectorAll('.variant-preset-btn').forEach(btn => {
+    presetButtons.forEach(btn => {
         btn.addEventListener('click', function () {
-            const labels = String(this.dataset.preset || '').split(',').map(s => s.trim()).filter(Boolean);
-            const existingKeys = new Set(variantRows.map(r => String(r.size_label || '').trim().toLowerCase()));
-            labels.forEach(lbl => {
-                if (!existingKeys.has(lbl.toLowerCase())) {
-                    variantRows.push({
-                        id: null,
-                        size_label: lbl,
-                        sku: '',
-                        stock: '0',
-                        min_stock: '2',
-                        is_active: true,
-                        has_history: false
-                    });
-                    existingKeys.add(lbl.toLowerCase());
-                }
-            });
+            const labels = String(this.dataset.preset || '')
+                .split(',')
+                .map(s => s.trim())
+                .filter(Boolean);
+
+            if (labels.length === 0) return;
+
+            const persistedRows = variantRows.filter(r => Boolean(r.id));
+
+            if (persistedRows.length === 0) {
+                variantRows = labels.map(lbl => buildDefaultVariantRow(lbl));
+                setPresetNotice('');
+            } else {
+                const persistedKeys = new Set(
+                    persistedRows.map(r => String(r.size_label || '').trim().toLowerCase())
+                );
+                const nextRows = persistedRows.map(r => ({ ...r }));
+                let addedCount = 0;
+
+                labels.forEach(lbl => {
+                    const key = lbl.toLowerCase();
+                    if (!persistedKeys.has(key)) {
+                        nextRows.push(buildDefaultVariantRow(lbl));
+                        persistedKeys.add(key);
+                        addedCount++;
+                    }
+                });
+
+                variantRows = nextRows;
+                const preservedText = persistedRows.length === 1
+                    ? 'Se conservó 1 talla ya guardada en el catálogo para proteger su inventario e historial'
+                    : `Se conservaron ${persistedRows.length} tallas ya guardadas en el catálogo para proteger su inventario e historial`;
+                const addedText = addedCount > 0
+                    ? ` y se agregaron ${addedCount} talla(s) nueva(s) del grupo seleccionado.`
+                    : '; todas las tallas del grupo seleccionado ya existían.';
+                setPresetNotice(preservedText + addedText);
+            }
+
+            setActivePresetButton(this);
             renderVariantsTable();
         });
     });
 
     if (btnAddRow) {
         btnAddRow.addEventListener('click', function () {
-            variantRows.push({
-                id: null,
-                size_label: '',
-                sku: '',
-                stock: '0',
-                min_stock: '2',
-                is_active: true,
-                has_history: false
-            });
+            variantRows.push(buildDefaultVariantRow(''));
             renderVariantsTable();
             const inputs = tbody.querySelectorAll('.var-size-input');
             if (inputs.length > 0) {
-                inputs[inputs.length - 1].focus();
+                const lastInput = inputs[inputs.length - 1];
+                if (typeof lastInput.scrollIntoView === 'function') {
+                    lastInput.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+                lastInput.focus();
             }
         });
     }
@@ -427,5 +638,6 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     applyToggleState();
+    detectInitialPresetButton();
 });
 </script>

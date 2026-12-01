@@ -727,4 +727,59 @@ class RetailProductVariantsTest extends TestCase
             ->assertDontSee('style="background-color: #1B2A49; color: #FFFFFF;"', false)
             ->assertDontSee('style="color: #E8A317;"', false);
     }
+
+    public function test_retail_product_create_and_edit_render_clean_variant_builder_ui_and_copy(): void
+    {
+        $createResponse = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('products.create'));
+
+        $createResponse->assertOk()
+            ->assertDontSee('{SKU_PADRE}-{TALLA}', false)
+            ->assertDontSee('btn-outline-secondary bg-white', false)
+            ->assertDontSee('btn-outline-primary bg-white', false)
+            ->assertDontSee('style="color: #E8A317;"', false)
+            ->assertSee('Si dejas el SKU vacío, el sistema generará automáticamente un código único para cada talla al guardar.', false)
+            ->assertSee('bi bi-rulers text-primary me-1', false)
+            ->assertSee('variant-preset-btn variant-preset-pill', false)
+            ->assertSee('variant-custom-btn', false)
+            ->assertSee('id="btnAddCustomVariantRow"', false)
+            ->assertSee('id="variantPresetNotice"', false)
+            ->assertSee('const persistedRows = variantRows.filter(r => Boolean(r.id));', false)
+            ->assertSee('lastInput.scrollIntoView', false);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'category_id' => $this->retailCategory->id,
+            'name' => 'Buzo Urban Fit',
+            'sku' => 'BUZ-UF',
+            'cost_price' => 30000,
+            'sale_price' => 65000,
+            'stock' => 4,
+            'min_stock' => 2,
+            'has_variants' => true,
+            'is_active' => true,
+        ]);
+
+        ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $product->id,
+            'size_label' => 'M',
+            'sku' => 'BUZ-UF-M',
+            'stock' => 4,
+            'min_stock' => 2,
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+
+        $editResponse = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('products.edit', $product));
+
+        $editResponse->assertOk()
+            ->assertDontSee('{SKU_PADRE}-{TALLA}', false)
+            ->assertSee('Si dejas el SKU vacío, el sistema generará automáticamente un código único para cada talla al guardar.', false)
+            ->assertSee('variant-preset-btn variant-preset-pill', false)
+            ->assertSee('variant-custom-btn', false);
+    }
 }
