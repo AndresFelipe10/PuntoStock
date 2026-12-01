@@ -1,16 +1,66 @@
+<style>
+    .variant-picker-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    @media (min-width: 576px) {
+        .variant-picker-grid {
+            grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+        }
+    }
+
+    .variant-size-card {
+        appearance: none;
+        width: 100%;
+        min-height: 62px;
+        background-color: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 10px 12px;
+        text-align: left;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 4px;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+        cursor: pointer;
+    }
+
+    .variant-size-card:hover:not(:disabled),
+    .variant-size-card:focus-visible:not(:disabled) {
+        border-color: #0D6EFD;
+        background-color: #F8FAFF;
+        outline: none;
+    }
+
+    .variant-size-card:disabled {
+        background-color: #F8FAFC;
+        border-color: #E2E8F0;
+        cursor: not-allowed;
+        opacity: 0.72;
+    }
+
+    #retailVariantPickerModal .modal-body {
+        max-height: min(64vh, 440px);
+        overflow-y: auto;
+    }
+</style>
+
 <div class="modal fade" id="retailVariantPickerModal" tabindex="-1" aria-labelledby="retailVariantPickerModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content border-0 shadow-lg rounded-4">
-            <div class="modal-header border-bottom px-4 py-3" style="background-color: #1B2A49; color: #FFFFFF;">
+        <div class="modal-content rounded-4 border-0 shadow">
+            <div class="modal-header bg-white border-bottom px-4 py-3">
                 <div class="pe-2">
-                    <h5 class="modal-title fw-bold mb-0 text-white" id="retailVariantPickerModalLabel">
-                        <i class="bi bi-rulers me-2" style="color: #E8A317;"></i>Seleccionar Talla / Variante
+                    <h5 class="modal-title fw-bold fs-6 mb-0" style="color: #0F172A;" id="retailVariantPickerModalLabel">
+                        <i class="bi bi-rulers text-primary me-2"></i>Seleccionar Talla / Variante
                     </h5>
-                    <small class="text-white-50 d-block" id="variantPickerProductMeta"></small>
+                    <div class="text-muted small mt-1" id="variantPickerProductMeta"></div>
                 </div>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
-            <div class="modal-body p-4" style="background-color: #F8FAFC;">
+            <div class="modal-body p-4 bg-white">
                 <p class="small text-secondary mb-3 fw-semibold" id="variantPickerSubtitle">
                     Elige la talla o variante que deseas agregar:
                 </p>
@@ -22,14 +72,14 @@
                            autocomplete="off"
                            style="min-height: 40px;">
                 </div>
-                <div class="row g-2" id="variantPickerButtonsGrid"></div>
+                <div class="variant-picker-grid" id="variantPickerButtonsGrid"></div>
                 <div class="alert alert-warning small d-none mt-3 mb-0" id="variantPickerEmptyAlert">
                     <i class="bi bi-exclamation-triangle me-1"></i> No hay tallas disponibles que coincidan con tu búsqueda.
                 </div>
             </div>
-            <div class="modal-footer border-top bg-white px-4 py-2 d-flex justify-content-between align-items-center">
-                <small class="text-muted">Precio único aplicado según tarifa vigente del producto.</small>
-                <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal" style="min-height: 44px;">
+            <div class="modal-footer border-top bg-light px-4 py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <small class="text-muted">Tarifa vigente aplicada automáticamente</small>
+                <button type="button" class="btn btn-light border btn-sm px-3 ms-auto" data-bs-dismiss="modal" style="min-height: 38px;">
                     Cerrar
                 </button>
             </div>
@@ -63,7 +113,7 @@
         const allowZeroStock = Boolean(options.allowZeroStock);
 
         if (metaEl) {
-            metaEl.textContent = (product?.name || 'Producto') + (product?.sku ? ' · SKU Base: ' + product.sku : '');
+            metaEl.textContent = (product?.name || 'Producto') + (product?.sku ? ' · SKU: ' + product.sku : '');
         }
         if (subtitleEl && options.subtitle) {
             subtitleEl.textContent = options.subtitle;
@@ -91,45 +141,50 @@
 
             filtered.forEach(v => {
                 const stockNum = Number(v.stock || 0);
+                const minStockNum = Number(v.min_stock || 0);
                 const disabled = !allowZeroStock && stockNum <= 0;
-
-                const col = document.createElement('div');
-                col.className = 'col-6 col-sm-4';
 
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.disabled = disabled;
-                btn.className = disabled
-                    ? 'btn btn-light border text-muted w-100 text-start p-2 rounded-3 d-flex flex-column justify-content-between opacity-75'
-                    : 'btn btn-outline-dark bg-white border w-100 text-start p-2 rounded-3 d-flex flex-column justify-content-between shadow-sm';
-                btn.style.minHeight = '64px';
-                if (!disabled) {
-                    btn.style.borderColor = '#1B2A49';
-                }
+                btn.className = 'variant-size-card';
 
                 const topRow = document.createElement('div');
-                topRow.className = 'd-flex justify-content-between align-items-center w-100 gap-1 mb-1';
+                topRow.className = 'd-flex justify-content-between align-items-center w-100 gap-1';
 
                 const sizeSpan = document.createElement('span');
-                sizeSpan.className = 'fw-bold fs-6';
-                sizeSpan.style.color = disabled ? '#6c757d' : '#1B2A49';
+                sizeSpan.className = 'fw-bold';
+                sizeSpan.style.fontSize = '0.95rem';
+                sizeSpan.style.color = disabled ? '#64748B' : '#0F172A';
                 sizeSpan.textContent = v.size_label || 'Única';
 
                 const stockBadge = document.createElement('span');
-                stockBadge.className = stockNum > 0
-                    ? 'badge bg-success-subtle text-success border border-success-subtle rounded-pill'
-                    : 'badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill';
+                stockBadge.className = 'badge rounded-pill fw-semibold';
                 stockBadge.style.fontSize = '0.7rem';
-                stockBadge.textContent = stockNum > 0
-                    ? (formatStockVal(stockNum) + ' disp.')
-                    : (allowZeroStock ? '0 stock' : 'Sin stock');
+
+                if (stockNum <= 0) {
+                    stockBadge.style.backgroundColor = '#F1F5F9';
+                    stockBadge.style.color = '#64748B';
+                    stockBadge.style.border = '1px solid #E2E8F0';
+                    stockBadge.textContent = allowZeroStock ? '0 stock' : 'Agotado';
+                } else if (minStockNum > 0 && stockNum <= minStockNum) {
+                    stockBadge.style.backgroundColor = '#FEF3C7';
+                    stockBadge.style.color = '#92400E';
+                    stockBadge.style.border = '1px solid #FDE68A';
+                    stockBadge.textContent = formatStockVal(stockNum) + ' disp.';
+                } else {
+                    stockBadge.style.backgroundColor = '#ECFDF5';
+                    stockBadge.style.color = '#065F46';
+                    stockBadge.style.border = '1px solid #A7F3D0';
+                    stockBadge.textContent = formatStockVal(stockNum) + ' disp.';
+                }
 
                 topRow.appendChild(sizeSpan);
                 topRow.appendChild(stockBadge);
 
                 const skuDiv = document.createElement('div');
                 skuDiv.className = 'font-monospace text-muted text-truncate w-100';
-                skuDiv.style.fontSize = '0.7rem';
+                skuDiv.style.fontSize = '0.72rem';
                 skuDiv.textContent = v.sku || '';
 
                 btn.appendChild(topRow);
@@ -144,8 +199,7 @@
                     });
                 }
 
-                col.appendChild(btn);
-                gridEl.appendChild(col);
+                gridEl.appendChild(btn);
             });
         }
 

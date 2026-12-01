@@ -711,4 +711,20 @@ class RetailProductVariantsTest extends TestCase
             ->assertOk()
             ->assertDontSee('Este producto maneja tallas o variantes');
     }
+
+    public function test_retail_pos_view_renders_clean_corporate_variant_picker_modal(): void
+    {
+        $response = $this->actingAs($this->retailCashier)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('sales.create'));
+
+        $response->assertOk()
+            ->assertSee('id="retailVariantPickerModal"', false)
+            ->assertSee('modal-header bg-white border-bottom px-4 py-3', false)
+            ->assertSee('bi bi-rulers text-primary me-2', false)
+            ->assertSee('modal-footer border-top bg-light px-4 py-3 d-flex justify-content-between align-items-center', false)
+            ->assertSee('window.openVariantPickerModal', false)
+            ->assertDontSee('style="background-color: #1B2A49; color: #FFFFFF;"', false)
+            ->assertDontSee('style="color: #E8A317;"', false);
+    }
 }

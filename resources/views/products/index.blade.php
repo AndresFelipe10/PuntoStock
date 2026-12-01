@@ -15,9 +15,54 @@
             </div>
             <div class="flex-grow-1">
                 <h5 class="alert-heading fw-bold text-success-emphasis mb-1">Importación de Catálogo Finalizada</h5>
+                @php
+                    $importResult = session('import_result');
+                    $createdCount = (int) ($importResult['created_count'] ?? 0);
+                    $updatedCount = (int) ($importResult['updated_count'] ?? 0);
+                    $variantsCreated = (int) ($importResult['variants_created_count'] ?? 0);
+                    $variantsUpdated = (int) ($importResult['variants_updated_count'] ?? 0);
+                    $hasRetailVariantsSummary = !$isRestaurant && ($variantsCreated > 0 || $variantsUpdated > 0);
+                @endphp
                 <p class="mb-2 text-dark" style="font-size: 0.95rem;">
-                    Se registraron con éxito <strong>{{ session('import_result')['created_count'] }}</strong> producto(s) nuevo(s)
-                    y se actualizaron <strong>{{ session('import_result')['updated_count'] }}</strong> existente(s).
+                    @if ($hasRetailVariantsSummary)
+                        @php
+                            $varCreatedWord = $variantsCreated === 1 ? 'talla/variante' : 'tallas/variantes';
+                            $varUpdatedWord = $variantsUpdated === 1 ? 'talla/variante' : 'tallas/variantes';
+                        @endphp
+                        @if ($updatedCount === 0 && $variantsUpdated === 0)
+                            Se registraron <strong>{{ $createdCount }}</strong> {{ $createdCount === 1 ? 'producto nuevo' : 'productos nuevos' }} y <strong>{{ $variantsCreated }}</strong> {{ $varCreatedWord }} · <strong>0</strong> actualizados.
+                        @else
+                            @php
+                                $newParts = [];
+                                if ($createdCount > 0) {
+                                    $newParts[] = '<strong>' . $createdCount . '</strong> ' . ($createdCount === 1 ? 'producto' : 'productos');
+                                }
+                                if ($variantsCreated > 0) {
+                                    $newParts[] = '<strong>' . $variantsCreated . '</strong> ' . $varCreatedWord;
+                                }
+
+                                $updParts = [];
+                                if ($updatedCount > 0) {
+                                    $updParts[] = '<strong>' . $updatedCount . '</strong> ' . ($updatedCount === 1 ? 'producto' : 'productos');
+                                }
+                                if ($variantsUpdated > 0) {
+                                    $updParts[] = '<strong>' . $variantsUpdated . '</strong> ' . $varUpdatedWord;
+                                }
+
+                                $summarySegments = [];
+                                if (! empty($newParts)) {
+                                    $summarySegments[] = 'Nuevos: ' . implode(' y ', $newParts);
+                                }
+                                if (! empty($updParts)) {
+                                    $summarySegments[] = 'Actualizados: ' . implode(' y ', $updParts);
+                                }
+                            @endphp
+                            {!! implode(' · ', $summarySegments) !!}.
+                        @endif
+                    @else
+                        Se registraron con éxito <strong>{{ $createdCount }}</strong> producto(s) nuevo(s)
+                        y se actualizaron <strong>{{ $updatedCount }}</strong> existente(s).
+                    @endif
                     @if($isRestaurant && (isset(session('import_result')['dishes_count']) || isset(session('import_result')['recipes_count'])))
                         <div class="d-flex flex-wrap gap-2 mt-2">
                             @if(!empty(session('import_result')['dishes_count']))

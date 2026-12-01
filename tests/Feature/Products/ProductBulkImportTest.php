@@ -1444,8 +1444,22 @@ class ProductBulkImportTest extends TestCase
         $response->assertRedirect(route('products.index'));
         $result = session('import_result');
         $this->assertEmpty($result['errors']);
-        $this->assertSame(4, $result['created_count']); // 1 simple + 3 tallas
+        $this->assertSame(2, $result['created_count']);
+        $this->assertSame(0, $result['updated_count']);
+        $this->assertSame(3, $result['variants_created_count']);
+        $this->assertSame(0, $result['variants_updated_count']);
         $this->assertSame(2, Product::where('business_id', $this->retailBusiness->id)->count());
+
+        $bannerResp = $this->actingAs($this->retailAdmin)
+            ->withSession([
+                'current_business_id' => $this->retailBusiness->id,
+                'import_result' => $result,
+            ])
+            ->get(route('products.index'));
+        $bannerResp->assertOk()
+            ->assertSee('Se registraron <strong>2</strong> productos nuevos y <strong>3</strong> tallas/variantes · <strong>0</strong> actualizados.', false)
+            ->assertDontSee('4 productos')
+            ->assertDontSee('recetas vinculadas');
 
         $gorra = Product::where('business_id', $this->retailBusiness->id)->where('name', 'Gorra Clásica')->firstOrFail();
         $this->assertFalse((bool) $gorra->has_variants);
@@ -1462,6 +1476,58 @@ class ProductBulkImportTest extends TestCase
         $this->assertSame('TEN-39', $variants[1]->sku);
         $this->assertNotEmpty($variants[2]->sku);
         $this->assertStringEndsWith('-40', $variants[2]->sku);
+
+        // 1b. Re-importación agregando 1 talla nueva (41) al producto padre existente (sin actualizar las demás filas)
+        $appendSizeSheets = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — RETAIL AGREGAR TALLA'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Tenis Urbano Pro', 'Calzado', '41', 90000, 180000, 155000, 3, '19%', 6, 2, 'TEN-41', 'Suela blanca'],
+            ],
+        ];
+        $appendFile = $this->createMultiSheetExcelFile('retail_agregar_talla.xlsx', $appendSizeSheets);
+        $appendResp = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $appendFile,
+                'update_existing' => '1',
+            ]);
+        $appendResp->assertRedirect(route('products.index'));
+        $appendResult = session('import_result');
+        $this->assertEmpty($appendResult['errors']);
+        $this->assertSame(0, $appendResult['created_count']);
+        $this->assertSame(1, $appendResult['updated_count']);
+        $this->assertSame(1, $appendResult['variants_created_count']);
+        $this->assertSame(0, $appendResult['variants_updated_count']);
+
+        $tenis->refresh();
+        $this->assertEquals(23.0, (float) $tenis->stock); // 17 + 6
+        $this->assertCount(4, $tenis->variants()->get());
+
+        $appendBannerResp = $this->actingAs($this->retailAdmin)
+            ->withSession([
+                'current_business_id' => $this->retailBusiness->id,
+                'import_result' => $appendResult,
+            ])
+            ->get(route('products.index'));
+        $appendBannerResp->assertOk()
+            ->assertSee('Nuevos: <strong>1</strong> talla/variante · Actualizados: <strong>1</strong> producto.', false)
+            ->assertDontSee('recetas vinculadas');
 
         // 2. Retrocompatibilidad 11 columnas (sin columna Talla / Variante)
         $legacy11Sheets = [

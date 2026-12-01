@@ -84,6 +84,8 @@ class ProductImportService
      * @return array{
      *     created_count: int,
      *     updated_count: int,
+     *     variants_created_count: int,
+     *     variants_updated_count: int,
      *     skipped_count: int,
      *     errors: array<int, string>,
      *     total_rows_processed: int,
@@ -108,6 +110,8 @@ class ProductImportService
             return [
                 'created_count' => 0,
                 'updated_count' => 0,
+                'variants_created_count' => 0,
+                'variants_updated_count' => 0,
                 'skipped_count' => 0,
                 'errors' => ['El archivo cargado está vacío o no contiene filas procesables.'],
                 'total_rows_processed' => 0,
@@ -125,6 +129,8 @@ class ProductImportService
             return [
                 'created_count' => 0,
                 'updated_count' => 0,
+                'variants_created_count' => 0,
+                'variants_updated_count' => 0,
                 'skipped_count' => 0,
                 'errors' => ['No se encontraron los encabezados requeridos. Verifique que el archivo contenga la columna "Nombre del Producto" o "Nombre del Plato".'],
                 'total_rows_processed' => 0,
@@ -173,10 +179,12 @@ class ProductImportService
                 ->get()
                 ->keyBy(fn ($v) => mb_strtoupper(trim($v->sku)));
 
-            $createdProductIdsThisRun = [];
+            $createdProductIds = [];
+            $updatedProductIds = [];
 
-            $created = 0;
-            $updated = 0;
+            $variantsCreatedCount = 0;
+            $variantsUpdatedCount = 0;
+            $processedRowsCount = 0;
             $skipped = 0;
             $dishesCount = 0;
             $merchandiseCount = 0;
@@ -418,7 +426,7 @@ class ProductImportService
                             $existingVariant = $existingVariantsBySku[$skuKey];
                         }
 
-                        $isNewParentInRun = isset($createdProductIdsThisRun[$parentProduct->id]);
+                        $isNewParentInRun = isset($createdProductIds[$parentProduct->id]);
 
                         if ($existingVariant) {
                             if (! $updateExisting) {
@@ -462,7 +470,11 @@ class ProductImportService
                             $existingVariantsBySku[mb_strtoupper(trim($existingVariant->sku))] = $existingVariant->load('product');
                             $parentProduct->syncStockFromVariants();
 
-                            $updated++;
+                            if (! $isNewParentInRun) {
+                                $updatedProductIds[$parentProduct->id] = true;
+                            }
+                            $variantsUpdatedCount++;
+                            $processedRowsCount++;
                             $merchandiseCount++;
                         } else {
                             if (! $parentProduct->has_variants) {
@@ -530,7 +542,11 @@ class ProductImportService
                             $existingVariantsBySku[mb_strtoupper(trim($newVariant->sku))] = $newVariant->load('product');
                             $parentProduct->syncStockFromVariants();
 
-                            $created++;
+                            if (! $isNewParentInRun) {
+                                $updatedProductIds[$parentProduct->id] = true;
+                            }
+                            $variantsCreatedCount++;
+                            $processedRowsCount++;
                             $merchandiseCount++;
                         }
                     } else {
@@ -598,12 +614,13 @@ class ProductImportService
                         $syncedTotal = $newProduct->syncStockFromVariants();
                         $newProduct->update(['initial_stock' => $syncedTotal]);
 
-                        $createdProductIdsThisRun[$newProduct->id] = true;
+                        $createdProductIds[$newProduct->id] = true;
                         $existingProductsBySku[mb_strtoupper(trim($newProduct->sku))] = $newProduct;
                         $existingProductsByName[$nameKey] = $newProduct;
                         $existingVariantsBySku[mb_strtoupper(trim($newVariant->sku))] = $newVariant->load('product');
 
-                        $created++;
+                        $variantsCreatedCount++;
+                        $processedRowsCount++;
                         $merchandiseCount++;
                     }
 
@@ -706,7 +723,10 @@ class ProductImportService
                         }
                         $existingProductsByName[mb_strtolower($this->normalizeString($existingProduct->name))] = $existingProduct;
 
-                        $updated++;
+                        if (! isset($createdProductIds[$existingProduct->id])) {
+                            $updatedProductIds[$existingProduct->id] = true;
+                        }
+                        $processedRowsCount++;
                         if ($productType === 'dish') {
                             $dishesCount++;
                         } elseif ($productType === 'raw_material') {
@@ -769,7 +789,8 @@ class ProductImportService
                     $existingProductsBySku[mb_strtoupper(trim($finalSku))] = $newProduct;
                     $existingProductsByName[mb_strtolower($this->normalizeString($normName))] = $newProduct;
 
-                    $created++;
+                    $createdProductIds[$newProduct->id] = true;
+                    $processedRowsCount++;
                     if ($productType === 'dish') {
                         $dishesCount++;
                     } elseif ($productType === 'raw_material') {
@@ -919,16 +940,25 @@ class ProductImportService
                 }
             }
 
-            $summaryMessage = $isRestaurant
-                ? "Importación completada: {$dishesCount} platos, {$merchandiseCount} mercancías, {$rawMaterialsCount} insumos y {$recipesCount} recetas vinculadas."
-                : "Importación completada: {$created} creados, {$updated} actualizados.";
+            $created = count($createdProductIds);
+            $updated = count($updatedProductIds);
+
+            if ($isRestaurant) {
+                $summaryMessage = "Importación completada: {$dishesCount} platos, {$merchandiseCount} mercancías, {$rawMaterialsCount} insumos y {$recipesCount} recetas vinculadas.";
+            } elseif ($variantsCreatedCount > 0 || $variantsUpdatedCount > 0) {
+                $summaryMessage = "Importación completada: {$created} productos nuevos y {$variantsCreatedCount} tallas/variantes nuevas; {$updated} productos y {$variantsUpdatedCount} tallas/variantes actualizadas.";
+            } else {
+                $summaryMessage = "Importación completada: {$created} creados, {$updated} actualizados.";
+            }
 
             return [
                 'created_count' => $created,
                 'updated_count' => $updated,
+                'variants_created_count' => $variantsCreatedCount,
+                'variants_updated_count' => $variantsUpdatedCount,
                 'skipped_count' => $skipped,
                 'errors' => $errors,
-                'total_rows_processed' => $created + $updated + $skipped + count($errors),
+                'total_rows_processed' => $processedRowsCount + $skipped + count($errors),
                 'dishes_count' => $dishesCount,
                 'merchandise_count' => $merchandiseCount,
                 'raw_materials_count' => $rawMaterialsCount,
