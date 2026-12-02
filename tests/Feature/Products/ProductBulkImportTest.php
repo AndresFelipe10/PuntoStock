@@ -1325,12 +1325,17 @@ class ProductBulkImportTest extends TestCase
             $this->assertSame($label, $sheet1->getCell($cell)->getValue());
         }
 
-        // Validación IVA en H5 (no en I5) y formato texto '@' para SKU en K5
+        // Validación IVA en H5 (no en I5) y formato texto '@' para Talla/Variante (C5:C1000) y SKU (K5:K1000)
         $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST, $sheet1->getDataValidation('H5')->getType());
         $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_NONE, $sheet1->getDataValidation('I5')->getType());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('C5')->getNumberFormat()->getFormatCode());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('C500')->getNumberFormat()->getFormatCode());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('C1000')->getNumberFormat()->getFormatCode());
         $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('K5')->getNumberFormat()->getFormatCode());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('K1000')->getNumberFormat()->getFormatCode());
 
-        // Filas ejemplo coherentes: fila 5 simple + filas 6-7 con variantes M/L
+        // Filas ejemplo coherentes: fila 5 simple + fila 6 ropa compacta + fila 7 calzado numérico compacto
+        $this->assertStringContainsString('Talla:Cantidad', (string) $sheet1->getCell('A2')->getValue());
         $this->assertNull($sheet1->getCell('C5')->getValue());
         $this->assertSame(85000, $sheet1->getCell('D5')->getValue());
         $this->assertSame(130000, $sheet1->getCell('E5')->getValue());
@@ -1342,16 +1347,25 @@ class ProductBulkImportTest extends TestCase
         $this->assertSame('SUP-001', $sheet1->getCell('K5')->getValue());
 
         $this->assertSame('Camisa Oxford Manga Larga', $sheet1->getCell('A6')->getValue());
-        $this->assertSame('M', $sheet1->getCell('C6')->getValue());
+        $this->assertSame('M:10, L:8, XL:5', $sheet1->getCell('C6')->getValue());
+        $this->assertNull($sheet1->getCell('I6')->getValue());
+        $this->assertSame(3, $sheet1->getCell('J6')->getValue());
         $this->assertSame('CAM-OXF-001', $sheet1->getCell('K6')->getValue());
-        $this->assertSame('L', $sheet1->getCell('C7')->getValue());
-        $this->assertSame('CAM-OXF-001', $sheet1->getCell('K7')->getValue());
-        $this->assertSame('XL', $sheet1->getCell('C8')->getValue());
-        $this->assertSame('CAM-OXF-001', $sheet1->getCell('K8')->getValue());
+
+        $this->assertSame('Tenis Urbanos Classic', $sheet1->getCell('A7')->getValue());
+        $this->assertSame('38:10, 39:15, 40:12, 41:8', $sheet1->getCell('C7')->getValue());
+        $this->assertNull($sheet1->getCell('I7')->getValue());
+        $this->assertSame(2, $sheet1->getCell('J7')->getValue());
+        $this->assertSame('TEN-URB-001', $sheet1->getCell('K7')->getValue());
+
+        $this->assertNull($sheet1->getCell('A8')->getValue());
 
         $instructionsSheet = $spreadsheet->getSheetByName('Instrucciones_Retail');
         $this->assertNotNull($instructionsSheet);
-        $this->assertStringContainsString('DIAN', (string) $instructionsSheet->getCell('A4')->getValue());
+        $this->assertStringContainsString('Talla:Cantidad', (string) $instructionsSheet->getCell('A4')->getValue());
+        $this->assertStringContainsString('39:20', (string) $instructionsSheet->getCell('A4')->getValue());
+        $this->assertStringContainsString('DIAN', (string) $instructionsSheet->getCell('A5')->getValue());
+        $this->assertStringContainsString('producto padre', (string) $instructionsSheet->getCell('A6')->getValue());
     }
 
     public function test_retail_import_summary_banner_never_shows_recipe_badge_even_with_row_warnings(): void
@@ -1750,6 +1764,383 @@ class ProductBulkImportTest extends TestCase
             'sku' => 'CIN-001',
         ]);
         $this->assertSame('CAM-O001', $oversize->fresh()->sku);
+    }
+
+    public function test_retail_excel_import_supports_compact_multi_size_syntax_ignoring_initial_stock_and_sharing_sku(): void
+    {
+        $sheetsData = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — CARGA COMPACTA RETAIL'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                // Modo 2 con comas + Stock Inicial distractor (999) que DEBE ignorarse + SKU compartido
+                ['Camisa Polo Piqué', 'Camisas', 'S:20, M:20, L:30', 30000, 75000, 62000, 6, '19% (General)', 999, 3, 'POLO-001', 'Algodón peinado'],
+                // Modo 2 con punto y coma + Stock Inicial vacío + SKU vacío autogenerado compartido
+                ['Jean Slim Fit', 'Pantalones', '28:5; 30:10; 32:12', 45000, 110000, '', '', '19%', '', 2, '', 'Denim stretch'],
+                // Modo 1 producto simple clásico en el mismo archivo
+                ['Correa Cuero Hebilla', 'Accesorios', '', 20000, 50000, '', '', '19%', 15, 2, 'COR-001', 'Sin tallas'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('retail_compacto.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '0',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertSame([], $result['errors']);
+        $this->assertSame(3, $result['created_count']);
+        $this->assertSame(6, $result['variants_created_count']);
+        $this->assertSame(0, $result['skipped_count']);
+
+        $polo = Product::withoutGlobalScopes()
+            ->where('business_id', $this->retailBusiness->id)
+            ->where('name', 'Camisa Polo Piqué')
+            ->firstOrFail();
+        $this->assertTrue((bool) $polo->has_variants);
+        $this->assertSame('POLO-001', $polo->sku);
+        $this->assertSame(70.0, (float) $polo->stock);
+        $this->assertSame(70.0, (float) $polo->initial_stock);
+        $this->assertSame(62000.0, (float) $polo->wholesale_price);
+        $this->assertSame(6.0, (float) $polo->wholesale_min_qty);
+
+        $poloVariants = $polo->variants()->orderBy('sort_order')->get();
+        $this->assertCount(3, $poloVariants);
+        $this->assertSame(['S' => 20.0, 'M' => 20.0, 'L' => 30.0], $poloVariants->pluck('stock', 'size_label')->map(fn ($v) => (float) $v)->all());
+        $this->assertSame(['POLO-001', 'POLO-001', 'POLO-001'], $poloVariants->pluck('sku')->all());
+        $this->assertSame([3.0, 3.0, 3.0], $poloVariants->pluck('min_stock')->map(fn ($v) => (float) $v)->all());
+
+        $this->assertSame(
+            3,
+            InventoryMovement::withoutGlobalScopes()
+                ->where('product_id', $polo->id)
+                ->where('type', InventoryMovement::TYPE_ENTRY)
+                ->count()
+        );
+
+        $jean = Product::withoutGlobalScopes()
+            ->where('business_id', $this->retailBusiness->id)
+            ->where('name', 'Jean Slim Fit')
+            ->firstOrFail();
+        $this->assertNotEmpty($jean->sku);
+        $this->assertSame(27.0, (float) $jean->stock);
+        $jeanVariants = $jean->variants()->orderBy('sort_order')->get();
+        $this->assertCount(3, $jeanVariants);
+        $this->assertSame(
+            [$jean->sku, $jean->sku, $jean->sku],
+            $jeanVariants->pluck('sku')->all()
+        );
+
+        $correa = Product::withoutGlobalScopes()
+            ->where('business_id', $this->retailBusiness->id)
+            ->where('name', 'Correa Cuero Hebilla')
+            ->firstOrFail();
+        $this->assertFalse((bool) $correa->has_variants);
+        $this->assertSame(15.0, (float) $correa->stock);
+        $this->assertCount(0, $correa->variants);
+
+        // Actualización compacta agregando una talla XL y ajustando existencias existentes
+        $updateFile = $this->createMultiSheetExcelFile('retail_compacto_update.xlsx', [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — UPDATE'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Camisa Polo Piqué', 'Camisas', 'S:25, M:15, L:40, XL:5', 30000, 79000, 65000, 6, '19%', 777, 4, 'POLO-001', 'Actualizada'],
+            ],
+        ]);
+
+        $updateResponse = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $updateFile,
+                'update_existing' => '1',
+            ]);
+
+        $updateResponse->assertRedirect(route('products.index'));
+        $updateResult = session('import_result');
+        $this->assertSame([], $updateResult['errors']);
+        $this->assertSame(1, $updateResult['variants_created_count']);
+        $this->assertSame(3, $updateResult['variants_updated_count']);
+        $polo->refresh();
+        $this->assertSame(85.0, (float) $polo->stock);
+        $this->assertSame(79000.0, (float) $polo->sale_price);
+        $this->assertCount(4, $polo->variants);
+    }
+
+    public function test_retail_excel_import_recovers_excel_time_serial_and_supports_mixed_inline_and_classic_rows_for_same_product(): void
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Inventario_Retail');
+
+        $sheet->setCellValue('A1', 'PUNTOSTOCK — RECUPERACIÓN HORA EXCEL Y MIXTO');
+        $headers = [
+            'Nombre del Producto *',
+            'Categoría *',
+            'Talla / Variante',
+            'Precio de Compra / Costo',
+            'Precio de Venta (Al Detal) *',
+            'Precio al por Mayor',
+            'Cant. Mínima Mayorista',
+            'Tarifa IVA (%)',
+            'Stock Inicial *',
+            'Stock Mínimo',
+            'Código / SKU',
+            'Descripción / Notas',
+        ];
+        foreach ($headers as $colIndex => $headerLabel) {
+            $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIndex + 1);
+            $sheet->setCellValue("{$colLetter}4", $headerLabel);
+        }
+
+        // Fila 5: Serial numérico de Excel cuando el usuario escribió "39:20" sin formato texto ([h]:mm:ss)
+        $sheet->setCellValue('A5', 'Zapato Running Pro');
+        $sheet->setCellValue('B5', 'Calzado');
+        $sheet->setCellValue('C5', (39 * 3600 + 20 * 60) / 86400);
+        $sheet->getStyle('C5')->getNumberFormat()->setFormatCode('[h]:mm:ss');
+        $sheet->setCellValue('D5', 70000);
+        $sheet->setCellValue('E5', 140000);
+        $sheet->setCellValue('H5', '19%');
+        $sheet->setCellValue('I5', 888); // Distractor ignorado porque C5 aporta stock inline (20)
+        $sheet->setCellValue('J5', 2);
+        $sheet->setCellValue('K5', 'ZAP-RUN-01');
+
+        // Fila 6: Respaldo secundario de texto "12:05:00"
+        $sheet->setCellValue('A6', 'Botín Cuero');
+        $sheet->setCellValue('B6', 'Calzado');
+        $sheet->setCellValue('C6', '12:05:00');
+        $sheet->setCellValue('D6', 90000);
+        $sheet->setCellValue('E6', 180000);
+        $sheet->setCellValue('H6', '19%');
+        $sheet->setCellValue('I6', null);
+        $sheet->setCellValue('J6', 2);
+        $sheet->setCellValue('K6', 'BOT-01');
+
+        // Filas 7 y 8: Mezcla de sintaxis compacta (S:10, M:15) y fila clásica (L + Stock Inicial 12) para el mismo producto
+        $sheet->setCellValue('A7', 'Chaqueta Bomber');
+        $sheet->setCellValue('B7', 'Chaquetas');
+        $sheet->setCellValue('C7', 'S:10, M:15');
+        $sheet->setCellValue('D7', 55000);
+        $sheet->setCellValue('E7', 120000);
+        $sheet->setCellValue('H7', '19%');
+        $sheet->setCellValue('I7', null);
+        $sheet->setCellValue('J7', 2);
+        $sheet->setCellValue('K7', 'CHQ-01');
+
+        $sheet->setCellValue('A8', 'Chaqueta Bomber');
+        $sheet->setCellValue('B8', 'Chaquetas');
+        $sheet->setCellValue('C8', 'L');
+        $sheet->setCellValue('D8', 55000);
+        $sheet->setCellValue('E8', 120000);
+        $sheet->setCellValue('H8', '19%');
+        $sheet->setCellValue('I8', 12);
+        $sheet->setCellValue('J8', 2);
+        $sheet->setCellValue('K8', 'CHQ-01');
+
+        // Fila 9: Número plano 38 en formato General (NO debe tratarse como fecha/hora)
+        $sheet->setCellValue('A9', 'Mocasín Clásico');
+        $sheet->setCellValue('B9', 'Calzado');
+        $sheet->setCellValue('C9', 38);
+        $sheet->setCellValue('D9', 50000);
+        $sheet->setCellValue('E9', 105000);
+        $sheet->setCellValue('H9', '19%');
+        $sheet->setCellValue('I9', 7);
+        $sheet->setCellValue('J9', 2);
+        $sheet->setCellValue('K9', 'MOC-38');
+
+        $tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'test_time_serial_mixed.xlsx';
+        $writer = new Xlsx($spreadsheet);
+        $writer->save($tempPath);
+
+        $file = new UploadedFile(
+            $tempPath,
+            'test_time_serial_mixed.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '0',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertSame([], $result['errors']);
+
+        $zapato = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('name', 'Zapato Running Pro')->firstOrFail();
+        $this->assertSame(20.0, (float) $zapato->stock);
+        $zapatoVariant = $zapato->variants()->firstOrFail();
+        $this->assertSame('39', $zapatoVariant->size_label);
+        $this->assertSame(20.0, (float) $zapatoVariant->stock);
+
+        $botin = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('name', 'Botín Cuero')->firstOrFail();
+        $this->assertSame(5.0, (float) $botin->stock);
+        $botinVariant = $botin->variants()->firstOrFail();
+        $this->assertSame('12', $botinVariant->size_label);
+        $this->assertSame(5.0, (float) $botinVariant->stock);
+
+        $chaqueta = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('name', 'Chaqueta Bomber')->firstOrFail();
+        $this->assertSame(37.0, (float) $chaqueta->stock);
+        $this->assertSame(
+            ['S' => 10.0, 'M' => 15.0, 'L' => 12.0],
+            $chaqueta->variants()->orderBy('sort_order')->pluck('stock', 'size_label')->map(fn ($v) => (float) $v)->all()
+        );
+        $this->assertSame(['CHQ-01', 'CHQ-01', 'CHQ-01'], $chaqueta->variants()->pluck('sku')->all());
+
+        $mocasin = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('name', 'Mocasín Clásico')->firstOrFail();
+        $this->assertSame(7.0, (float) $mocasin->stock);
+        $this->assertSame('38', $mocasin->variants()->firstOrFail()->size_label);
+    }
+
+    public function test_retail_excel_import_rejects_malformed_compact_sizes_atomically_without_partial_variants(): void
+    {
+        $sheetsData = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — VALIDACIÓN ATÓMICA'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Jean Defecto Coma', 'Pantalones', '41:10, 42:10, 43,15, 44:10', 40000, 90000, '', '', '19%', '', 2, 'ERR-01', 'Falta dos puntos en 43'],
+                ['Camisa Duplicada', 'Camisas', 'M:10, m:5', 30000, 70000, '', '', '19%', '', 2, 'ERR-02', 'Talla repetida'],
+                ['Short Negativo', 'Shorts', 'M:-5, L:10', 25000, 60000, '', '', '19%', '', 2, 'ERR-03', 'Cantidad negativa'],
+                ['Gorra Talla Excesiva', 'Accesorios', 'TALLA-EXAGERADAMENTE-LARGA-MAS-DE-30:5', 15000, 35000, '', '', '19%', '', 2, 'ERR-04', 'Longitud > 30'],
+                ['Solo Separadores', 'Accesorios', ',,,', 10000, 25000, '', '', '19%', '', 2, 'ERR-05', 'Vacío'],
+                ['Cinturón Sano', 'Accesorios', '', 18000, 42000, '', '', '19%', 9, 2, 'CIN-OK', 'Fila sana'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('retail_malformed_atomic.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '0',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertCount(5, $result['errors']);
+        $this->assertSame(5, $result['skipped_count']);
+        $this->assertSame(1, $result['created_count']);
+
+        foreach (['Jean Defecto Coma', 'Camisa Duplicada', 'Short Negativo', 'Gorra Talla Excesiva', 'Solo Separadores'] as $rejectedName) {
+            $this->assertDatabaseMissing('products', [
+                'business_id' => $this->retailBusiness->id,
+                'name' => $rejectedName,
+            ]);
+        }
+
+        // Ninguna variante parcial (ej. 41 o 42 de Jean Defecto Coma) pudo haberse guardado
+        $this->assertSame(0, ProductVariant::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->count());
+
+        $this->assertDatabaseHas('products', [
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Cinturón Sano',
+            'sku' => 'CIN-OK',
+            'stock' => 9,
+        ]);
+    }
+
+    public function test_retail_official_template_formats_variant_column_as_text_and_imports_cleanly(): void
+    {
+        $downloadResponse = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->get(route('products.template.download', ['type' => 'retail']));
+
+        $downloadResponse->assertOk();
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'official_retail_tpl_') . '.xlsx';
+        file_put_contents($tempPath, $downloadResponse->getFile()->getContent());
+
+        $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tempPath);
+        $sheet1 = $spreadsheet->getSheetByName('Inventario_Retail');
+        $this->assertNotNull($sheet1);
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('C5')->getNumberFormat()->getFormatCode());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('C1000')->getNumberFormat()->getFormatCode());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('K5')->getNumberFormat()->getFormatCode());
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT, $sheet1->getStyle('K1000')->getNumberFormat()->getFormatCode());
+
+        $upload = new UploadedFile(
+            $tempPath,
+            'Plantilla_Comercio_Retail_PuntoStock.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        $importResponse = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $upload,
+                'update_existing' => '0',
+            ]);
+
+        $importResponse->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertSame([], $result['errors']);
+        $this->assertSame(3, $result['created_count']);
+        $this->assertSame(7, $result['variants_created_count']);
+
+        $camisa = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('name', 'Camisa Oxford Manga Larga')->firstOrFail();
+        $this->assertSame('CAM-OXF-001', $camisa->sku);
+        $this->assertSame(23.0, (float) $camisa->stock);
+        $this->assertSame(['M' => 10.0, 'L' => 8.0, 'XL' => 5.0], $camisa->variants()->orderBy('sort_order')->pluck('stock', 'size_label')->map(fn ($v) => (float) $v)->all());
+
+        $tenis = Product::withoutGlobalScopes()->where('business_id', $this->retailBusiness->id)->where('name', 'Tenis Urbanos Classic')->firstOrFail();
+        $this->assertSame('TEN-URB-001', $tenis->sku);
+        $this->assertSame(45.0, (float) $tenis->stock);
+        $this->assertSame(['38' => 10.0, '39' => 15.0, '40' => 12.0, '41' => 8.0], $tenis->variants()->orderBy('sort_order')->pluck('stock', 'size_label')->map(fn ($v) => (float) $v)->all());
     }
 }
 
