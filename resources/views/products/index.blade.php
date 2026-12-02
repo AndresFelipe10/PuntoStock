@@ -8,21 +8,60 @@
 
 @section('content')
 @if(session('import_result'))
-    <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm p-4 mb-4 rounded-3" role="alert" style="background-color: #E6F4EA; border-left: 5px solid #137333 !important;">
+    @php
+        $importResult = session('import_result');
+        $createdCount = (int) ($importResult['created_count'] ?? 0);
+        $updatedCount = (int) ($importResult['updated_count'] ?? 0);
+        $variantsCreated = (int) ($importResult['variants_created_count'] ?? 0);
+        $variantsUpdated = (int) ($importResult['variants_updated_count'] ?? 0);
+        $skippedCount = (int) ($importResult['skipped_count'] ?? 0);
+        $importErrors = $importResult['errors'] ?? [];
+        $errorCount = count($importErrors);
+        $hasErrors = $errorCount > 0;
+        $hasProcessed = ($createdCount + $updatedCount + $variantsCreated + $variantsUpdated) > 0;
+        $hasRetailVariantsSummary = !$isRestaurant && ($variantsCreated > 0 || $variantsUpdated > 0);
+
+        if (! $hasErrors) {
+            $bannerAlertClass = 'alert-success';
+            $bannerStyle = 'background-color: #E6F4EA; border-left: 5px solid #137333 !important;';
+            $bannerIconWrapperClass = 'text-success';
+            $bannerIconClass = 'bi-check-circle-fill';
+            $bannerHeadingClass = 'text-success-emphasis';
+            $bannerToggleClass = 'text-success';
+        } elseif ($hasProcessed) {
+            $bannerAlertClass = 'alert-warning';
+            $bannerStyle = 'background-color: #FFF8E1; border-left: 5px solid #D97706 !important;';
+            $bannerIconWrapperClass = 'text-warning-emphasis';
+            $bannerIconClass = 'bi-exclamation-triangle-fill';
+            $bannerHeadingClass = 'text-warning-emphasis';
+            $bannerToggleClass = 'text-warning-emphasis';
+        } else {
+            $bannerAlertClass = 'alert-danger';
+            $bannerStyle = 'background-color: #FEF2F2; border-left: 5px solid #DC2626 !important;';
+            $bannerIconWrapperClass = 'text-danger';
+            $bannerIconClass = 'bi-exclamation-octagon-fill';
+            $bannerHeadingClass = 'text-danger-emphasis';
+            $bannerToggleClass = 'text-danger';
+        }
+    @endphp
+    <div class="alert {{ $bannerAlertClass }} alert-dismissible fade show border-0 shadow-sm p-4 mb-4 rounded-3" role="alert" style="{{ $bannerStyle }}">
         <div class="d-flex gap-3">
-            <div class="text-success fs-3">
-                <i class="bi bi-check-circle-fill"></i>
+            <div class="{{ $bannerIconWrapperClass }} fs-3">
+                <i class="bi {{ $bannerIconClass }}"></i>
             </div>
             <div class="flex-grow-1">
-                <h5 class="alert-heading fw-bold text-success-emphasis mb-1">Importación de Catálogo Finalizada</h5>
-                @php
-                    $importResult = session('import_result');
-                    $createdCount = (int) ($importResult['created_count'] ?? 0);
-                    $updatedCount = (int) ($importResult['updated_count'] ?? 0);
-                    $variantsCreated = (int) ($importResult['variants_created_count'] ?? 0);
-                    $variantsUpdated = (int) ($importResult['variants_updated_count'] ?? 0);
-                    $hasRetailVariantsSummary = !$isRestaurant && ($variantsCreated > 0 || $variantsUpdated > 0);
-                @endphp
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <h5 class="alert-heading fw-bold {{ $bannerHeadingClass }} mb-0">Importación de Catálogo Finalizada</h5>
+                    @if($hasErrors && $hasProcessed)
+                        <span class="badge bg-warning text-dark border border-warning-subtle" style="font-size: 0.78rem;">
+                            Importación Finalizada con Observaciones ({{ $errorCount }} {{ $errorCount === 1 ? 'fila omitida' : 'filas omitidas' }})
+                        </span>
+                    @elseif($hasErrors && ! $hasProcessed)
+                        <span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle" style="font-size: 0.78rem;">
+                            Sin registros procesados ({{ $errorCount }} {{ $errorCount === 1 ? 'observación' : 'observaciones' }})
+                        </span>
+                    @endif
+                </div>
                 <p class="mb-2 text-dark" style="font-size: 0.95rem;">
                     @if ($hasRetailVariantsSummary)
                         @php
@@ -63,29 +102,29 @@
                         Se registraron con éxito <strong>{{ $createdCount }}</strong> producto(s) nuevo(s)
                         y se actualizaron <strong>{{ $updatedCount }}</strong> existente(s).
                     @endif
-                    @if($isRestaurant && (isset(session('import_result')['dishes_count']) || isset(session('import_result')['recipes_count'])))
+                    @if($isRestaurant && (isset($importResult['dishes_count']) || isset($importResult['recipes_count'])))
                         <div class="d-flex flex-wrap gap-2 mt-2">
-                            @if(!empty(session('import_result')['dishes_count']))
+                            @if(!empty($importResult['dishes_count']))
                                 <span class="badge bg-primary-subtle text-primary border border-primary-subtle py-1 px-2">
-                                    <i class="bi bi-egg-fried me-1"></i> {{ session('import_result')['dishes_count'] }} plato(s)
+                                    <i class="bi bi-egg-fried me-1"></i> {{ $importResult['dishes_count'] }} plato(s)
                                 </span>
                             @endif
-                            @if(!empty(session('import_result')['merchandise_count']))
+                            @if(!empty($importResult['merchandise_count']))
                                 <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle py-1 px-2">
-                                    <i class="bi bi-box me-1"></i> {{ session('import_result')['merchandise_count'] }} mercancía(s)
+                                    <i class="bi bi-box me-1"></i> {{ $importResult['merchandise_count'] }} mercancía(s)
                                 </span>
                             @endif
-                            @if(!empty(session('import_result')['raw_materials_count']))
+                            @if(!empty($importResult['raw_materials_count']))
                                 <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle py-1 px-2">
-                                    <i class="bi bi-layers-fill me-1"></i> {{ session('import_result')['raw_materials_count'] }} insumo(s)
+                                    <i class="bi bi-layers-fill me-1"></i> {{ $importResult['raw_materials_count'] }} insumo(s)
                                 </span>
                             @endif
-                            @if(isset(session('import_result')['recipes_count']))
-                                @if(session('import_result')['recipes_count'] > 0)
+                            @if(isset($importResult['recipes_count']))
+                                @if($importResult['recipes_count'] > 0)
                                     <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle py-1 px-2">
-                                        <i class="bi bi-diagram-3-fill me-1"></i> {{ session('import_result')['recipes_count'] }} receta(s) vinculada(s)
+                                        <i class="bi bi-diagram-3-fill me-1"></i> {{ $importResult['recipes_count'] }} receta(s) vinculada(s)
                                     </span>
-                                @elseif(!empty(session('import_result')['errors']))
+                                @elseif($hasErrors)
                                     <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle py-1 px-2">
                                         <i class="bi bi-exclamation-triangle-fill me-1"></i> 0 recetas vinculadas
                                     </span>
@@ -94,15 +133,15 @@
                         </div>
                     @endif
                 </p>
-                @if(session('import_result')['skipped_count'] > 0 || !empty(session('import_result')['errors']))
+                @if($skippedCount > 0 || $hasErrors)
                     <div class="mt-3">
-                        <a class="text-decoration-none fw-semibold text-success" data-bs-toggle="collapse" href="#importErrorsCollapse" role="button" aria-expanded="false" aria-controls="importErrorsCollapse" style="font-size: 0.875rem;">
-                            <i class="bi bi-chevron-down me-1"></i> Ver detalles y advertencias ({{ count(session('import_result')['errors'] ?? []) }})
+                        <a class="text-decoration-none fw-semibold {{ $bannerToggleClass }}" data-bs-toggle="collapse" href="#importErrorsCollapse" role="button" aria-expanded="{{ $hasErrors ? 'true' : 'false' }}" aria-controls="importErrorsCollapse" style="font-size: 0.875rem;">
+                            <i class="bi bi-chevron-down me-1"></i> Ver detalles y advertencias ({{ $errorCount }})
                         </a>
-                        <div class="collapse mt-2" id="importErrorsCollapse">
-                            <div class="card card-body bg-white border-0 p-3" style="max-height: 200px; overflow-y: auto;">
+                        <div class="collapse {{ $hasErrors ? 'show' : '' }} mt-2" id="importErrorsCollapse">
+                            <div class="card card-body bg-white border-0 p-3" style="max-height: 220px; overflow-y: auto;">
                                 <ul class="list-unstyled mb-0" style="font-size: 0.85rem;">
-                                    @foreach(session('import_result')['errors'] as $error)
+                                    @foreach($importErrors as $error)
                                         <li class="text-danger mb-1 d-flex gap-2">
                                             <i class="bi bi-exclamation-triangle-fill flex-shrink-0"></i>
                                             <span>{{ $error }}</span>

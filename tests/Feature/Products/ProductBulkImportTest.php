@@ -468,6 +468,29 @@ class ProductBulkImportTest extends TestCase
      */
     public function test_import_result_renders_single_detailed_banner_above_page_title(): void
     {
+        // 1. Importación 100 % limpia: estilo verde oficial (#E6F4EA) y sin duplicar status genérico
+        $cleanResponse = $this->actingAs($this->restaurantAdmin)
+            ->withSession([
+                'current_business_id' => $this->restaurantBusiness->id,
+                'status' => 'Importación finalizada: 12 creados, 0 actualizados.',
+                'import_result' => [
+                    'created_count' => 12,
+                    'updated_count' => 0,
+                    'skipped_count' => 0,
+                    'errors' => [],
+                    'total_rows_processed' => 12,
+                ],
+            ])
+            ->get(route('products.index'));
+
+        $cleanResponse->assertStatus(200);
+        $cleanResponse->assertSee('style="background-color: #E6F4EA; border-left: 5px solid #137333 !important;"', false);
+        $cleanResponse->assertSee('Importación de Catálogo Finalizada');
+        $cleanResponse->assertSee('Se registraron con éxito <strong>12</strong> producto(s) nuevo(s)', false);
+        $cleanResponse->assertSee('y se actualizaron <strong>0</strong> existente(s)', false);
+        $cleanResponse->assertDontSee('<i class="bi bi-check-circle-fill me-2"></i> Importación finalizada: 12 creados, 0 actualizados.', false);
+
+        // 2. Importación con advertencias: estilo ámbar sobrio y acordeón expandido por defecto sin duplicar status
         $response = $this->actingAs($this->restaurantAdmin)
             ->withSession([
                 'current_business_id' => $this->restaurantBusiness->id,
@@ -483,16 +506,15 @@ class ProductBulkImportTest extends TestCase
             ->get(route('products.index'));
 
         $response->assertStatus(200);
-
-        // Verifica que la alerta detallada estilizada se renderiza
-        $response->assertSee('style="background-color: #E6F4EA; border-left: 5px solid #137333 !important;"', false);
+        $response->assertSee('style="background-color: #FFF8E1; border-left: 5px solid #D97706 !important;"', false);
         $response->assertSee('Importación de Catálogo Finalizada');
+        $response->assertSee('Importación Finalizada con Observaciones (1 fila omitida)');
         $response->assertSee('Se registraron con éxito <strong>12</strong> producto(s) nuevo(s)', false);
         $response->assertSee('y se actualizaron <strong>0</strong> existente(s)', false);
         $response->assertSee('Ver detalles y advertencias (1)');
+        $response->assertSee('aria-expanded="true"', false);
+        $response->assertSee('class="collapse show mt-2" id="importErrorsCollapse"', false);
         $response->assertSee('Fila 5: El precio es requerido.');
-
-        // Verifica que la alerta genérica de status queda suprimida por layouts/app
         $response->assertDontSee('<i class="bi bi-check-circle-fill me-2"></i> Importación finalizada: 12 creados, 0 actualizados.', false);
     }
 
@@ -2141,6 +2163,323 @@ class ProductBulkImportTest extends TestCase
         $this->assertSame('TEN-URB-001', $tenis->sku);
         $this->assertSame(45.0, (float) $tenis->stock);
         $this->assertSame(['38' => 10.0, '39' => 15.0, '40' => 12.0, '41' => 8.0], $tenis->variants()->orderBy('sort_order')->pluck('stock', 'size_label')->map(fn ($v) => (float) $v)->all());
+    }
+
+    public function test_retail_excel_first_row_explicit_sku_propagates_to_subsequent_empty_sku_rows_for_new_product(): void
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Inventario_Retail');
+
+        $headers = [
+            'Nombre del Producto *',
+            'Categoría *',
+            'Talla / Variante',
+            'Precio de Compra / Costo',
+            'Precio de Venta (Al Detal) *',
+            'Precio al por Mayor',
+            'Cant. Mínima Mayorista',
+            'Tarifa IVA (%)',
+            'Stock Inicial *',
+            'Stock Mínimo',
+            'Código / SKU',
+            'Descripción / Notas',
+        ];
+        foreach ($headers as $colIndex => $headerLabel) {
+            $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIndex + 1);
+            $sheet->setCellValue("{$colLetter}4", $headerLabel);
+        }
+
+        // Fila 5: Tallas compactas con SKU explícito ZAP-A01
+        $sheet->setCellValue('A5', 'Zapatilla Adidas');
+        $sheet->setCellValue('B5', 'Calzado');
+        $sheet->setCellValue('C5', '41:10, 42:10, 43:15, 44:10');
+        $sheet->setCellValue('D5', 90000);
+        $sheet->setCellValue('E5', 180000);
+        $sheet->setCellValue('H5', '19%');
+        $sheet->setCellValue('I5', null);
+        $sheet->setCellValue('J5', 2);
+        $sheet->setCellValue('K5', 'ZAP-A01');
+
+        // Fila 6: Talla 39:20 formateada como hora Excel ([h]:mm:ss) con SKU vacío
+        $sheet->setCellValue('A6', 'Zapatilla Adidas');
+        $sheet->setCellValue('B6', 'Calzado');
+        $sheet->setCellValue('C6', (39 * 3600 + 20 * 60) / 86400);
+        $sheet->getStyle('C6')->getNumberFormat()->setFormatCode('[h]:mm:ss');
+        $sheet->setCellValue('D6', 90000);
+        $sheet->setCellValue('E6', 180000);
+        $sheet->setCellValue('H6', '19%');
+        $sheet->setCellValue('I6', null);
+        $sheet->setCellValue('J6', 2);
+        $sheet->setCellValue('K6', null);
+
+        // Fila 7: Talla clásica 38 con Stock Inicial 15 y SKU vacío
+        $sheet->setCellValue('A7', 'Zapatilla Adidas');
+        $sheet->setCellValue('B7', 'Calzado');
+        $sheet->setCellValue('C7', '38');
+        $sheet->setCellValue('D7', 90000);
+        $sheet->setCellValue('E7', 180000);
+        $sheet->setCellValue('H7', '19%');
+        $sheet->setCellValue('I7', 15);
+        $sheet->setCellValue('J7', 2);
+        $sheet->setCellValue('K7', null);
+
+        $tempPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'test_adidas_sku_propagate.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $file = new UploadedFile(
+            $tempPath,
+            'test_adidas_sku_propagate.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertSame([], $result['errors']);
+        $this->assertSame(1, $result['created_count']);
+        $this->assertSame(6, $result['variants_created_count']);
+
+        $adidas = Product::withoutGlobalScopes()
+            ->where('business_id', $this->retailBusiness->id)
+            ->where('name', 'Zapatilla Adidas')
+            ->firstOrFail();
+        $this->assertSame('ZAP-A01', $adidas->sku);
+        $this->assertSame(80.0, (float) $adidas->stock);
+
+        $variants = $adidas->variants()->orderBy('sort_order')->get();
+        $this->assertCount(6, $variants);
+        $this->assertSame(['41', '42', '43', '44', '39', '38'], $variants->pluck('size_label')->all());
+        $this->assertSame(
+            array_fill(0, 6, 'ZAP-A01'),
+            $variants->pluck('sku')->all()
+        );
+    }
+
+    public function test_retail_excel_reimport_updates_autogenerated_parent_and_variant_skus_to_explicit_sku_without_overwriting_custom_variant_skus(): void
+    {
+        // Escenario A: Zapatilla Adidas creada tras fallo previo con SKU autogenerado ART-005 en padre y tallas 39/38
+        $adidas = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Zapatilla Adidas',
+            'product_type' => 'standard',
+            'sku' => 'ART-005',
+            'cost_price' => 90000,
+            'sale_price' => 180000,
+            'stock' => 35,
+            'min_stock' => 0,
+            'has_variants' => true,
+            'is_active' => true,
+        ]);
+
+        ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $adidas->id,
+            'size_label' => '39',
+            'sku' => 'ART-005',
+            'stock' => 20,
+            'min_stock' => 2,
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+
+        ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $adidas->id,
+            'size_label' => '38',
+            'sku' => 'ART-005',
+            'stock' => 15,
+            'min_stock' => 2,
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        // Producto adicional para verificar que variantes con SKU personalizado NO se pisan al actualizar padre ART-010 -> PUM-01
+        $puma = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Puma Suede',
+            'product_type' => 'standard',
+            'sku' => 'ART-010',
+            'cost_price' => 80000,
+            'sale_price' => 160000,
+            'stock' => 14,
+            'min_stock' => 0,
+            'has_variants' => true,
+            'is_active' => true,
+        ]);
+
+        ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $puma->id,
+            'size_label' => '40',
+            'sku' => 'ART-010',
+            'stock' => 10,
+            'min_stock' => 2,
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+
+        ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $puma->id,
+            'size_label' => '41',
+            'sku' => 'PUMA-ESP-41',
+            'stock' => 4,
+            'min_stock' => 1,
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        // Re-importación con filas corregidas para Adidas + escenario B (Zapatilla Nike con SKUs mixtos) + Puma
+        $sheetsData = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — REIMPORTACIÓN SKU INTELIGENTE'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                // Adidas fila 1 corrigió 43,15 -> 43:15 con ZAP-A01
+                ['Zapatilla Adidas', 'Calzado', '41:10, 42:10, 43:15, 44:10', 90000, 180000, '', '', '19%', '', 2, 'ZAP-A01', ''],
+                ['Zapatilla Adidas', 'Calzado', '39:20', 90000, 180000, '', '', '19%', '', 2, '', ''],
+                ['Zapatilla Adidas', 'Calzado', '38', 90000, 180000, '', '', '19%', 15, 2, '', ''],
+                // Escenario B: Zapatilla Nike fijando ZAP-N01 en fila 1 y SKUs personalizados por talla en filas 2 y 3
+                ['Zapatilla Nike', 'Calzado', '41:10, 42:10, 43:15, 44:10', 95000, 195000, '', '', '19%', '', 2, 'ZAP-N01', ''],
+                ['Zapatilla Nike', 'Calzado', '39:20', 95000, 195000, '', '', '19%', '', 2, 'ZAP-N02', ''],
+                ['Zapatilla Nike', 'Calzado', '38', 95000, 195000, '', '', '19%', 15, 2, 'ZAP-N03', ''],
+                // Puma: actualiza ART-010 -> PUM-01 respetando PUMA-ESP-41
+                ['Puma Suede', 'Calzado', '39:10', 80000, 160000, '', '', '19%', '', 2, 'PUM-01', ''],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('retail_reimport_sync_sku.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertSame([], $result['errors']);
+
+        // Verificar Zapatilla Adidas 100 % unificada bajo ZAP-A01
+        $adidas->refresh();
+        $this->assertSame('ZAP-A01', $adidas->sku);
+        $this->assertSame(80.0, (float) $adidas->stock);
+        $adidasVariants = $adidas->variants()->get();
+        $this->assertCount(6, $adidasVariants);
+        foreach ($adidasVariants as $variant) {
+            $this->assertSame('ZAP-A01', $variant->sku);
+        }
+
+        // Verificar Zapatilla Nike: padre en ZAP-N01, tallas 41..44 en ZAP-N01, 39 en ZAP-N02 y 38 en ZAP-N03
+        $nike = Product::withoutGlobalScopes()
+            ->where('business_id', $this->retailBusiness->id)
+            ->where('name', 'Zapatilla Nike')
+            ->firstOrFail();
+        $this->assertSame('ZAP-N01', $nike->sku);
+        $this->assertSame(80.0, (float) $nike->stock);
+        $nikeSkusBySize = $nike->variants()->pluck('sku', 'size_label')->all();
+        $this->assertSame([
+            '41' => 'ZAP-N01',
+            '42' => 'ZAP-N01',
+            '43' => 'ZAP-N01',
+            '44' => 'ZAP-N01',
+            '39' => 'ZAP-N02',
+            '38' => 'ZAP-N03',
+        ], $nikeSkusBySize);
+
+        // Verificar Puma Suede: padre + talla 40 pasaron a PUM-01, talla 39 creada con PUM-01, talla 41 conserva PUMA-ESP-41
+        $puma->refresh();
+        $this->assertSame('PUM-01', $puma->sku);
+        $pumaSkusBySize = $puma->variants()->pluck('sku', 'size_label')->all();
+        $this->assertSame('PUM-01', $pumaSkusBySize['40']);
+        $this->assertSame('PUM-01', $pumaSkusBySize['39']);
+        $this->assertSame('PUMA-ESP-41', $pumaSkusBySize['41']);
+    }
+
+    public function test_import_summary_banner_auto_expands_warnings_and_shows_product_name_when_rows_fail(): void
+    {
+        $sheetsData = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — ADVERTENCIA EXPANDIDA'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Zapatilla Adidas', 'Calzado', '41:10, 42:10, 43,15, 44:10', 90000, 180000, '', '', '19%', '', 2, 'ZAP-A01', 'Error coma'],
+                ['Zapatilla Adidas', 'Calzado', '39:20', 90000, 180000, '', '', '19%', '', 2, '', ''],
+                ['Zapatilla Adidas', 'Calzado', '38', 90000, 180000, '', '', '19%', 15, 2, '', ''],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('retail_banner_expanded_warnings.xlsx', $sheetsData);
+
+        $importResponse = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $importResponse->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertCount(1, $result['errors']);
+        $this->assertStringContainsString('Zapatilla Adidas', $result['errors'][0]);
+        $this->assertStringContainsString("':'", $result['errors'][0]);
+
+        $indexResponse = $this->actingAs($this->retailAdmin)
+            ->withSession([
+                'current_business_id' => $this->retailBusiness->id,
+                'import_result' => $result,
+            ])
+            ->get(route('products.index'));
+
+        $indexResponse->assertOk()
+            ->assertSee('Importación de Catálogo Finalizada')
+            ->assertSee('Importación Finalizada con Observaciones (1 fila omitida)')
+            ->assertSee('style="background-color: #FFF8E1; border-left: 5px solid #D97706 !important;"', false)
+            ->assertSee('aria-expanded="true"', false)
+            ->assertSee('class="collapse show mt-2" id="importErrorsCollapse"', false)
+            ->assertSee('Ver detalles y advertencias (1)')
+            ->assertSee('Zapatilla Adidas')
+            ->assertSee("Parece faltar ':'")
+            ->assertDontSee('recetas vinculadas')
+            ->assertDontSee('receta(s) vinculada(s)');
     }
 }
 
