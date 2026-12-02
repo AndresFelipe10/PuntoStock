@@ -61,8 +61,9 @@ trait ValidatesProductVariants
     }
 
     /**
-     * Valida unicidad cruzada de SKUs (products <-> product_variants), tallas sin duplicados
-     * y consistencia histórica al editar variantes.
+     * Valida unicidad cruzada de SKUs únicamente entre productos diferentes del mismo comercio
+     * (las tallas de un mismo producto pueden compartir SKU o heredar el SKU padre),
+     * tallas sin duplicados en el mismo producto y consistencia histórica al editar variantes.
      */
     protected function validateProductVariantsAndCrossSkus(
         Validator $validator,
@@ -73,13 +74,14 @@ trait ValidatesProductVariants
         $parentSku = trim((string) ($this->input('sku') ?? ''));
 
         if ($parentSku !== '') {
-            $parentCollidesWithVariant = ProductVariant::withoutGlobalScopes()
+            $parentCollidesWithOtherVariant = ProductVariant::withoutGlobalScopes()
                 ->where('business_id', $tenantId)
                 ->where('sku', $parentSku)
+                ->when($currentProduct, fn ($q) => $q->where('product_id', '!=', $currentProduct->id))
                 ->exists();
 
-            if ($parentCollidesWithVariant) {
-                $validator->errors()->add('sku', "El código SKU '{$parentSku}' ya está asignado a una talla/variante en este negocio.");
+            if ($parentCollidesWithOtherVariant) {
+                $validator->errors()->add('sku', "El código SKU '{$parentSku}' ya está asignado a otro producto del catálogo.");
             }
         }
 
@@ -102,7 +104,6 @@ trait ValidatesProductVariants
 
         $activeCount = 0;
         $seenSizes = [];
-        $seenSkus = [];
 
         foreach ($variants as $index => $variant) {
             $variantId = ! empty($variant['id']) ? (int) $variant['id'] : null;
@@ -137,46 +138,30 @@ trait ValidatesProductVariants
             }
 
             if ($variantSku !== '') {
-                $skuKey = mb_strtoupper($variantSku);
-
-                if ($parentSku !== '' && $skuKey === mb_strtoupper($parentSku)) {
-                    $validator->errors()->add("variants.{$index}.sku", "El SKU de la talla '{$variantSku}' no puede coincidir con el SKU del producto padre.");
-                }
-
-                if (isset($seenSkus[$skuKey])) {
-                    $validator->errors()->add("variants.{$index}.sku", "El código SKU '{$variantSku}' está repetido entre las tallas.");
-                }
-                $seenSkus[$skuKey] = true;
-
-                $existsInProducts = Product::withoutGlobalScopes()
+                $existsInOtherProduct = Product::withoutGlobalScopes()
                     ->where('business_id', $tenantId)
                     ->where('sku', $variantSku)
+                    ->when($currentProduct, fn ($q) => $q->where('id', '!=', $currentProduct->id))
                     ->exists();
 
-                if ($existsInProducts) {
-                    $validator->errors()->add("variants.{$index}.sku", "El SKU '{$variantSku}' ya pertenece a otro producto del catálogo.");
+                if ($existsInOtherProduct) {
+                    $validator->errors()->add(
+                        "variants.{$index}.sku",
+                        "El código SKU '{$variantSku}' ya está asignado a otro producto del catálogo."
+                    );
                 }
 
-                $variantQuery = ProductVariant::withoutGlobalScopes()
+                $existsInOtherVariant = ProductVariant::withoutGlobalScopes()
                     ->where('business_id', $tenantId)
-                    ->where('sku', $variantSku);
+                    ->where('sku', $variantSku)
+                    ->when($currentProduct, fn ($q) => $q->where('product_id', '!=', $currentProduct->id))
+                    ->exists();
 
-                if ($variantId !== null) {
-                    $variantQuery->where('id', '!=', $variantId);
-                } elseif ($currentProduct && $sizeLabel !== '') {
-                    // Si reactiva o reemplaza la misma talla sin enviar id, ignorar esa misma fila de talla
-                    $matchingExisting = ProductVariant::withoutGlobalScopes()
-                        ->where('business_id', $tenantId)
-                        ->where('product_id', $currentProduct->id)
-                        ->whereRaw('LOWER(size_label) = ?', [mb_strtolower($sizeLabel)])
-                        ->value('id');
-                    if ($matchingExisting) {
-                        $variantQuery->where('id', '!=', $matchingExisting);
-                    }
-                }
-
-                if ($variantQuery->exists()) {
-                    $validator->errors()->add("variants.{$index}.sku", "El código SKU '{$variantSku}' ya está asignado a otra talla/variante.");
+                if ($existsInOtherVariant) {
+                    $validator->errors()->add(
+                        "variants.{$index}.sku",
+                        "El código SKU '{$variantSku}' ya está asignado a otro producto del catálogo."
+                    );
                 }
             }
         }

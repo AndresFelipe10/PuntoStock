@@ -138,18 +138,12 @@ class ProductController extends Controller
             $created = Product::create($data);
 
             if ($created->has_variants && ! empty($variantsPayload)) {
-                $reservedSkus = array_values(array_filter(array_merge(
-                    [$created->sku],
-                    array_map(fn ($v) => $v['sku'] ?? null, $variantsPayload)
-                )));
-
                 foreach ($variantsPayload as $index => $variantData) {
                     $sizeLabel = trim((string) ($variantData['size_label'] ?? ''));
-                    $variantSku = ! empty($variantData['sku'])
-                        ? trim((string) $variantData['sku'])
-                        : ProductVariant::generateUniqueSku($created->business_id, $created->sku, $sizeLabel, $reservedSkus);
-
-                    $reservedSkus[] = $variantSku;
+                    $variantSku = ProductVariant::resolveSkuForVariant(
+                        $variantData['sku'] ?? null,
+                        (string) $created->sku
+                    );
 
                     ProductVariant::create([
                         'business_id' => $created->business_id,
@@ -248,7 +242,11 @@ class ProductController extends Controller
 
             if ($hasVariants) {
                 unset($data['stock'], $data['min_stock'], $data['initial_stock']);
+                $previousParentSku = trim((string) $lockedProduct->sku);
                 $lockedProduct->update($data);
+                $newParentSku = trim((string) $lockedProduct->sku);
+                $parentSkuChanged = $previousParentSku !== ''
+                    && mb_strtoupper($previousParentSku) !== mb_strtoupper($newParentSku);
 
                 $existingVariants = ProductVariant::withoutGlobalScopes()
                     ->where('business_id', $lockedProduct->business_id)
@@ -259,11 +257,6 @@ class ProductController extends Controller
                 $byId = $existingVariants->keyBy('id');
                 $bySize = $existingVariants->keyBy(fn ($v) => mb_strtolower(trim($v->size_label)));
 
-                $reservedSkus = array_values(array_filter(array_merge(
-                    [$lockedProduct->sku],
-                    array_map(fn ($v) => $v['sku'] ?? null, $variantsPayload)
-                )));
-
                 $keptIds = [];
                 foreach ($variantsPayload as $index => $variantData) {
                     $sizeLabel = trim((string) ($variantData['size_label'] ?? ''));
@@ -273,16 +266,24 @@ class ProductController extends Controller
                         ? $byId->get($variantId)
                         : $bySize->get(mb_strtolower($sizeLabel));
 
-                    $requestedSku = ! empty($variantData['sku']) ? trim((string) $variantData['sku']) : null;
-                    if ($requestedSku === null) {
-                        $requestedSku = $existing?->sku
-                            ?: ProductVariant::generateUniqueSku($lockedProduct->business_id, $lockedProduct->sku, $sizeLabel, $reservedSkus);
+                    $submittedSku = isset($variantData['sku']) ? trim((string) $variantData['sku']) : '';
+                    $existingSku = $existing ? trim((string) $existing->sku) : '';
+
+                    if ($submittedSku === '') {
+                        $resolvedSku = $newParentSku;
+                    } elseif (
+                        $parentSkuChanged
+                        && ($existingSku === '' || mb_strtoupper($existingSku) === mb_strtoupper($previousParentSku))
+                        && mb_strtoupper($submittedSku) === mb_strtoupper($previousParentSku)
+                    ) {
+                        $resolvedSku = $newParentSku;
+                    } else {
+                        $resolvedSku = $submittedSku;
                     }
-                    $reservedSkus[] = $requestedSku;
 
                     $attrs = [
                         'size_label' => $sizeLabel,
-                        'sku' => $requestedSku,
+                        'sku' => $resolvedSku,
                         'stock' => round((float) ($variantData['stock'] ?? 0), 3),
                         'min_stock' => round((float) ($variantData['min_stock'] ?? 0), 3),
                         'sort_order' => $index,

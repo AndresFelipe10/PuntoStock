@@ -93,6 +93,20 @@ class ProductVariant extends Model
     }
 
     /**
+     * Resuelve el SKU efectivo de una talla: respeta un código personalizado si fue digitado,
+     * o hereda exactamente el mismo SKU del producto padre (talla sin código propio).
+     */
+    public static function resolveSkuForVariant(?string $requestedSku, string $parentSku): string
+    {
+        $cleanVariantSku = trim((string) ($requestedSku ?? ''));
+        if ($cleanVariantSku !== '') {
+            return $cleanVariantSku;
+        }
+
+        return trim($parentSku);
+    }
+
+    /**
      * Genera un SKU único en mayúsculas {PARENT_SKU}-{SLUG_SIZE} para la variante,
      * validando unicidad cruzada frente a products.sku, product_variants.sku y $reservedSkus.
      *

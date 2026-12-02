@@ -543,18 +543,30 @@ document.addEventListener('DOMContentLoaded', function () {
             const name = (p.name || '').toLowerCase();
             const sku = (p.sku || '').toLowerCase();
             if (p.has_variants && Array.isArray(p.variants)) {
-                const exactVar = p.variants.find(v => (v.sku || '').toLowerCase() === q);
-                const partialVar = exactVar || p.variants.find(v =>
-                    (v.sku || '').toLowerCase().includes(q)
-                    || (v.size_label || '').toLowerCase() === q
-                );
-                if (partialVar && !name.includes(q) && !sku.includes(q)) {
+                const exactVars = p.variants.filter(v => (v.sku || '').toLowerCase() === q);
+                const partialVars = exactVars.length > 0
+                    ? exactVars
+                    : p.variants.filter(v =>
+                        (v.sku || '').toLowerCase().includes(q)
+                        || (v.size_label || '').toLowerCase() === q
+                    );
+                if (partialVars.length === 1 && sku !== q && !name.includes(q) && !sku.includes(q)) {
+                    const partialVar = partialVars[0];
                     matched.push({
                         ...p,
                         matched_variant_id: partialVar.id,
                         matched_variant_label: partialVar.size_label,
                         matched_variant_sku: partialVar.sku,
                         matched_variant_stock: partialVar.stock,
+                    });
+                    continue;
+                }
+                if (partialVars.length > 1) {
+                    matched.push({
+                        ...p,
+                        matched_variant_id: null,
+                        matched_variant_label: null,
+                        matched_variant_sku: null,
                     });
                     continue;
                 }
@@ -798,9 +810,11 @@ document.addEventListener('DOMContentLoaded', function () {
             if (rawVal !== '') {
                 for (const p of localCatalog) {
                     if (!p || p.product_type === 'raw_material') continue;
+                    const parentSkuLower = (p.sku || '').toLowerCase();
                     if (p.has_variants && Array.isArray(p.variants)) {
-                        const vMatch = p.variants.find(v => (v.sku || '').toLowerCase() === lowerVal);
-                        if (vMatch) {
+                        const vMatches = p.variants.filter(v => (v.sku || '').toLowerCase() === lowerVal);
+                        if (vMatches.length === 1 && parentSkuLower !== lowerVal) {
+                            const vMatch = vMatches[0];
                             localExact = {
                                 ...p,
                                 matched_variant_id: vMatch.id,
@@ -810,8 +824,17 @@ document.addEventListener('DOMContentLoaded', function () {
                             };
                             break;
                         }
+                        if (vMatches.length > 1 || parentSkuLower === lowerVal) {
+                            localExact = {
+                                ...p,
+                                matched_variant_id: null,
+                                matched_variant_label: null,
+                                matched_variant_sku: null,
+                            };
+                            break;
+                        }
                     }
-                    if ((p.sku || '').toLowerCase() === lowerVal) {
+                    if (parentSkuLower === lowerVal) {
                         localExact = p;
                         break;
                     }

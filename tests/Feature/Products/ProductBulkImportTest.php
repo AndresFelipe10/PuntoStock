@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\Category;
 use App\Models\InventoryMovement;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -1342,9 +1343,15 @@ class ProductBulkImportTest extends TestCase
 
         $this->assertSame('Camisa Oxford Manga Larga', $sheet1->getCell('A6')->getValue());
         $this->assertSame('M', $sheet1->getCell('C6')->getValue());
-        $this->assertSame('CAM-OXF-M', $sheet1->getCell('K6')->getValue());
+        $this->assertSame('CAM-OXF-001', $sheet1->getCell('K6')->getValue());
         $this->assertSame('L', $sheet1->getCell('C7')->getValue());
-        $this->assertSame('CAM-OXF-L', $sheet1->getCell('K7')->getValue());
+        $this->assertSame('CAM-OXF-001', $sheet1->getCell('K7')->getValue());
+        $this->assertSame('XL', $sheet1->getCell('C8')->getValue());
+        $this->assertSame('CAM-OXF-001', $sheet1->getCell('K8')->getValue());
+
+        $instructionsSheet = $spreadsheet->getSheetByName('Instrucciones_Retail');
+        $this->assertNotNull($instructionsSheet);
+        $this->assertStringContainsString('DIAN', (string) $instructionsSheet->getCell('A4')->getValue());
     }
 
     public function test_retail_import_summary_banner_never_shows_recipe_badge_even_with_row_warnings(): void
@@ -1467,6 +1474,7 @@ class ProductBulkImportTest extends TestCase
 
         $tenis = Product::where('business_id', $this->retailBusiness->id)->where('name', 'Tenis Urbano Pro')->firstOrFail();
         $this->assertTrue((bool) $tenis->has_variants);
+        $this->assertSame('TEN-38', $tenis->sku);
         $this->assertEquals(17.0, (float) $tenis->stock); // 5 + 8 + 4
         $this->assertEquals(155000.0, (float) $tenis->wholesale_price);
 
@@ -1474,8 +1482,7 @@ class ProductBulkImportTest extends TestCase
         $this->assertCount(3, $variants);
         $this->assertSame('TEN-38', $variants[0]->sku);
         $this->assertSame('TEN-39', $variants[1]->sku);
-        $this->assertNotEmpty($variants[2]->sku);
-        $this->assertStringEndsWith('-40', $variants[2]->sku);
+        $this->assertSame('TEN-38', $variants[2]->sku);
 
         // 1b. Re-importación agregando 1 talla nueva (41) al producto padre existente (sin actualizar las demás filas)
         $appendSizeSheets = [
@@ -1569,6 +1576,180 @@ class ProductBulkImportTest extends TestCase
         $this->assertFalse((bool) $morral->has_variants);
         $this->assertEquals(80000.0, (float) $morral->wholesale_price);
         $this->assertEquals(12.0, (float) $morral->stock);
+    }
+
+    public function test_excel_import_with_same_sku_across_multiple_sizes_succeeds_without_500_and_assigns_sku_to_parent_and_all_variants(): void
+    {
+        $sheetsData = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — REFERENCIAS DIAN CON SKU COMPARTIDO'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Suplemento Zinc', 'Salud', '', 20000, 45000, 38000, 3, '0%', 10, 2, 'SUP-001', 'Frasco x60'],
+                ['Buzo Algodón Básico', 'Buzos', 'S', 35000, 75000, '', '', '19%', 4, 1, '', 'SKU automático'],
+                ['Buzo Algodón Básico', 'Buzos', 'M', 35000, 75000, '', '', '19%', 6, 1, '', 'SKU automático'],
+                ['Buzo Algodón Básico', 'Buzos', 'L', 35000, 75000, '', '', '19%', 5, 1, '', 'SKU automático'],
+                ['Buzo Algodón Básico', 'Buzos', 'XL', 35000, 75000, '', '', '19%', 2, 1, '', 'SKU automático'],
+                ['Camiseta Oversize', 'Camisetas', 'S', 25000, 60000, 50000, 6, '19%', 10, 2, 'CAM-O001', 'Referencia DIAN'],
+                ['Camiseta Oversize', 'Camisetas', 'M', 25000, 60000, 50000, 6, '19%', 12, 2, 'CAM-O001', 'Referencia DIAN'],
+                ['Camiseta Oversize', 'Camisetas', 'L', 25000, 60000, 50000, 6, '19%', 8, 2, 'CAM-O001', 'Referencia DIAN'],
+                ['Camiseta Oversize', 'Camisetas', 'XXL', 25000, 60000, 50000, 6, '19%', 5, 2, 'CAM-O001', 'Referencia DIAN'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('retail_dian_sku_compartido.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertNotNull($result);
+        $this->assertEmpty($result['errors']);
+        $this->assertSame(3, $result['created_count']);
+        $this->assertSame(0, $result['updated_count']);
+        $this->assertSame(8, $result['variants_created_count']);
+        $this->assertSame(0, $result['variants_updated_count']);
+
+        $oversize = Product::where('business_id', $this->retailBusiness->id)
+            ->where('name', 'Camiseta Oversize')
+            ->firstOrFail();
+        $this->assertSame('CAM-O001', $oversize->sku);
+        $this->assertTrue((bool) $oversize->has_variants);
+        $this->assertEquals(35.0, (float) $oversize->stock);
+
+        $oversizeVariants = $oversize->variants()->orderBy('sort_order')->get();
+        $this->assertCount(4, $oversizeVariants);
+        $this->assertSame(['S', 'M', 'L', 'XXL'], $oversizeVariants->pluck('size_label')->all());
+        foreach ($oversizeVariants as $variant) {
+            $this->assertSame('CAM-O001', $variant->sku);
+        }
+
+        $buzo = Product::where('business_id', $this->retailBusiness->id)
+            ->where('name', 'Buzo Algodón Básico')
+            ->firstOrFail();
+        $this->assertNotEmpty($buzo->sku);
+        $this->assertStringStartsWith('ART-', $buzo->sku);
+        $this->assertEquals(17.0, (float) $buzo->stock);
+
+        $buzoVariants = $buzo->variants()->orderBy('sort_order')->get();
+        $this->assertCount(4, $buzoVariants);
+        foreach ($buzoVariants as $variant) {
+            $this->assertSame($buzo->sku, $variant->sku);
+        }
+
+        // Re-importar el mismo archivo actualiza sin colisionar contra su propio SKU ni lanzar 500
+        $reimportResp = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $this->createMultiSheetExcelFile('retail_dian_reimport.xlsx', $sheetsData),
+                'update_existing' => '1',
+            ]);
+
+        $reimportResp->assertRedirect(route('products.index'));
+        $reimportResult = session('import_result');
+        $this->assertEmpty($reimportResult['errors']);
+        $this->assertSame(0, $reimportResult['created_count']);
+        $this->assertSame(3, $reimportResult['updated_count']);
+        $this->assertSame(0, $reimportResult['variants_created_count']);
+        $this->assertSame(8, $reimportResult['variants_updated_count']);
+    }
+
+    public function test_excel_import_rejects_duplicate_sku_belonging_to_a_different_product_gracefully_without_500(): void
+    {
+        $oversize = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Camiseta Oversize',
+            'product_type' => 'standard',
+            'sku' => 'CAM-O001',
+            'cost_price' => 25000,
+            'sale_price' => 60000,
+            'stock' => 10,
+            'min_stock' => 0,
+            'has_variants' => true,
+            'is_active' => true,
+        ]);
+
+        ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $oversize->id,
+            'size_label' => 'S',
+            'sku' => 'CAM-O001',
+            'stock' => 10,
+            'min_stock' => 2,
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+
+        $sheetsData = [
+            'Inventario_Retail' => [
+                ['PUNTOSTOCK — COLISIÓN ENTRE PRODUCTOS DISTINTOS'],
+                ['Instrucciones'],
+                [],
+                [
+                    'Nombre del Producto *',
+                    'Categoría *',
+                    'Talla / Variante',
+                    'Precio de Compra / Costo',
+                    'Precio de Venta (Al Detal) *',
+                    'Precio al por Mayor',
+                    'Cant. Mínima Mayorista',
+                    'Tarifa IVA (%)',
+                    'Stock Inicial *',
+                    'Stock Mínimo',
+                    'Código / SKU',
+                    'Descripción / Notas',
+                ],
+                ['Pantalón Cargo', 'Pantalones', '32', 45000, 95000, '', '', '19%', 8, 2, 'CAM-O001', 'SKU ajeno repetido'],
+                ['Cinturón Cuero', 'Accesorios', '', 18000, 42000, '', '', '19%', 15, 2, 'CIN-001', 'Válido'],
+            ],
+        ];
+
+        $file = $this->createMultiSheetExcelFile('retail_colision_otro_producto.xlsx', $sheetsData);
+
+        $response = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.import'), [
+                'file' => $file,
+                'update_existing' => '1',
+            ]);
+
+        $response->assertRedirect(route('products.index'));
+        $result = session('import_result');
+        $this->assertNotEmpty($result['errors']);
+        $this->assertStringContainsString('CAM-O001', $result['errors'][0]);
+        $this->assertStringContainsString('Camiseta Oversize', $result['errors'][0]);
+        $this->assertSame(1, $result['skipped_count']);
+        $this->assertSame(1, $result['created_count']);
+
+        $this->assertDatabaseMissing('products', [
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Pantalón Cargo',
+        ]);
+        $this->assertDatabaseHas('products', [
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Cinturón Cuero',
+            'sku' => 'CIN-001',
+        ]);
+        $this->assertSame('CAM-O001', $oversize->fresh()->sku);
     }
 }
 

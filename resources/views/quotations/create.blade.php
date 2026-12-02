@@ -532,19 +532,32 @@ document.addEventListener('DOMContentLoaded', function () {
         const matches = [];
         for (const p of catalog) {
             const nameMatch = (p.name || '').toLowerCase().includes(q);
-            const skuMatch = (p.sku || '').toLowerCase().includes(q);
+            const skuLower = (p.sku || '').toLowerCase();
+            const skuMatch = skuLower.includes(q);
             if (p.has_variants && Array.isArray(p.variants)) {
-                const exactVar = p.variants.find(v => (v.sku || '').toLowerCase() === q);
-                const partialVar = exactVar || p.variants.find(v =>
-                    (v.sku || '').toLowerCase().includes(q)
-                    || (v.size_label || '').toLowerCase() === q
-                );
-                if (partialVar && !nameMatch && !skuMatch) {
+                const exactVars = p.variants.filter(v => (v.sku || '').toLowerCase() === q);
+                const partialVars = exactVars.length > 0
+                    ? exactVars
+                    : p.variants.filter(v =>
+                        (v.sku || '').toLowerCase().includes(q)
+                        || (v.size_label || '').toLowerCase() === q
+                    );
+                if (partialVars.length === 1 && skuLower !== q && !nameMatch && !skuMatch) {
+                    const partialVar = partialVars[0];
                     matches.push({
                         ...p,
                         matched_variant_id: partialVar.id,
                         matched_variant_label: partialVar.size_label,
                         matched_variant_sku: partialVar.sku,
+                    });
+                    continue;
+                }
+                if (partialVars.length > 1) {
+                    matches.push({
+                        ...p,
+                        matched_variant_id: null,
+                        matched_variant_label: null,
+                        matched_variant_sku: null,
                     });
                     continue;
                 }
@@ -589,9 +602,11 @@ document.addEventListener('DOMContentLoaded', function () {
             if (!q) return;
             let exact = null;
             for (const p of catalog) {
+                const parentSkuLower = (p.sku || '').toLowerCase();
                 if (p.has_variants && Array.isArray(p.variants)) {
-                    const vMatch = p.variants.find(v => (v.sku || '').toLowerCase() === q);
-                    if (vMatch) {
+                    const vMatches = p.variants.filter(v => (v.sku || '').toLowerCase() === q);
+                    if (vMatches.length === 1 && parentSkuLower !== q) {
+                        const vMatch = vMatches[0];
                         exact = {
                             ...p,
                             matched_variant_id: vMatch.id,
@@ -600,8 +615,17 @@ document.addEventListener('DOMContentLoaded', function () {
                         };
                         break;
                     }
+                    if (vMatches.length > 1 || parentSkuLower === q) {
+                        exact = {
+                            ...p,
+                            matched_variant_id: null,
+                            matched_variant_label: null,
+                            matched_variant_sku: null,
+                        };
+                        break;
+                    }
                 }
-                if ((p.sku || '').toLowerCase() === q) {
+                if (parentSkuLower === q) {
                     exact = p;
                     break;
                 }

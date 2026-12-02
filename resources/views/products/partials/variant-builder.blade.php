@@ -270,7 +270,7 @@
             </table>
         </div>
         <p class="text-muted small mb-0 mt-2">
-            <i class="bi bi-upc-scan me-1" aria-hidden="true"></i> Si dejas el SKU vacío, el sistema generará automáticamente un código único para cada talla al guardar.
+            <i class="bi bi-upc-scan me-1" aria-hidden="true"></i> Por defecto todas las tallas comparten el mismo código SKU del producto (ideal para control de referencias y DIAN). Solo escribe en esta columna si deseas asignar un código diferente a una talla específica.
         </p>
     </div>
 </div>
@@ -356,19 +356,9 @@ document.addEventListener('DOMContentLoaded', function () {
         setActivePresetButton(matchBtn);
     }
 
-    function slugifySize(label) {
-        return String(label || '')
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .toUpperCase()
-            .replace(/[^A-Z0-9-]+/g, '-')
-            .replace(/^-+|-+$/g, '') || 'U';
-    }
-
-    function buildSkuPlaceholder(sizeLabel) {
-        const parentRaw = String(parentSkuInput?.value || '').trim().toUpperCase().replace(/[^A-Z0-9-]+/g, '');
-        const base = parentRaw || 'ART';
-        return base + '-' + slugifySize(sizeLabel);
+    function buildSkuPlaceholder() {
+        const parentRaw = String(parentSkuInput?.value || '').trim();
+        return parentRaw || 'Mismo del producto';
     }
 
     function computeAndSyncTotalStock() {
@@ -402,7 +392,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const tr = document.createElement('tr');
             const disAttr = enabled ? '' : 'disabled';
             const checkedAttr = row.is_active !== false ? 'checked' : '';
-            const skuPlaceholder = buildSkuPlaceholder(row.size_label);
+            const skuPlaceholder = buildSkuPlaceholder();
 
             let actionHtml = '';
             if (row.has_history) {
@@ -478,8 +468,6 @@ document.addEventListener('DOMContentLoaded', function () {
             inp.addEventListener('input', function () {
                 const i = parseInt(this.dataset.index, 10);
                 variantRows[i].size_label = this.value;
-                const skuInp = tbody.querySelector(`.var-sku-input[data-index="${i}"]`);
-                if (skuInp) skuInp.placeholder = buildSkuPlaceholder(this.value);
             });
         });
 
@@ -628,11 +616,9 @@ document.addEventListener('DOMContentLoaded', function () {
     if (parentSkuInput) {
         parentSkuInput.addEventListener('input', function () {
             if (!toggle.checked) return;
+            const sharedPlaceholder = buildSkuPlaceholder();
             tbody.querySelectorAll('.var-sku-input').forEach(inp => {
-                const i = parseInt(inp.dataset.index, 10);
-                if (variantRows[i]) {
-                    inp.placeholder = buildSkuPlaceholder(variantRows[i].size_label);
-                }
+                inp.placeholder = sharedPlaceholder;
             });
         });
     }

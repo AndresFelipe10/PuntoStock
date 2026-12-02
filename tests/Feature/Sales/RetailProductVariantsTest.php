@@ -143,8 +143,8 @@ class RetailProductVariantsTest extends TestCase
         $variants = $product->variants()->orderBy('sort_order')->get()->keyBy('size_label');
         $this->assertCount(3, $variants);
         $this->assertSame('POLO-S-CUSTOM', $variants['S']->sku);
-        $this->assertSame('POLO-01-M', $variants['M']->sku);
-        $this->assertSame('POLO-01-L', $variants['L']->sku);
+        $this->assertSame('POLO-01', $variants['M']->sku);
+        $this->assertSame('POLO-01', $variants['L']->sku);
 
         // Registrar movimiento manual en Kardex sobre talla S para crear historial
         $invResp = $this->actingAs($this->retailAdmin)
@@ -739,7 +739,8 @@ class RetailProductVariantsTest extends TestCase
             ->assertDontSee('btn-outline-secondary bg-white', false)
             ->assertDontSee('btn-outline-primary bg-white', false)
             ->assertDontSee('style="color: #E8A317;"', false)
-            ->assertSee('Si dejas el SKU vacío, el sistema generará automáticamente un código único para cada talla al guardar.', false)
+            ->assertSee('Por defecto todas las tallas comparten el mismo código SKU del producto (ideal para control de referencias y DIAN). Solo escribe en esta columna si deseas asignar un código diferente a una talla específica.', false)
+            ->assertSee("return parentRaw || 'Mismo del producto';", false)
             ->assertSee('bi bi-rulers text-primary me-1', false)
             ->assertSee('variant-preset-btn variant-preset-pill', false)
             ->assertSee('variant-custom-btn', false)
@@ -765,7 +766,7 @@ class RetailProductVariantsTest extends TestCase
             'business_id' => $this->retailBusiness->id,
             'product_id' => $product->id,
             'size_label' => 'M',
-            'sku' => 'BUZ-UF-M',
+            'sku' => 'BUZ-UF',
             'stock' => 4,
             'min_stock' => 2,
             'is_active' => true,
@@ -778,8 +779,369 @@ class RetailProductVariantsTest extends TestCase
 
         $editResponse->assertOk()
             ->assertDontSee('{SKU_PADRE}-{TALLA}', false)
-            ->assertSee('Si dejas el SKU vacío, el sistema generará automáticamente un código único para cada talla al guardar.', false)
+            ->assertSee('Por defecto todas las tallas comparten el mismo código SKU del producto (ideal para control de referencias y DIAN). Solo escribe en esta columna si deseas asignar un código diferente a una talla específica.', false)
             ->assertSee('variant-preset-btn variant-preset-pill', false)
             ->assertSee('variant-custom-btn', false);
+    }
+
+    public function test_manual_product_create_and_edit_allow_shared_sku_across_sizes_and_block_collision_with_other_products(): void
+    {
+        // 1. Crear producto manual con SKU CAM-O001 y tallas S, M, L con SKU vacío => todas heredan CAM-O001
+        $createResp = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.store'), [
+                'name' => 'Camiseta Oversize Manual',
+                'sku' => 'CAM-O001',
+                'category_id' => $this->retailCategory->id,
+                'cost_price' => '25000',
+                'sale_price' => '60000',
+                'has_variants' => '1',
+                'is_active' => '1',
+                'variants' => [
+                    ['size_label' => 'S', 'sku' => '', 'stock' => 5, 'min_stock' => 2, 'is_active' => '1'],
+                    ['size_label' => 'M', 'sku' => '', 'stock' => 7, 'min_stock' => 2, 'is_active' => '1'],
+                    ['size_label' => 'L', 'sku' => '', 'stock' => 4, 'min_stock' => 2, 'is_active' => '1'],
+                ],
+            ]);
+        $createResp->assertRedirect(route('products.index'));
+
+        $camiseta = Product::where('business_id', $this->retailBusiness->id)
+            ->where('sku', 'CAM-O001')
+            ->firstOrFail();
+        $this->assertEquals(16.0, (float) $camiseta->stock);
+        foreach ($camiseta->variants()->orderBy('sort_order')->get() as $variant) {
+            $this->assertSame('CAM-O001', $variant->sku);
+        }
+
+        // 2. Producto creado previamente con prefijo legado ART-002 y variante ART-002-M unificado en edit a UNI-O002
+        $legacyProd = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'category_id' => $this->retailCategory->id,
+            'name' => 'Saco Tejido',
+            'sku' => 'ART-002',
+            'cost_price' => 40000,
+            'sale_price' => 92000,
+            'stock' => 6,
+            'min_stock' => 0,
+            'has_variants' => true,
+            'is_active' => true,
+        ]);
+        $legVarS = ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $legacyProd->id,
+            'size_label' => 'S',
+            'sku' => 'ART-002',
+            'stock' => 3,
+            'min_stock' => 1,
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+        $legVarM = ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $legacyProd->id,
+            'size_label' => 'M',
+            'sku' => 'ART-002-M',
+            'stock' => 3,
+            'min_stock' => 1,
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        // Cambia padre de ART-002 -> UNI-O002; S tenía ART-002 (se sincroniza automáticamente) y M se unifica explícitamente a UNI-O002
+        $unifyResp = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->put(route('products.update', $legacyProd), [
+                'name' => 'Saco Tejido',
+                'sku' => 'UNI-O002',
+                'category_id' => $this->retailCategory->id,
+                'cost_price' => '40000',
+                'sale_price' => '92000',
+                'has_variants' => '1',
+                'is_active' => '1',
+                'variants' => [
+                    ['id' => $legVarS->id, 'size_label' => 'S', 'sku' => 'ART-002', 'stock' => 3, 'min_stock' => 1, 'is_active' => '1'],
+                    ['id' => $legVarM->id, 'size_label' => 'M', 'sku' => 'UNI-O002', 'stock' => 3, 'min_stock' => 1, 'is_active' => '1'],
+                ],
+            ]);
+        $unifyResp->assertRedirect(route('products.index'));
+
+        $legacyProd->refresh();
+        $legVarS->refresh();
+        $legVarM->refresh();
+        $this->assertSame('UNI-O002', $legacyProd->sku);
+        $this->assertSame('UNI-O002', $legVarS->sku);
+        $this->assertSame('UNI-O002', $legVarM->sku);
+
+        // 3. Colisión contra OTRO producto debe rechazarse con 422 / error en sesión (tanto en padre como en variante)
+        $parentCollisionResp = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.store'), [
+                'name' => 'Otro Producto Diferente',
+                'sku' => 'CAM-O001',
+                'category_id' => $this->retailCategory->id,
+                'cost_price' => '10000',
+                'sale_price' => '25000',
+                'stock' => 5,
+                'min_stock' => 1,
+                'is_active' => '1',
+            ]);
+        $parentCollisionResp->assertSessionHasErrors(['sku']);
+
+        $variantCollisionResp = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->put(route('products.update', $legacyProd), [
+                'name' => 'Saco Tejido',
+                'sku' => 'UNI-O002',
+                'category_id' => $this->retailCategory->id,
+                'cost_price' => '40000',
+                'sale_price' => '92000',
+                'has_variants' => '1',
+                'is_active' => '1',
+                'variants' => [
+                    ['id' => $legVarS->id, 'size_label' => 'S', 'sku' => 'CAM-O001', 'stock' => 3, 'min_stock' => 1, 'is_active' => '1'],
+                    ['id' => $legVarM->id, 'size_label' => 'M', 'sku' => 'UNI-O002', 'stock' => 3, 'min_stock' => 1, 'is_active' => '1'],
+                ],
+            ]);
+        $variantCollisionResp->assertSessionHasErrors(['variants.0.sku']);
+    }
+
+    public function test_barcode_search_opens_variant_picker_for_shared_sku_and_direct_matches_unique_variant_sku(): void
+    {
+        $oversize = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'category_id' => $this->retailCategory->id,
+            'name' => 'Camiseta Oversize',
+            'sku' => 'CAM-O001',
+            'cost_price' => 25000,
+            'sale_price' => 60000,
+            'stock' => 20,
+            'min_stock' => 0,
+            'has_variants' => true,
+            'is_active' => true,
+        ]);
+
+        $sharedVariants = [];
+        foreach (['S', 'M', 'L', 'XXL'] as $idx => $sz) {
+            $sharedVariants[$sz] = ProductVariant::withoutGlobalScopes()->create([
+                'business_id' => $this->retailBusiness->id,
+                'product_id' => $oversize->id,
+                'size_label' => $sz,
+                'sku' => 'CAM-O001',
+                'stock' => 5,
+                'min_stock' => 2,
+                'sort_order' => $idx,
+                'is_active' => true,
+            ]);
+        }
+
+        $gorra = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'category_id' => $this->retailCategory->id,
+            'name' => 'Gorra Edición',
+            'sku' => 'GOR-ED',
+            'cost_price' => 18000,
+            'sale_price' => 42000,
+            'stock' => 7,
+            'min_stock' => 0,
+            'has_variants' => true,
+            'is_active' => true,
+        ]);
+
+        $uniqueVar = ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $gorra->id,
+            'size_label' => 'XL',
+            'sku' => 'UNICO-XL',
+            'stock' => 7,
+            'min_stock' => 2,
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+
+        // SKU compartido en POS -> 1 sola entrada padre sin auto-seleccionar talla (matched_variant_id = null)
+        $posShared = $this->actingAs($this->retailCashier)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->getJson(route('api.products.search', ['q' => 'CAM-O001']));
+        $posShared->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $oversize->id)
+            ->assertJsonPath('0.has_variants', true)
+            ->assertJsonPath('0.matched_variant_id', null)
+            ->assertJsonCount(4, '0.variants');
+
+        // SKU compartido en Compras -> 1 sola entrada padre sin auto-seleccionar talla
+        $purchaseShared = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->getJson(route('api.purchases.products.search', ['q' => 'CAM-O001']));
+        $purchaseShared->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $oversize->id)
+            ->assertJsonPath('0.has_variants', true)
+            ->assertJsonPath('0.matched_variant_id', null)
+            ->assertJsonCount(4, '0.variants');
+
+        // SKU único de una sola talla en POS y Compras -> matched_variant_id directo
+        $posUnique = $this->actingAs($this->retailCashier)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->getJson(route('api.products.search', ['q' => 'UNICO-XL']));
+        $posUnique->assertOk()
+            ->assertJsonPath('0.id', $gorra->id)
+            ->assertJsonPath('0.matched_variant_id', $uniqueVar->id)
+            ->assertJsonPath('0.matched_variant_sku', 'UNICO-XL');
+
+        $purchaseUnique = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->getJson(route('api.purchases.products.search', ['q' => 'UNICO-XL']));
+        $purchaseUnique->assertOk()
+            ->assertJsonPath('0.id', $gorra->id)
+            ->assertJsonPath('0.matched_variant_id', $uniqueVar->id)
+            ->assertJsonPath('0.matched_variant_sku', 'UNICO-XL');
+
+        // Etiquetas Code 128B con SKU compartido siguen imprimiendo cada talla cleanly
+        $labelsResp = $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('products.labels.print'), [
+                'layout' => 'thermal_50x25',
+                'items' => [
+                    ['product_id' => $oversize->id, 'variant_id' => $sharedVariants['S']->id, 'copies' => 1],
+                    ['product_id' => $oversize->id, 'variant_id' => $sharedVariants['M']->id, 'copies' => 1],
+                ],
+            ]);
+        $labelsResp->assertOk()
+            ->assertSee('CAM-O001')
+            ->assertSee('Talla: S')
+            ->assertSee('Talla: M');
+    }
+
+    public function test_shared_sku_product_supports_sale_quotation_conversion_size_exchange_and_purchase_workflows(): void
+    {
+        $oversize = Product::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'category_id' => $this->retailCategory->id,
+            'name' => 'Camiseta Oversize DIAN',
+            'sku' => 'CAM-O001',
+            'cost_price' => 25000,
+            'sale_price' => 60000,
+            'tax_rate' => 0,
+            'stock' => 10,
+            'min_stock' => 0,
+            'has_variants' => true,
+            'is_active' => true,
+        ]);
+
+        $varM = ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $oversize->id,
+            'size_label' => 'M',
+            'sku' => 'CAM-O001',
+            'stock' => 5,
+            'min_stock' => 1,
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+
+        $varL = ProductVariant::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'product_id' => $oversize->id,
+            'size_label' => 'L',
+            'sku' => 'CAM-O001',
+            'stock' => 5,
+            'min_stock' => 1,
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $supplier = Supplier::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Textiles del Valle',
+            'identification_number' => '900111222-3',
+            'is_active' => true,
+        ]);
+
+        // 1. Compra multi-talla sobre SKU compartido
+        $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->postJson(route('purchases.store'), [
+                'supplier_id' => $supplier->id,
+                'supplier_invoice_number' => 'FV-DIAN-001',
+                'purchase_date' => now()->toDateString(),
+                'is_credit' => false,
+                'cost_update_mode' => 'keep_current',
+                'items' => [
+                    ['product_id' => $oversize->id, 'product_variant_id' => $varM->id, 'quantity' => 4, 'unit_cost' => 25000, 'tax_rate' => 0],
+                    ['product_id' => $oversize->id, 'product_variant_id' => $varL->id, 'quantity' => 3, 'unit_cost' => 25000, 'tax_rate' => 0],
+                ],
+                'payments' => [
+                    ['method' => 'cash', 'amount' => 175000],
+                ],
+            ])
+            ->assertCreated();
+
+        $varM->refresh();
+        $varL->refresh();
+        $this->assertEquals(9.0, (float) $varM->stock);
+        $this->assertEquals(8.0, (float) $varL->stock);
+
+        // 2. Cotización y conversión 1-clic COT -> VTA con CAM-O001 en talla M
+        $customer = Customer::withoutGlobalScopes()->create([
+            'business_id' => $this->retailBusiness->id,
+            'name' => 'Cliente DIAN Prueba',
+            'document' => '1144000999',
+            'phone' => '3001112233',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->retailCashier)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('quotations.store'), [
+                'customer_id' => $customer->id,
+                'valid_until' => now()->addDays(10)->toDateString(),
+                'discount_percentage' => 0,
+                'items' => [
+                    ['product_id' => $oversize->id, 'product_variant_id' => $varM->id, 'quantity' => 2, 'price_type' => 'retail'],
+                ],
+            ])
+            ->assertRedirect();
+
+        $quotation = Quotation::latest('id')->firstOrFail();
+
+        $this->actingAs($this->retailCashier)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->post(route('quotations.convert', $quotation), [
+                'payments' => [
+                    ['method' => 'cash', 'amount' => 120000, 'cash_received' => 120000],
+                ],
+            ])
+            ->assertRedirect();
+
+        $varM->refresh();
+        $this->assertEquals(7.0, (float) $varM->stock);
+
+        $sale = Sale::latest('id')->with('details')->firstOrFail();
+        $saleDetail = $sale->details->firstOrFail();
+        $this->assertSame('M', $saleDetail->variant_label);
+        $this->assertSame('CAM-O001', $saleDetail->product_sku);
+
+        // 3. Cambio talla-por-talla (M -> L) sobre SKU compartido CAM-O001
+        $this->actingAs($this->retailAdmin)
+            ->withSession(['current_business_id' => $this->retailBusiness->id])
+            ->postJson(route('sales.returns.store', $sale), [
+                'type' => 'exchange',
+                'reason' => 'Cambio a talla L',
+                'items' => [
+                    ['sale_detail_id' => $saleDetail->id, 'quantity' => 1, 'restock_inventory' => true],
+                ],
+                'exchange_items' => [
+                    ['product_id' => $oversize->id, 'product_variant_id' => $varL->id, 'quantity' => 1, 'price_type' => 'retail'],
+                ],
+            ])
+            ->assertCreated();
+
+        $varM->refresh();
+        $varL->refresh();
+        $oversize->refresh();
+        $this->assertEquals(8.0, (float) $varM->stock); // 7 + 1 devuelta
+        $this->assertEquals(7.0, (float) $varL->stock); // 8 - 1 entregada
+        $this->assertEquals(15.0, (float) $oversize->stock);
     }
 }

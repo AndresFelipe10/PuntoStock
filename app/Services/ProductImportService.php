@@ -8,6 +8,7 @@ use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\ProductRecipe;
 use App\Models\ProductVariant;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\Cell\DataValidation;
@@ -178,6 +179,14 @@ class ProductImportService
                 ->with('product')
                 ->get()
                 ->keyBy(fn ($v) => mb_strtoupper(trim($v->sku)));
+
+            $existingVariantOwnersBySku = [];
+            foreach ($existingVariantsBySku as $variantSkuKey => $variantRow) {
+                $existingVariantOwnersBySku[$variantSkuKey] = [
+                    'product_id' => (int) $variantRow->product_id,
+                    'product_name' => $variantRow->product ? $this->normalizeString($variantRow->product->name) : '',
+                ];
+            }
 
             $createdProductIds = [];
             $updatedProductIds = [];
@@ -377,30 +386,52 @@ class ProductImportService
 
                 // Flujo específico para productos Retail con Talla / Variante
                 if ($variantSize !== '') {
-                    $skuKey = $sku !== null ? mb_strtoupper($sku) : null;
-
-                    if ($skuKey !== null && isset($existingProductsBySku[$skuKey])) {
-                        $ownerProd = $existingProductsBySku[$skuKey];
-                        $errors[] = "Fila {$visualRowNumber}: El código SKU '{$sku}' ya pertenece al producto '{$ownerProd->name}'. Cada talla debe tener un SKU distinto o quedar vacío.";
+                    if (mb_strlen($normName) > 255) {
+                        $errors[] = "Fila {$visualRowNumber}: El nombre del producto no puede superar los 255 caracteres.";
                         $skipped++;
                         continue;
                     }
 
-                    if ($skuKey !== null && isset($existingVariantsBySku[$skuKey])) {
-                        $ownerVariant = $existingVariantsBySku[$skuKey];
-                        $ownerParent = $ownerVariant->product;
-                        $ownerParentName = $ownerParent ? $this->normalizeString($ownerParent->name) : '';
-                        if (mb_strtolower($ownerParentName) !== mb_strtolower($normName)) {
-                            $errors[] = "Fila {$visualRowNumber}: El código SKU '{$sku}' ya pertenece a la variante '{$ownerParentName} ({$ownerVariant->size_label})'.";
+                    if ($sku !== null && mb_strlen($sku) > 60) {
+                        $errors[] = "Fila {$visualRowNumber}: El código SKU '{$sku}' no puede superar los 60 caracteres.";
+                        $skipped++;
+                        continue;
+                    }
+
+                    $skuKey = $sku !== null ? mb_strtoupper($sku) : null;
+                    $nameKey = mb_strtolower($normName);
+                    $parentProduct = $existingProductsByName[$nameKey] ?? null;
+
+                    if (! $parentProduct && $skuKey !== null && isset($existingProductsBySku[$skuKey])) {
+                        $candidateBySku = $existingProductsBySku[$skuKey];
+                        $candidateName = $this->normalizeString($candidateBySku->name);
+                        if (mb_strtolower($candidateName) === $nameKey) {
+                            $parentProduct = $candidateBySku;
+                        }
+                    }
+
+                    // Validar que el SKU no pertenezca a OTRO producto diferente (ni padre ni variante de otro producto)
+                    if ($skuKey !== null && isset($existingProductsBySku[$skuKey])) {
+                        $ownerProd = $existingProductsBySku[$skuKey];
+                        if (! $parentProduct || (int) $ownerProd->id !== (int) $parentProduct->id) {
+                            $errors[] = "Fila {$visualRowNumber}: El SKU '{$sku}' ya pertenece a otro producto ('{$ownerProd->name}').";
+                            $skipped++;
+                            continue;
+                        }
+                    }
+
+                    if ($skuKey !== null && isset($existingVariantOwnersBySku[$skuKey])) {
+                        $ownerInfo = $existingVariantOwnersBySku[$skuKey];
+                        if (! $parentProduct || (int) $ownerInfo['product_id'] !== (int) $parentProduct->id) {
+                            $ownerName = $ownerInfo['product_name'] !== '' ? $ownerInfo['product_name'] : 'otro artículo';
+                            $errors[] = "Fila {$visualRowNumber}: El SKU '{$sku}' ya pertenece a otro producto ('{$ownerName}').";
                             $skipped++;
                             continue;
                         }
                     }
 
                     if ($hasWholesaleMinQtyCol && $parsedWholesaleMinQty !== null && ($parsedWholesalePrice === null || $parsedWholesalePrice <= 0)) {
-                        $nameKeyCheck = mb_strtolower($normName);
-                        $existingCheck = $existingProductsByName[$nameKeyCheck] ?? null;
-                        $effectiveW = $hasWholesalePriceCol ? $parsedWholesalePrice : $existingCheck?->wholesale_price;
+                        $effectiveW = $hasWholesalePriceCol ? $parsedWholesalePrice : $parentProduct?->wholesale_price;
                         if ($effectiveW === null || (float) $effectiveW <= 0) {
                             $errors[] = "Fila {$visualRowNumber}: Para asignar Cant. Mínima Mayorista debe especificar también un Precio al por Mayor válido.";
                             $skipped++;
@@ -408,8 +439,11 @@ class ProductImportService
                         }
                     }
 
-                    $nameKey = mb_strtolower($normName);
-                    $parentProduct = $existingProductsByName[$nameKey] ?? null;
+                    if (! $parentProduct && $sku !== null && mb_strlen($sku) > 50) {
+                        $errors[] = "Fila {$visualRowNumber}: El SKU del producto '{$sku}' no puede superar los 50 caracteres.";
+                        $skipped++;
+                        continue;
+                    }
 
                     if ($parentProduct) {
                         if (! $parentProduct->isStandard()) {
@@ -418,13 +452,11 @@ class ProductImportService
                             continue;
                         }
 
+                        // Las tallas dentro de un mismo producto se identifican únicamente por size_label
+                        // (pueden compartir el mismo SKU entre sí).
                         $existingVariant = $parentProduct->variants()
                             ->whereRaw('LOWER(size_label) = ?', [mb_strtolower($variantSize)])
                             ->first();
-
-                        if (! $existingVariant && $skuKey !== null && isset($existingVariantsBySku[$skuKey]) && (int) $existingVariantsBySku[$skuKey]->product_id === (int) $parentProduct->id) {
-                            $existingVariant = $existingVariantsBySku[$skuKey];
-                        }
 
                         $isNewParentInRun = isset($createdProductIds[$parentProduct->id]);
 
@@ -434,41 +466,74 @@ class ProductImportService
                                 continue;
                             }
 
-                            $parentProduct->sale_price = $parsedSalePrice;
-                            if ($hasWholesalePriceCol) {
-                                $parentProduct->wholesale_price = $parsedWholesalePrice;
-                                if ($parsedWholesalePrice === null) {
-                                    $parentProduct->wholesale_min_qty = null;
-                                }
-                            }
-                            if ($hasWholesaleMinQtyCol && $parentProduct->wholesale_price !== null && (float) $parentProduct->wholesale_price > 0) {
-                                $parentProduct->wholesale_min_qty = $parsedWholesaleMinQty;
-                            }
-                            $parentProduct->cost_price = $parsedPurchasePrice;
-                            $parentProduct->cost_per_unit = $costPerUnit;
-                            if ($categoryId) {
-                                $parentProduct->category_id = $categoryId;
-                            }
-                            if ($description !== null) {
-                                $parentProduct->description = $description;
-                            }
-                            if ($hasTaxRateColumn) {
-                                $parentProduct->tax_rate = $parsedTaxRate;
-                            }
-                            $parentProduct->has_variants = true;
-                            $parentProduct->save();
+                            try {
+                                DB::transaction(function () use (
+                                    $parentProduct,
+                                    $existingVariant,
+                                    $parsedSalePrice,
+                                    $hasWholesalePriceCol,
+                                    $parsedWholesalePrice,
+                                    $hasWholesaleMinQtyCol,
+                                    $parsedWholesaleMinQty,
+                                    $parsedPurchasePrice,
+                                    $costPerUnit,
+                                    $categoryId,
+                                    $description,
+                                    $hasTaxRateColumn,
+                                    $parsedTaxRate,
+                                    $variantSize,
+                                    $sku,
+                                    $stock,
+                                    $minStock
+                                ) {
+                                    $parentProduct->sale_price = $parsedSalePrice;
+                                    if ($hasWholesalePriceCol) {
+                                        $parentProduct->wholesale_price = $parsedWholesalePrice;
+                                        if ($parsedWholesalePrice === null) {
+                                            $parentProduct->wholesale_min_qty = null;
+                                        }
+                                    }
+                                    if ($hasWholesaleMinQtyCol && $parentProduct->wholesale_price !== null && (float) $parentProduct->wholesale_price > 0) {
+                                        $parentProduct->wholesale_min_qty = $parsedWholesaleMinQty;
+                                    }
+                                    $parentProduct->cost_price = $parsedPurchasePrice;
+                                    $parentProduct->cost_per_unit = $costPerUnit;
+                                    if ($categoryId) {
+                                        $parentProduct->category_id = $categoryId;
+                                    }
+                                    if ($description !== null) {
+                                        $parentProduct->description = $description;
+                                    }
+                                    if ($hasTaxRateColumn) {
+                                        $parentProduct->tax_rate = $parsedTaxRate;
+                                    }
+                                    $parentProduct->has_variants = true;
+                                    $parentProduct->save();
 
-                            $existingVariant->size_label = $variantSize;
-                            if ($sku !== null) {
-                                $existingVariant->sku = $sku;
-                            }
-                            $existingVariant->stock = $stock;
-                            $existingVariant->min_stock = $minStock;
-                            $existingVariant->is_active = true;
-                            $existingVariant->save();
+                                    $existingVariant->size_label = $variantSize;
+                                    if ($sku !== null) {
+                                        $existingVariant->sku = $sku;
+                                    } elseif (trim((string) $existingVariant->sku) === '') {
+                                        $existingVariant->sku = (string) $parentProduct->sku;
+                                    }
+                                    $existingVariant->stock = $stock;
+                                    $existingVariant->min_stock = $minStock;
+                                    $existingVariant->is_active = true;
+                                    $existingVariant->save();
 
-                            $existingVariantsBySku[mb_strtoupper(trim($existingVariant->sku))] = $existingVariant->load('product');
-                            $parentProduct->syncStockFromVariants();
+                                    $parentProduct->syncStockFromVariants();
+                                });
+                            } catch (QueryException|\Throwable $e) {
+                                $errors[] = $this->formatImportRowExceptionMessage($visualRowNumber, $normName, $e);
+                                $skipped++;
+                                continue;
+                            }
+
+                            $variantSkuKey = mb_strtoupper(trim((string) $existingVariant->sku));
+                            $existingVariantOwnersBySku[$variantSkuKey] = [
+                                'product_id' => (int) $parentProduct->id,
+                                'product_name' => $normName,
+                            ];
 
                             if (! $isNewParentInRun) {
                                 $updatedProductIds[$parentProduct->id] = true;
@@ -477,70 +542,102 @@ class ProductImportService
                             $processedRowsCount++;
                             $merchandiseCount++;
                         } else {
-                            if (! $parentProduct->has_variants) {
-                                $parentProduct->has_variants = true;
-                            }
-                            if ($updateExisting || $isNewParentInRun) {
-                                $parentProduct->sale_price = $parsedSalePrice;
-                                if ($hasWholesalePriceCol) {
-                                    $parentProduct->wholesale_price = $parsedWholesalePrice;
-                                    if ($parsedWholesalePrice === null) {
-                                        $parentProduct->wholesale_min_qty = null;
+                            $variantSku = $sku !== null ? $sku : (string) $parentProduct->sku;
+
+                            try {
+                                $newVariant = DB::transaction(function () use (
+                                    $parentProduct,
+                                    $isNewParentInRun,
+                                    $updateExisting,
+                                    $parsedSalePrice,
+                                    $hasWholesalePriceCol,
+                                    $parsedWholesalePrice,
+                                    $hasWholesaleMinQtyCol,
+                                    $parsedWholesaleMinQty,
+                                    $parsedPurchasePrice,
+                                    $costPerUnit,
+                                    $categoryId,
+                                    $description,
+                                    $hasTaxRateColumn,
+                                    $parsedTaxRate,
+                                    $business,
+                                    $variantSize,
+                                    $variantSku,
+                                    $stock,
+                                    $minStock,
+                                    $userId
+                                ) {
+                                    if (! $parentProduct->has_variants) {
+                                        $parentProduct->has_variants = true;
                                     }
-                                }
-                                if ($hasWholesaleMinQtyCol && $parentProduct->wholesale_price !== null && (float) $parentProduct->wholesale_price > 0) {
-                                    $parentProduct->wholesale_min_qty = $parsedWholesaleMinQty;
-                                }
-                                $parentProduct->cost_price = $parsedPurchasePrice;
-                                $parentProduct->cost_per_unit = $costPerUnit;
-                                if ($categoryId) {
-                                    $parentProduct->category_id = $categoryId;
-                                }
-                                if ($description !== null) {
-                                    $parentProduct->description = $description;
-                                }
-                                if ($hasTaxRateColumn) {
-                                    $parentProduct->tax_rate = $parsedTaxRate;
-                                }
+                                    if ($updateExisting || $isNewParentInRun) {
+                                        $parentProduct->sale_price = $parsedSalePrice;
+                                        if ($hasWholesalePriceCol) {
+                                            $parentProduct->wholesale_price = $parsedWholesalePrice;
+                                            if ($parsedWholesalePrice === null) {
+                                                $parentProduct->wholesale_min_qty = null;
+                                            }
+                                        }
+                                        if ($hasWholesaleMinQtyCol && $parentProduct->wholesale_price !== null && (float) $parentProduct->wholesale_price > 0) {
+                                            $parentProduct->wholesale_min_qty = $parsedWholesaleMinQty;
+                                        }
+                                        $parentProduct->cost_price = $parsedPurchasePrice;
+                                        $parentProduct->cost_per_unit = $costPerUnit;
+                                        if ($categoryId) {
+                                            $parentProduct->category_id = $categoryId;
+                                        }
+                                        if ($description !== null) {
+                                            $parentProduct->description = $description;
+                                        }
+                                        if ($hasTaxRateColumn) {
+                                            $parentProduct->tax_rate = $parsedTaxRate;
+                                        }
+                                    }
+                                    $parentProduct->save();
+
+                                    $nextSortOrder = (int) ($parentProduct->variants()->max('sort_order') ?? -1) + 1;
+
+                                    $createdVariant = ProductVariant::create([
+                                        'business_id' => $business->id,
+                                        'product_id' => $parentProduct->id,
+                                        'size_label' => $variantSize,
+                                        'sku' => $variantSku,
+                                        'stock' => $stock,
+                                        'min_stock' => $minStock,
+                                        'sort_order' => $nextSortOrder,
+                                        'is_active' => true,
+                                    ]);
+
+                                    if ($stock > 0) {
+                                        InventoryMovement::create([
+                                            'business_id' => $business->id,
+                                            'product_id' => $parentProduct->id,
+                                            'product_variant_id' => $createdVariant->id,
+                                            'user_id' => $userId,
+                                            'type' => InventoryMovement::TYPE_ENTRY,
+                                            'quantity' => $stock,
+                                            'previous_stock' => 0,
+                                            'new_stock' => $stock,
+                                            'reason' => "Carga inicial masiva de inventario (Talla {$variantSize})",
+                                            'movement_date' => now(),
+                                        ]);
+                                    }
+
+                                    $parentProduct->syncStockFromVariants();
+
+                                    return $createdVariant;
+                                });
+                            } catch (QueryException|\Throwable $e) {
+                                $errors[] = $this->formatImportRowExceptionMessage($visualRowNumber, $normName, $e);
+                                $skipped++;
+                                continue;
                             }
-                            $parentProduct->save();
 
-                            $variantSku = $sku ?: ProductVariant::generateUniqueSku(
-                                $business->id,
-                                $parentProduct->sku,
-                                $variantSize,
-                                [$parentProduct->sku]
-                            );
-                            $nextSortOrder = (int) ($parentProduct->variants()->max('sort_order') ?? -1) + 1;
-
-                            $newVariant = ProductVariant::create([
-                                'business_id' => $business->id,
-                                'product_id' => $parentProduct->id,
-                                'size_label' => $variantSize,
-                                'sku' => $variantSku,
-                                'stock' => $stock,
-                                'min_stock' => $minStock,
-                                'sort_order' => $nextSortOrder,
-                                'is_active' => true,
-                            ]);
-
-                            if ($stock > 0) {
-                                InventoryMovement::create([
-                                    'business_id' => $business->id,
-                                    'product_id' => $parentProduct->id,
-                                    'product_variant_id' => $newVariant->id,
-                                    'user_id' => $userId,
-                                    'type' => InventoryMovement::TYPE_ENTRY,
-                                    'quantity' => $stock,
-                                    'previous_stock' => 0,
-                                    'new_stock' => $stock,
-                                    'reason' => "Carga inicial masiva de inventario (Talla {$variantSize})",
-                                    'movement_date' => now(),
-                                ]);
-                            }
-
-                            $existingVariantsBySku[mb_strtoupper(trim($newVariant->sku))] = $newVariant->load('product');
-                            $parentProduct->syncStockFromVariants();
+                            $variantSkuKey = mb_strtoupper(trim((string) $newVariant->sku));
+                            $existingVariantOwnersBySku[$variantSkuKey] = [
+                                'product_id' => (int) $parentProduct->id,
+                                'product_name' => $normName,
+                            ];
 
                             if (! $isNewParentInRun) {
                                 $updatedProductIds[$parentProduct->id] = true;
@@ -550,74 +647,98 @@ class ProductImportService
                             $merchandiseCount++;
                         }
                     } else {
-                        $parentSku = Product::generateUniqueSku($business->id, 'standard');
-                        if ($sku !== null && mb_strtoupper($parentSku) === mb_strtoupper($sku)) {
-                            $parentSku = Product::generateUniqueSku($business->id, 'standard');
+                        $parentSku = $sku !== null ? $sku : Product::generateUniqueSku($business->id, 'standard');
+                        $variantSku = $parentSku;
+
+                        try {
+                            [$newProduct, $newVariant] = DB::transaction(function () use (
+                                $business,
+                                $categoryId,
+                                $normName,
+                                $parentSku,
+                                $parsedSalePrice,
+                                $hasWholesalePriceCol,
+                                $parsedWholesalePrice,
+                                $hasWholesaleMinQtyCol,
+                                $parsedWholesaleMinQty,
+                                $parsedPurchasePrice,
+                                $costPerUnit,
+                                $description,
+                                $hasTaxRateColumn,
+                                $parsedTaxRate,
+                                $variantSize,
+                                $variantSku,
+                                $stock,
+                                $minStock,
+                                $userId
+                            ) {
+                                $createdProduct = Product::create([
+                                    'business_id' => $business->id,
+                                    'category_id' => $categoryId,
+                                    'name' => $normName,
+                                    'product_type' => 'standard',
+                                    'sku' => $parentSku,
+                                    'sale_price' => $parsedSalePrice,
+                                    'wholesale_price' => ($hasWholesalePriceCol) ? $parsedWholesalePrice : null,
+                                    'wholesale_min_qty' => ($hasWholesaleMinQtyCol && $parsedWholesalePrice !== null && $parsedWholesalePrice > 0) ? $parsedWholesaleMinQty : null,
+                                    'cost_price' => $parsedPurchasePrice,
+                                    'cost_per_unit' => $costPerUnit,
+                                    'cost_reference_qty' => 1.0,
+                                    'cost_reference_label' => '1 und',
+                                    'base_unit' => 'unit',
+                                    'initial_stock' => 0,
+                                    'stock' => 0,
+                                    'min_stock' => 0,
+                                    'description' => $description,
+                                    'tax_rate' => $hasTaxRateColumn ? $parsedTaxRate : null,
+                                    'is_active' => true,
+                                    'has_variants' => true,
+                                ]);
+
+                                $createdVariant = ProductVariant::create([
+                                    'business_id' => $business->id,
+                                    'product_id' => $createdProduct->id,
+                                    'size_label' => $variantSize,
+                                    'sku' => $variantSku,
+                                    'stock' => $stock,
+                                    'min_stock' => $minStock,
+                                    'sort_order' => 0,
+                                    'is_active' => true,
+                                ]);
+
+                                if ($stock > 0) {
+                                    InventoryMovement::create([
+                                        'business_id' => $business->id,
+                                        'product_id' => $createdProduct->id,
+                                        'product_variant_id' => $createdVariant->id,
+                                        'user_id' => $userId,
+                                        'type' => InventoryMovement::TYPE_ENTRY,
+                                        'quantity' => $stock,
+                                        'previous_stock' => 0,
+                                        'new_stock' => $stock,
+                                        'reason' => "Carga inicial masiva de inventario (Talla {$variantSize})",
+                                        'movement_date' => now(),
+                                    ]);
+                                }
+
+                                $syncedTotal = $createdProduct->syncStockFromVariants();
+                                $createdProduct->update(['initial_stock' => $syncedTotal]);
+
+                                return [$createdProduct, $createdVariant];
+                            });
+                        } catch (QueryException|\Throwable $e) {
+                            $errors[] = $this->formatImportRowExceptionMessage($visualRowNumber, $normName, $e);
+                            $skipped++;
+                            continue;
                         }
-
-                        $newProduct = Product::create([
-                            'business_id' => $business->id,
-                            'category_id' => $categoryId,
-                            'name' => $normName,
-                            'product_type' => 'standard',
-                            'sku' => $parentSku,
-                            'sale_price' => $parsedSalePrice,
-                            'wholesale_price' => ($hasWholesalePriceCol) ? $parsedWholesalePrice : null,
-                            'wholesale_min_qty' => ($hasWholesaleMinQtyCol && $parsedWholesalePrice !== null && $parsedWholesalePrice > 0) ? $parsedWholesaleMinQty : null,
-                            'cost_price' => $parsedPurchasePrice,
-                            'cost_per_unit' => $costPerUnit,
-                            'cost_reference_qty' => 1.0,
-                            'cost_reference_label' => '1 und',
-                            'base_unit' => 'unit',
-                            'initial_stock' => 0,
-                            'stock' => 0,
-                            'min_stock' => 0,
-                            'description' => $description,
-                            'tax_rate' => $hasTaxRateColumn ? $parsedTaxRate : null,
-                            'is_active' => true,
-                            'has_variants' => true,
-                        ]);
-
-                        $variantSku = $sku ?: ProductVariant::generateUniqueSku(
-                            $business->id,
-                            $newProduct->sku,
-                            $variantSize,
-                            [$newProduct->sku]
-                        );
-
-                        $newVariant = ProductVariant::create([
-                            'business_id' => $business->id,
-                            'product_id' => $newProduct->id,
-                            'size_label' => $variantSize,
-                            'sku' => $variantSku,
-                            'stock' => $stock,
-                            'min_stock' => $minStock,
-                            'sort_order' => 0,
-                            'is_active' => true,
-                        ]);
-
-                        if ($stock > 0) {
-                            InventoryMovement::create([
-                                'business_id' => $business->id,
-                                'product_id' => $newProduct->id,
-                                'product_variant_id' => $newVariant->id,
-                                'user_id' => $userId,
-                                'type' => InventoryMovement::TYPE_ENTRY,
-                                'quantity' => $stock,
-                                'previous_stock' => 0,
-                                'new_stock' => $stock,
-                                'reason' => "Carga inicial masiva de inventario (Talla {$variantSize})",
-                                'movement_date' => now(),
-                            ]);
-                        }
-
-                        $syncedTotal = $newProduct->syncStockFromVariants();
-                        $newProduct->update(['initial_stock' => $syncedTotal]);
 
                         $createdProductIds[$newProduct->id] = true;
                         $existingProductsBySku[mb_strtoupper(trim($newProduct->sku))] = $newProduct;
                         $existingProductsByName[$nameKey] = $newProduct;
-                        $existingVariantsBySku[mb_strtoupper(trim($newVariant->sku))] = $newVariant->load('product');
+                        $existingVariantOwnersBySku[mb_strtoupper(trim((string) $newVariant->sku))] = [
+                            'product_id' => (int) $newProduct->id,
+                            'product_name' => $normName,
+                        ];
 
                         $variantsCreatedCount++;
                         $processedRowsCount++;
@@ -627,16 +748,30 @@ class ProductImportService
                     continue;
                 }
 
-                // Producto simple (sin talla): bloquear colisión contra SKUs de variantes existentes
-                if ($sku !== null && isset($existingVariantsBySku[mb_strtoupper($sku)])) {
-                    $ownerVariant = $existingVariantsBySku[mb_strtoupper($sku)];
-                    $errors[] = "Fila {$visualRowNumber}: El código SKU '{$sku}' ya pertenece a una talla/variante del producto '" . ($ownerVariant->product?->name ?? '') . "'.";
+                // Producto simple (sin talla): validar longitud y bloquear colisión contra SKUs de variantes de otro producto
+                if (mb_strlen($normName) > 255) {
+                    $errors[] = "Fila {$visualRowNumber}: El nombre del producto no puede superar los 255 caracteres.";
+                    $skipped++;
+                    continue;
+                }
+
+                if ($sku !== null && mb_strlen($sku) > 50) {
+                    $errors[] = "Fila {$visualRowNumber}: El código SKU '{$sku}' no puede superar los 50 caracteres.";
+                    $skipped++;
+                    continue;
+                }
+
+                if ($sku !== null && isset($existingVariantOwnersBySku[mb_strtoupper($sku)])) {
+                    $ownerInfo = $existingVariantOwnersBySku[mb_strtoupper($sku)];
+                    $ownerName = $ownerInfo['product_name'] !== '' ? $ownerInfo['product_name'] : 'otro producto';
+                    $errors[] = "Fila {$visualRowNumber}: El código SKU '{$sku}' ya pertenece a una talla/variante del producto '{$ownerName}'.";
                     $skipped++;
                     continue;
                 }
 
                 // Blindaje Anti-Sobrescritura por SKU y Búsqueda de Coincidencia
                 $existingProduct = null;
+                $targetSimpleSku = null;
 
                 if ($sku !== null) {
                     $skuKey = mb_strtoupper($sku);
@@ -659,7 +794,7 @@ class ProductImportService
                         if (isset($existingProductsByName[$nameKey])) {
                             $existingProduct = $existingProductsByName[$nameKey];
                             if ($updateExisting) {
-                                $existingProduct->sku = $sku;
+                                $targetSimpleSku = $sku;
                             }
                         }
                     }
@@ -682,42 +817,80 @@ class ProductImportService
                             }
                         }
 
-                        $existingProduct->name = $normName;
-                        $existingProduct->sale_price = $parsedSalePrice;
-                        if (! $isRestaurant && $productType === 'standard') {
-                            if ($hasWholesalePriceCol) {
-                                $existingProduct->wholesale_price = $parsedWholesalePrice;
-                                if ($parsedWholesalePrice === null) {
-                                    $existingProduct->wholesale_min_qty = null;
-                                }
-                            }
-                            if ($hasWholesaleMinQtyCol && $existingProduct->wholesale_price !== null && (float) $existingProduct->wholesale_price > 0) {
-                                $existingProduct->wholesale_min_qty = $parsedWholesaleMinQty;
-                            }
-                        }
-                        $existingProduct->cost_price = $parsedPurchasePrice;
-                        $existingProduct->cost_per_unit = $costPerUnit;
-                        $existingProduct->cost_reference_qty = $costReferenceQty;
-                        $existingProduct->cost_reference_label = $costReferenceLabel;
-                        $existingProduct->base_unit = $baseUnit;
-                        if ($categoryId) {
-                            $existingProduct->category_id = $categoryId;
-                        }
-                        if ($description !== null) {
-                            $existingProduct->description = $description;
-                        }
-                        if ($hasTaxRateColumn) {
-                            $existingProduct->tax_rate = $parsedTaxRate;
-                        }
-                        if ($productType) {
-                            $existingProduct->product_type = $productType;
-                        }
-                        if ($existingProduct->isStandard() || $existingProduct->isRawMaterial()) {
-                            $existingProduct->stock = $stock;
-                            $existingProduct->min_stock = $minStock;
-                        }
-                        $existingProduct->save();
+                        $previousSimpleSku = $existingProduct->sku ? mb_strtoupper(trim($existingProduct->sku)) : null;
 
+                        try {
+                            DB::transaction(function () use (
+                                $existingProduct,
+                                $targetSimpleSku,
+                                $normName,
+                                $parsedSalePrice,
+                                $isRestaurant,
+                                $productType,
+                                $hasWholesalePriceCol,
+                                $parsedWholesalePrice,
+                                $hasWholesaleMinQtyCol,
+                                $parsedWholesaleMinQty,
+                                $parsedPurchasePrice,
+                                $costPerUnit,
+                                $costReferenceQty,
+                                $costReferenceLabel,
+                                $baseUnit,
+                                $categoryId,
+                                $description,
+                                $hasTaxRateColumn,
+                                $parsedTaxRate,
+                                $stock,
+                                $minStock
+                            ) {
+                                if ($targetSimpleSku !== null) {
+                                    $existingProduct->sku = $targetSimpleSku;
+                                }
+                                $existingProduct->name = $normName;
+                                $existingProduct->sale_price = $parsedSalePrice;
+                                if (! $isRestaurant && $productType === 'standard') {
+                                    if ($hasWholesalePriceCol) {
+                                        $existingProduct->wholesale_price = $parsedWholesalePrice;
+                                        if ($parsedWholesalePrice === null) {
+                                            $existingProduct->wholesale_min_qty = null;
+                                        }
+                                    }
+                                    if ($hasWholesaleMinQtyCol && $existingProduct->wholesale_price !== null && (float) $existingProduct->wholesale_price > 0) {
+                                        $existingProduct->wholesale_min_qty = $parsedWholesaleMinQty;
+                                    }
+                                }
+                                $existingProduct->cost_price = $parsedPurchasePrice;
+                                $existingProduct->cost_per_unit = $costPerUnit;
+                                $existingProduct->cost_reference_qty = $costReferenceQty;
+                                $existingProduct->cost_reference_label = $costReferenceLabel;
+                                $existingProduct->base_unit = $baseUnit;
+                                if ($categoryId) {
+                                    $existingProduct->category_id = $categoryId;
+                                }
+                                if ($description !== null) {
+                                    $existingProduct->description = $description;
+                                }
+                                if ($hasTaxRateColumn) {
+                                    $existingProduct->tax_rate = $parsedTaxRate;
+                                }
+                                if ($productType) {
+                                    $existingProduct->product_type = $productType;
+                                }
+                                if ($existingProduct->isStandard() || $existingProduct->isRawMaterial()) {
+                                    $existingProduct->stock = $stock;
+                                    $existingProduct->min_stock = $minStock;
+                                }
+                                $existingProduct->save();
+                            });
+                        } catch (QueryException|\Throwable $e) {
+                            $errors[] = $this->formatImportRowExceptionMessage($visualRowNumber, $normName, $e);
+                            $skipped++;
+                            continue;
+                        }
+
+                        if ($previousSimpleSku && isset($existingProductsBySku[$previousSimpleSku])) {
+                            unset($existingProductsBySku[$previousSimpleSku]);
+                        }
                         if ($existingProduct->sku) {
                             $existingProductsBySku[mb_strtoupper(trim($existingProduct->sku))] = $existingProduct;
                         }
@@ -747,43 +920,76 @@ class ProductImportService
 
                     $finalSku = $sku ?: Product::generateUniqueSku($business->id, $productType);
 
-                    $newProduct = Product::create([
-                        'business_id' => $business->id,
-                        'category_id' => $categoryId,
-                        'name' => $normName,
-                        'product_type' => $productType,
-                        'sku' => $finalSku,
-                        'sale_price' => $parsedSalePrice,
-                        'wholesale_price' => (! $isRestaurant && $productType === 'standard' && $hasWholesalePriceCol) ? $parsedWholesalePrice : null,
-                        'wholesale_min_qty' => (! $isRestaurant && $productType === 'standard' && $hasWholesaleMinQtyCol && $parsedWholesalePrice !== null && $parsedWholesalePrice > 0) ? $parsedWholesaleMinQty : null,
-                        'cost_price' => $parsedPurchasePrice,
-                        'cost_per_unit' => $costPerUnit,
-                        'cost_reference_qty' => $costReferenceQty,
-                        'cost_reference_label' => $costReferenceLabel,
-                        'base_unit' => $baseUnit,
-                        'initial_stock' => $stock,
-                        'stock' => $stock,
-                        'min_stock' => $minStock,
-                        'description' => $description,
-                        'tax_rate' => $hasTaxRateColumn ? $parsedTaxRate : null,
-                        'is_active' => true,
-                    ]);
+                    try {
+                        $newProduct = DB::transaction(function () use (
+                            $business,
+                            $categoryId,
+                            $normName,
+                            $productType,
+                            $finalSku,
+                            $parsedSalePrice,
+                            $isRestaurant,
+                            $hasWholesalePriceCol,
+                            $parsedWholesalePrice,
+                            $hasWholesaleMinQtyCol,
+                            $parsedWholesaleMinQty,
+                            $parsedPurchasePrice,
+                            $costPerUnit,
+                            $costReferenceQty,
+                            $costReferenceLabel,
+                            $baseUnit,
+                            $stock,
+                            $minStock,
+                            $description,
+                            $hasTaxRateColumn,
+                            $parsedTaxRate,
+                            $userId
+                        ) {
+                            $createdProd = Product::create([
+                                'business_id' => $business->id,
+                                'category_id' => $categoryId,
+                                'name' => $normName,
+                                'product_type' => $productType,
+                                'sku' => $finalSku,
+                                'sale_price' => $parsedSalePrice,
+                                'wholesale_price' => (! $isRestaurant && $productType === 'standard' && $hasWholesalePriceCol) ? $parsedWholesalePrice : null,
+                                'wholesale_min_qty' => (! $isRestaurant && $productType === 'standard' && $hasWholesaleMinQtyCol && $parsedWholesalePrice !== null && $parsedWholesalePrice > 0) ? $parsedWholesaleMinQty : null,
+                                'cost_price' => $parsedPurchasePrice,
+                                'cost_per_unit' => $costPerUnit,
+                                'cost_reference_qty' => $costReferenceQty,
+                                'cost_reference_label' => $costReferenceLabel,
+                                'base_unit' => $baseUnit,
+                                'initial_stock' => $stock,
+                                'stock' => $stock,
+                                'min_stock' => $minStock,
+                                'description' => $description,
+                                'tax_rate' => $hasTaxRateColumn ? $parsedTaxRate : null,
+                                'is_active' => true,
+                            ]);
 
-                    if (($newProduct->isStandard() || $newProduct->isRawMaterial()) && $stock > 0) {
-                        $reason = $newProduct->isRawMaterial()
-                            ? 'Carga inicial masiva de inventario (Insumo)'
-                            : 'Carga inicial masiva de inventario';
-                        InventoryMovement::create([
-                            'business_id' => $business->id,
-                            'product_id' => $newProduct->id,
-                            'user_id' => $userId,
-                            'type' => InventoryMovement::TYPE_ENTRY,
-                            'quantity' => $stock,
-                            'previous_stock' => 0,
-                            'new_stock' => $stock,
-                            'reason' => $reason,
-                            'movement_date' => now(),
-                        ]);
+                            if (($createdProd->isStandard() || $createdProd->isRawMaterial()) && $stock > 0) {
+                                $reason = $createdProd->isRawMaterial()
+                                    ? 'Carga inicial masiva de inventario (Insumo)'
+                                    : 'Carga inicial masiva de inventario';
+                                InventoryMovement::create([
+                                    'business_id' => $business->id,
+                                    'product_id' => $createdProd->id,
+                                    'user_id' => $userId,
+                                    'type' => InventoryMovement::TYPE_ENTRY,
+                                    'quantity' => $stock,
+                                    'previous_stock' => 0,
+                                    'new_stock' => $stock,
+                                    'reason' => $reason,
+                                    'movement_date' => now(),
+                                ]);
+                            }
+
+                            return $createdProd;
+                        });
+                    } catch (QueryException|\Throwable $e) {
+                        $errors[] = $this->formatImportRowExceptionMessage($visualRowNumber, $normName, $e);
+                        $skipped++;
+                        continue;
                     }
 
                     $existingProductsBySku[mb_strtoupper(trim($finalSku))] = $newProduct;
@@ -1966,7 +2172,7 @@ class ProductImportService
             $sheet1->setCellValue('K5', 'SUP-001');
             $sheet1->setCellValue('L5', 'Sabor Vainilla presentación tarro');
 
-            // Filas 6-7: Ejemplo de producto con múltiples tallas
+            // Filas 6-8: Ejemplo de producto con múltiples tallas compartiendo un mismo SKU (referencia DIAN)
             $sheet1->setCellValue('A6', 'Camisa Oxford Manga Larga');
             $sheet1->setCellValue('B6', 'Camisas');
             $sheet1->setCellValue('C6', 'M');
@@ -1977,7 +2183,7 @@ class ProductImportService
             $sheet1->setCellValue('H6', '19% (General)');
             $sheet1->setCellValue('I6', 10);
             $sheet1->setCellValue('J6', 2);
-            $sheet1->setCellValue('K6', 'CAM-OXF-M');
+            $sheet1->setCellValue('K6', 'CAM-OXF-001');
             $sheet1->setCellValue('L6', 'Algodón 100% color blanco');
 
             $sheet1->setCellValue('A7', 'Camisa Oxford Manga Larga');
@@ -1990,8 +2196,21 @@ class ProductImportService
             $sheet1->setCellValue('H7', '19% (General)');
             $sheet1->setCellValue('I7', 8);
             $sheet1->setCellValue('J7', 2);
-            $sheet1->setCellValue('K7', 'CAM-OXF-L');
+            $sheet1->setCellValue('K7', 'CAM-OXF-001');
             $sheet1->setCellValue('L7', 'Algodón 100% color blanco');
+
+            $sheet1->setCellValue('A8', 'Camisa Oxford Manga Larga');
+            $sheet1->setCellValue('B8', 'Camisas');
+            $sheet1->setCellValue('C8', 'XL');
+            $sheet1->setCellValue('D8', 42000);
+            $sheet1->setCellValue('E8', 89000);
+            $sheet1->setCellValue('F8', 75000);
+            $sheet1->setCellValue('G8', 6);
+            $sheet1->setCellValue('H8', '19% (General)');
+            $sheet1->setCellValue('I8', 6);
+            $sheet1->setCellValue('J8', 2);
+            $sheet1->setCellValue('K8', 'CAM-OXF-001');
+            $sheet1->setCellValue('L8', 'Algodón 100% color blanco');
 
             $ivaVal = new DataValidation();
             $ivaVal->setType(DataValidation::TYPE_LIST);
@@ -2008,7 +2227,7 @@ class ProductImportService
             $sheet1->setDataValidation('H5:H500', $ivaVal);
 
             $sheet1->getStyle('A4:L4')->applyFromArray($headerStyleNavy);
-            $sheet1->getStyle('A4:L7')->applyFromArray($borderStyle);
+            $sheet1->getStyle('A4:L8')->applyFromArray($borderStyle);
             $sheet1->getStyle('D5:F500')->getNumberFormat()->setFormatCode('#,##0');
             $sheet1->getStyle('G5:G500')->getNumberFormat()->setFormatCode('#,##0');
             $sheet1->getStyle('I5:J500')->getNumberFormat()->setFormatCode('#,##0.00');
@@ -2046,10 +2265,10 @@ class ProductImportService
             $sheet2->getStyle('A1')->getFont()->setSize(16)->setBold(true)->getColor()->setRGB('0F172A');
 
             $sheet2->setCellValue('A3', '1. Diligencie Nombre (Columna A), Categoría (Columna B), Precio de Venta Al Detal (Columna E) y Stock Inicial (Columna I) como campos obligatorios.');
-            $sheet2->setCellValue('A4', '2. Columna C (Talla / Variante - Opcional): Déjela vacía para productos simples. Para cargar un producto con tallas (ej. S, M, L o 38, 40), repita el mismo Nombre y Categoría en cada fila cambiando Talla (C), Stock (I) y opcionalmente su Código / SKU único (K).');
+            $sheet2->setCellValue('A4', '2. Columna C (Talla / Variante - Opcional): Déjela vacía para productos simples. Para cargar un producto con tallas (ej. S, M, L o 38, 40), repita el mismo Nombre y Categoría en cada fila cambiando Talla (C) y Stock (I). Todas las tallas de un mismo producto pueden compartir exactamente el mismo Código / SKU (ideal para referencias DIAN), o usar un código propio por talla si lo prefieres.');
             $sheet2->setCellValue('A5', '3. Precios y Margen (Columnas D, E, F, G): Ingrese Precio de Compra / Costo (D), Precio de Venta Al Detal (E) y opcionalmente Precio al por Mayor (F, menor o igual a E) con Cant. Mínima Mayorista (G, mínimo 2 unidades para aplicación automática en caja).');
             $sheet2->setCellValue('A6', '4. Columna H (Tarifa IVA % - Opcional): Seleccione 19% (General), 5% (Reducido), 0% (Exento) o déjela vacía para heredar la tarifa configurada en Mi Negocio.');
-            $sheet2->setCellValue('A7', '5. Existencias y Código SKU (Columnas I, J, K): Indique Stock Inicial (I) y Stock Mínimo (J). Si deja el Código / SKU (K) vacío, PuntoStock generará automáticamente un código consecutivo único (por producto o por talla).');
+            $sheet2->setCellValue('A7', '5. Existencias y Código SKU (Columnas I, J, K): Indique Stock Inicial (I) y Stock Mínimo (J). Si deja el Código / SKU (K) vacío, PuntoStock generará automáticamente un único código compartido para el producto y sus tallas.');
             $sheet2->setCellValue('A8', '6. Columna L (Descripción / Notas - Opcional) y formato: Todos los precios y existencias deben ser números enteros o decimales limpios sin símbolos especiales.');
 
             $sheet2->getRowDimension(1)->setRowHeight(24.6);
@@ -2061,5 +2280,20 @@ class ProductImportService
 
         $writer = new XlsxWriter($spreadsheet);
         $writer->save($destPath);
+    }
+
+    /**
+     * Traduce una excepción de BD inesperada en una advertencia legible a nivel de fila sin arrojar 500.
+     */
+    protected function formatImportRowExceptionMessage(int $visualRowNumber, string $productName, \Throwable $exception): string
+    {
+        if ($exception instanceof QueryException && (
+            str_contains($exception->getMessage(), '1062')
+            || str_contains((string) $exception->getCode(), '23000')
+        )) {
+            return "Fila {$visualRowNumber}: El SKU o la talla de '{$productName}' entra en conflicto con otro registro existente del catálogo.";
+        }
+
+        return "Fila {$visualRowNumber}: No se pudo procesar el producto '{$productName}' por un valor o restricción no válida.";
     }
 }

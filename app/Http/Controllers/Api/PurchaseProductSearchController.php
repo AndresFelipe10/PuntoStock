@@ -26,9 +26,9 @@ class PurchaseProductSearchController extends Controller
         $isRestaurant = $business?->isRestaurant() ?? false;
         $isRetail = ! $isRestaurant;
 
-        $exactVariant = null;
+        $exactVariants = collect();
         if ($isRetail && $rawSearch !== '' && $businessId > 0) {
-            $exactVariant = ProductVariant::withoutGlobalScopes()
+            $exactVariants = ProductVariant::withoutGlobalScopes()
                 ->where('business_id', $businessId)
                 ->where('sku', $rawSearch)
                 ->where('is_active', true)
@@ -40,8 +40,13 @@ class PurchaseProductSearchController extends Controller
                                 ->orWhere('product_type', 'standard');
                         });
                 })
-                ->first();
+                ->get();
         }
+
+        $exactVariant = $exactVariants->count() === 1 ? $exactVariants->first() : null;
+        $matchedProductIdByVariant = $exactVariants->isNotEmpty()
+            ? (int) $exactVariants->first()->product_id
+            : null;
 
         $query = Product::where('is_active', true)
             ->where(function ($q) use ($isRestaurant) {
@@ -94,12 +99,14 @@ class PurchaseProductSearchController extends Controller
             ->limit(25)
             ->get();
 
-        if ($exactVariant) {
-            $matchedId = (int) $exactVariant->product_id;
-            $products = $products->sortByDesc(fn ($p) => (int) $p->id === $matchedId)->values();
+        if ($rawSearch !== '') {
+            $products = $products->sortByDesc(function ($p) use ($matchedProductIdByVariant, $rawSearch) {
+                return ($matchedProductIdByVariant && (int) $p->id === $matchedProductIdByVariant)
+                    || strcasecmp((string) $p->sku, $rawSearch) === 0;
+            })->values();
         }
 
-        $payload = $products->map(function (Product $p) use ($business, $isRetail, $exactVariant) {
+        $payload = $products->map(function (Product $p) use ($business, $isRetail, $exactVariant, $rawSearch) {
             $isRaw = $p->isRawMaterial();
             $unitCost = round($p->getBaseUnitCost(), 6);
             $effectiveTaxRate = $p->effectiveTaxRate($business);
@@ -114,6 +121,14 @@ class PurchaseProductSearchController extends Controller
                     'min_stock' => (float) $v->min_stock,
                 ])->values()->all()
                 : [];
+
+            $isSharedOrParentMatch = $hasVariants && (
+                $exactVariant === null
+                || ($rawSearch !== '' && strcasecmp((string) $p->sku, $rawSearch) === 0)
+            );
+            $resolvedMatchedVariant = (! $isSharedOrParentMatch && $exactVariant && (int) $exactVariant->product_id === (int) $p->id)
+                ? $exactVariant
+                : null;
 
             return [
                 'id' => $p->id,
@@ -135,9 +150,9 @@ class PurchaseProductSearchController extends Controller
                 'effective_tax_rate' => $effectiveTaxRate,
                 'has_variants' => $hasVariants,
                 'variants' => $variantsPayload,
-                'matched_variant_id' => ($exactVariant && (int) $exactVariant->product_id === (int) $p->id) ? $exactVariant->id : null,
-                'matched_variant_label' => ($exactVariant && (int) $exactVariant->product_id === (int) $p->id) ? $exactVariant->size_label : null,
-                'matched_variant_sku' => ($exactVariant && (int) $exactVariant->product_id === (int) $p->id) ? $exactVariant->sku : null,
+                'matched_variant_id' => $resolvedMatchedVariant?->id,
+                'matched_variant_label' => $resolvedMatchedVariant?->size_label,
+                'matched_variant_sku' => $resolvedMatchedVariant?->sku,
             ];
         })->values();
 
